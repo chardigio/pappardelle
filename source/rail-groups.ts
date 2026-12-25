@@ -28,9 +28,15 @@ export interface RailGroup {
 
 export type RailAttention = 'approval' | 'question';
 
+/** Where a space's row sits in the tree the rail draws of a station. */
+export type StationPlace =
+	| {kind: 'alone'}
+	| {kind: 'parent'; children: number}
+	| {kind: 'child'; keyLabel: string; isLast: boolean};
+
 export type RailRow =
 	| {kind: 'header'; group: RailGroup; count: number}
-	| {kind: 'space'; space: SpaceData}
+	| {kind: 'space'; space: SpaceData; place: StationPlace}
 	| {kind: 'pending'; space: SpaceData};
 
 export const DEFAULT_RAIL_GROUPS: readonly RailGroupConfig[] = [
@@ -105,26 +111,102 @@ export function spaceAttention(space: SpaceData): RailAttention | null {
 	return space.programStatus.kind === 'question' ? 'question' : 'approval';
 }
 
-function agentRows(agents: readonly SpaceData[]): RailRow[] {
-	return agents.map(space => ({kind: 'space', space}));
+type StationRow = {space: SpaceData; place: StationPlace};
+
+const ALONE: StationPlace = {kind: 'alone'};
+
+/**
+ * Each space followed by its children, both in their incoming order. A child
+ * whose parent is not among `spaces` keeps its own place.
+ */
+export function nestStations(spaces: readonly SpaceData[]): StationRow[] {
+	const listed = new Set(spaces.map(space => space.name));
+	const isNested = (space: SpaceData) =>
+		space.parent !== undefined && listed.has(space.parent);
+	return spaces
+		.filter(space => !isNested(space))
+		.flatMap((space): StationRow[] => {
+			const children = spaces.filter(child => child.parent === space.name);
+			if (children.length === 0) return [{space, place: ALONE}];
+			return [
+				{space, place: {kind: 'parent', children: children.length}},
+				...children.map((child, index) => ({
+					space: child,
+					place: {
+						kind: 'child' as const,
+						keyLabel: isAgentSpace(space)
+							? partnerChildKeyLabel(
+									child.name,
+									children.map(sibling => sibling.name),
+								)
+							: childKeyLabel(child.name, space.name),
+						isLast: index === children.length - 1,
+					},
+				})),
+			];
+		});
 }
 
-function spaceRows(spaces: readonly SpaceData[]): RailRow[] {
-	return spaces.map(space =>
-		space.isPending ? {kind: 'pending', space} : {kind: 'space', space},
+/**
+ * The key a child's row shows. Its parent's row is right above it, so the key
+ * is cut to what the parent's does not already say: what it adds to the
+ * parent's key (beads' `epic.1`), or its number when both are in one project
+ * (501 for RXAI-501 under RXAI-488).
+ */
+export function childKeyLabel(key: string, parent: string): string {
+	if (key.startsWith(`${parent}.`)) return key.slice(parent.length);
+	const project = parent.slice(0, parent.lastIndexOf('-') + 1);
+	return project && key.startsWith(project) ? key.slice(project.length) : key;
+}
+
+/**
+ * The key a partner agent's child shows. A partner's name is no issue key, so
+ * the child is cut to its number only when all its siblings share its project
+ * (159 for STE-159), and two projects' numbers can't be told apart.
+ */
+export function partnerChildKeyLabel(
+	key: string,
+	siblings: readonly string[],
+): string {
+	const project = key.slice(0, key.lastIndexOf('-') + 1);
+	return project && siblings.every(sibling => sibling.startsWith(project))
+		? key.slice(project.length)
+		: key;
+}
+
+function unnested(spaces: readonly SpaceData[]): StationRow[] {
+	return spaces.map(space => ({space, place: ALONE}));
+}
+
+function spaceRows(rows: readonly StationRow[]): RailRow[] {
+	return rows.map(({space, place}) =>
+		space.isPending ? {kind: 'pending', space} : {kind: 'space', space, place},
 	);
 }
 
-/** The ungrouped rail: agent spaces, then the display list. */
+/**
+ * The ungrouped rail: agent spaces, each partner agent with its child spaces
+ * under it, then the rest of the display list by station.
+ */
 export function flatRailRows(displaySpaces: readonly SpaceData[]): RailRow[] {
-	const agents = displaySpaces.filter(space => isAgentSpace(space));
-	const workspaces = displaySpaces.filter(space => !isAgentSpace(space));
-	return [...agentRows(agents), ...spaceRows(workspaces)];
+	const agentNames = new Set(
+		displaySpaces.filter(space => isAgentSpace(space)).map(space => space.name),
+	);
+	const leads = (space: SpaceData) =>
+		isAgentSpace(space) ||
+		(space.parent !== undefined && agentNames.has(space.parent));
+	return [
+		...spaceRows(nestStations(displaySpaces.filter(space => leads(space)))),
+		...spaceRows(nestStations(displaySpaces.filter(space => !leads(space)))),
+	];
 }
 
-/** Search results: the matches as they are, with no headers. */
+/**
+ * Search results: the matches as they are, with no headers. They are ranked,
+ * so no child is moved under its parent.
+ */
 export function searchRailRows(matches: readonly SpaceData[]): RailRow[] {
-	return spaceRows(matches);
+	return spaceRows(unnested(matches));
 }
 
 /**
@@ -132,7 +214,8 @@ export function searchRailRows(matches: readonly SpaceData[]): RailRow[] {
  * newest-first order holds whatever their status history. A starting session
  * has no status yet; it shows at the top of the first group. The narrow layout
  * has too few rows to spare for headers, so it keeps the group order without
- * them.
+ * them. A child is listed under its parent, in the parent's group whatever its
+ * own status, and a partner agent's child under the partner, above the groups.
  */
 export function buildRailRows(options: {
 	displaySpaces: readonly SpaceData[];
@@ -143,13 +226,16 @@ export function buildRailRows(options: {
 	const agents: SpaceData[] = [];
 	const pending: SpaceData[] = [];
 	const members = new Map<string, SpaceData[]>();
+	const listed = new Map(displaySpaces.map(space => [space.name, space]));
 	for (const space of displaySpaces) {
 		if (space.isPending) {
 			pending.push(space);
 			continue;
 		}
 
-		const group = railGroupOf(space, groups);
+		const parent =
+			space.parent === undefined ? undefined : listed.get(space.parent);
+		const group = railGroupOf(parent ?? space, groups);
 		if (!group) {
 			agents.push(space);
 			continue;
@@ -173,28 +259,80 @@ export function buildRailRows(options: {
 				count: spaces.length + starting.length,
 			});
 		for (const space of starting) groupRows.push({kind: 'pending', space});
-		for (const space of spaces) groupRows.push({kind: 'space', space});
+		groupRows.push(...spaceRows(nestStations(spaces)));
 	}
 
-	return [...agentRows(agents), ...groupRows];
+	return [...spaceRows(nestStations(agents)), ...groupRows];
+}
+
+/** The rows the rail draws outside a search: by status group, or flat. */
+export function drawnRailRows(options: {
+	displaySpaces: readonly SpaceData[];
+	grouped: boolean;
+	groups: readonly RailGroup[];
+	headers?: boolean;
+}): RailRow[] {
+	const {grouped, ...rest} = options;
+	return grouped ? buildRailRows(rest) : flatRailRows(rest.displaySpaces);
 }
 
 /**
- * The leading agent rows, which the workspace box draws, and the rows after
- * them, which the rail box draws. Navigation keeps walking the rows as one list.
+ * Where the selection goes when the selected space leaves the rail, read from
+ * `rows` as drawn before it left. A child stays in its station: the next
+ * sibling, else the one above, else its parent. Any other row, or a child
+ * whose whole station left, goes to the next row still listed, else the one
+ * above. Undefined when `selected` had no row or no row is still listed.
+ */
+export function railSelectionAfterRemoval(
+	rows: readonly RailRow[],
+	selected: string,
+	listed: ReadonlySet<string>,
+): string | undefined {
+	const spaces = rows.filter(row => row.kind === 'space');
+	const at = spaces.findIndex(row => row.space.name === selected);
+	const row = spaces[at];
+	if (!row) return undefined;
+	const below = spaces.slice(at + 1).filter(row => listed.has(row.space.name));
+	const above = spaces
+		.slice(0, at)
+		.reverse()
+		.filter(row => listed.has(row.space.name));
+	const {parent} = row.space;
+	const isSibling = (other: (typeof spaces)[number]) =>
+		other.place.kind === 'child' && other.space.parent === parent;
+	const inStation =
+		row.place.kind === 'child'
+			? (below.find(other => isSibling(other)) ??
+				above.find(other => isSibling(other)) ??
+				above.find(other => other.space.name === parent))
+			: undefined;
+	return (inStation ?? below[0] ?? above[0])?.space.name;
+}
+
+/**
+ * The leading agent rows with the partner agents' children, which the
+ * workspace box draws, and the rows after them, which the rail box draws.
+ * Navigation keeps walking the rows as one list.
  */
 export function splitAgentRows(rows: readonly RailRow[]): {
 	agents: RailRow[];
 	spaces: RailRow[];
 } {
+	// A child's row only ever follows its parent's, so one in the leading run
+	// is a partner's.
 	const firstSpace = rows.findIndex(
-		row => !(isSpaceRow(row) && isAgentSpace(row.space)),
+		row =>
+			!(
+				isSpaceRow(row) &&
+				(isAgentSpace(row.space) ||
+					(row.kind === 'space' && row.place.kind === 'child'))
+			),
 	);
 	const split = firstSpace === -1 ? rows.length : firstSpace;
 	return {agents: rows.slice(0, split), spaces: rows.slice(split)};
 }
 
-/** The workspace box (main and the partner agents) or the rail box. */
+/** The workspace box (main, the partner agents and their children) or the rail box. */
 export type RailSection = 'agents' | 'spaces';
 
 /** The section a row is in, as `splitAgentRows` cuts the rows. */
@@ -243,9 +381,20 @@ export function isSelectableRow(row: RailRow | undefined): boolean {
 	return row?.kind === 'space';
 }
 
-/** Terminal lines a row takes. Agent spaces have no title line to show. */
+/**
+ * Rows that take one line in any layout: an agent space has no title to show,
+ * and a child shows its title beside its key.
+ */
+export function isOneLineRow(row: SpaceRow): boolean {
+	return (
+		isAgentSpace(row.space) ||
+		(row.kind === 'space' && row.place.kind === 'child')
+	);
+}
+
+/** Terminal lines a row takes. */
 export function railRowHeight(row: RailRow, linesPerItem: number): number {
-	return isSpaceRow(row) && !isAgentSpace(row.space) ? linesPerItem : 1;
+	return isSpaceRow(row) && !isOneLineRow(row) ? linesPerItem : 1;
 }
 
 /** The next row j (step 1) or k (step -1) lands on, or -1 at either end. */

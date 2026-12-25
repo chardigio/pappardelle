@@ -3,24 +3,33 @@ import {
 	buildAttachCommand,
 	buildPartnerLaunchCommand,
 	findPartnerAgent,
+	heldPartners,
 	isPartnerAgentName,
 	keptSessionKeys,
 	listPartnerAgents,
 	partnerAgentProfile,
 	partnerAgentRows,
+	partnerLaunchKey,
 	partnerMemoryDir,
 	recordPartnerIdentities,
 	resolvePartnerLaunch,
-	validatePartnerAgents,
+	validatePartnerAgents as validatePartners,
 } from './partner-agents.ts';
 import type {PappardelleConfig, ResolvedAgentProfile} from './config.ts';
 import type {SpaceIdentity} from './space-identity.ts';
+import type {Stations} from './station.ts';
+import {WHOLE_CONFIG} from './config-checks.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
 
-const PROFILES = new Set(['claude', 'codex']);
+const REFERENCES = {
+	agentProfiles: new Set(['claude', 'codex']),
+	workspaceAware: true,
+};
+const validatePartnerAgents = (agents: unknown) =>
+	validatePartners(agents, REFERENCES, WHOLE_CONFIG);
 
 test('no agents key validates and lists nothing (off by default)', () => {
-	expect(validatePartnerAgents(undefined, PROFILES)).toEqual([]);
+	expect(validatePartnerAgents(undefined)).toEqual([]);
 	expect(listPartnerAgents({})).toEqual([]);
 });
 
@@ -37,32 +46,28 @@ test('listPartnerAgents keeps config order', () => {
 
 test('validatePartnerAgents accepts a normal agent and an attach agent', () => {
 	expect(
-		validatePartnerAgents(
-			{
-				reviewer: {
-					emoji: '🔍',
-					agent_profile: 'codex',
-					initialization_command: '/review-queue',
-				},
-				trotbot: {attach: {socket: 'trotbot', session: 'trotbot'}},
-				scribe: {},
+		validatePartnerAgents({
+			reviewer: {
+				emoji: '🔍',
+				agent_profile: 'codex',
+				initialization_command: '/review-queue',
 			},
-			PROFILES,
-		),
+			trotbot: {attach: {socket: 'trotbot', session: 'trotbot'}},
+			scribe: {},
+		}),
 	).toEqual([]);
 });
 
 test('validatePartnerAgents rejects a non-object map', () => {
-	expect(validatePartnerAgents(['a'], PROFILES)).toEqual([
-		'agents: must be an object',
-	]);
+	expect(validatePartnerAgents(['a'])).toEqual(['agents: must be an object']);
 });
 
 test('validatePartnerAgents rejects names that could collide with a space', () => {
-	const errors = validatePartnerAgents(
-		{main: {}, 'STA-1': {}, 'has space': {}},
-		PROFILES,
-	);
+	const errors = validatePartnerAgents({
+		main: {},
+		'STA-1': {},
+		'has space': {},
+	});
 	expect(errors.some(error => error.startsWith('agents.main:'))).toBe(true);
 	expect(errors.some(error => error.startsWith('agents.STA-1:'))).toBe(true);
 	expect(errors.some(error => error.startsWith('agents.has space:'))).toBe(
@@ -71,15 +76,12 @@ test('validatePartnerAgents rejects names that could collide with a space', () =
 });
 
 test('validatePartnerAgents checks field types and profile references', () => {
-	const errors = validatePartnerAgents(
-		{
-			a: {emoji: 3},
-			b: {agent_profile: 'nope'},
-			c: {initialization_command: 7},
-			d: 'x',
-		},
-		PROFILES,
-	);
+	const errors = validatePartnerAgents({
+		a: {emoji: 3},
+		b: {agent_profile: 'nope'},
+		c: {initialization_command: 7},
+		d: 'x',
+	});
 	expect(errors.includes('agents.a.emoji: must be a string')).toBe(true);
 	expect(
 		errors.includes(
@@ -93,18 +95,15 @@ test('validatePartnerAgents checks field types and profile references', () => {
 });
 
 test('validatePartnerAgents rejects a half-set or mixed attach', () => {
-	const errors = validatePartnerAgents(
-		{
-			a: {attach: {socket: 'x'}},
-			b: {attach: {socket: 'x', session: 'y'}, agent_profile: 'codex'},
-			c: {attach: 'x'},
-			d: {
-				attach: {socket: 'x', session: 'y'},
-				initialization_command: '/go',
-			},
+	const errors = validatePartnerAgents({
+		a: {attach: {socket: 'x'}},
+		b: {attach: {socket: 'x', session: 'y'}, agent_profile: 'codex'},
+		c: {attach: 'x'},
+		d: {
+			attach: {socket: 'x', session: 'y'},
+			initialization_command: '/go',
 		},
-		PROFILES,
-	);
+	});
 	expect(
 		errors.includes('agents.a.attach.session: required non-empty string'),
 	).toBe(true);
@@ -116,6 +115,24 @@ test('validatePartnerAgents rejects a half-set or mixed attach', () => {
 			'agents.d: initialization_command does not apply to an attach agent',
 		),
 	).toBe(true);
+});
+
+test('an instructions file is one path, for a launched partner only', () => {
+	const errors = (agent: Record<string, unknown>) =>
+		validatePartnerAgents({bot: agent});
+	expect(errors({instructions_file: '~/notes/bot.md'})).toEqual([]);
+	for (const instructions_file of ['', ' ', 'a.md\nb.md'])
+		expect(errors({instructions_file})).toEqual([
+			'agents.bot.instructions_file: must be a path on one line',
+		]);
+	expect(
+		errors({
+			instructions_file: 'bot.md',
+			attach: {socket: 'bot', session: 'bot'},
+		}),
+	).toEqual([
+		'agents.bot: instructions_file does not apply to an attach agent',
+	]);
 });
 
 test('isPartnerAgentName only takes lowercase slugs other than main', () => {
@@ -213,8 +230,29 @@ test('a recorded session resumes by id and falls back to a fresh launch', () => 
 			initializationCommand: '/review-queue',
 		}),
 	).toBe(
-		"claude --name reviewer --resume abc-123 || { printf '\\033[A\\033[2K'; false; } || claude --name reviewer '/review-queue'",
+		"claude --name reviewer --resume abc-123 || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --name reviewer '/review-queue'",
 	);
+});
+
+test('the instructions file is in the prompt of a fresh launch and of a resume', () => {
+	const read =
+		'Read your standing instructions in agents/reviewer.md before anything else, and follow them.';
+	const launch = (options: {
+		initializationCommand?: string;
+		sessionId?: string;
+	}) =>
+		buildPartnerLaunchCommand('reviewer', CLAUDE, {
+			skipPermissions: false,
+			instructionsFile: 'agents/reviewer.md',
+			...options,
+		});
+	expect(launch({})).toBe(`claude --name reviewer '${read}'`);
+	const [resume, , fresh] = launch({
+		sessionId: 'abc-123',
+		initializationCommand: 'review-queue',
+	}).split(' || ');
+	expect(resume).toBe(`claude --name reviewer --resume abc-123 '${read}'`);
+	expect(fresh).toBe(`claude --name reviewer '/review-queue ${read}'`);
 });
 
 test('a non-claude agent uses its prompt_args and gets no --name', () => {
@@ -235,12 +273,126 @@ test('a non-claude agent uses its prompt_args and gets no --name', () => {
 	).toBe("agy -i '$notes'");
 });
 
+/** Children of partners, by child key, with the spaces that are open and starting. */
+const kitchen = (
+	children: Record<string, string>,
+	open: string[],
+	starting: string[] = [],
+): Stations => ({
+	open: new Set(open),
+	starting: new Set(starting),
+	parents: new Map(
+		Object.entries(children).map(([key, parent]) => [
+			key,
+			{key, parent, kind: 'partner'},
+		]),
+	),
+});
+
 test('keptSessionKeys keeps partner sessions from the startup reaper', () => {
-	expect([...keptSessionKeys(['STA-1'], {agents: {trotbot: {}}})]).toEqual([
+	const none = kitchen({}, []);
+	expect([
+		...keptSessionKeys(['STA-1'], {agents: {trotbot: {}}}, none, new Set()),
+	]).toEqual(['STA-1', 'trotbot']);
+	expect([...keptSessionKeys(['STA-1'], null, none, new Set())]).toEqual([
 		'STA-1',
-		'trotbot',
 	]);
-	expect([...keptSessionKeys(['STA-1'], null)]).toEqual(['STA-1']);
+});
+
+test('keptSessionKeys keeps a removed partner with a child only when its session names are stored', () => {
+	const stations = kitchen({'STA-1': 'trotbot'}, ['STA-1']);
+	expect([
+		...keptSessionKeys(['STA-1'], {agents: {}}, stations, new Set(['trotbot'])),
+	]).toEqual(['STA-1', 'trotbot']);
+	expect([
+		...keptSessionKeys(['STA-1'], {agents: {}}, stations, new Set()),
+	]).toEqual(['STA-1']);
+});
+
+test('a partner taken out of agents: is held while a child is open or starting', () => {
+	expect(
+		heldPartners({agents: {}}, kitchen({'STA-1': 'bot'}, ['STA-1'])),
+	).toEqual(['bot']);
+	expect(
+		heldPartners({agents: {}}, kitchen({'STA-1': 'bot'}, [], ['STA-1'])),
+	).toEqual(['bot']);
+});
+
+test('a removed partner whose children all closed is not held', () => {
+	expect(heldPartners({agents: {}}, kitchen({'STA-1': 'bot'}, []))).toEqual([]);
+});
+
+test('a configured partner is never held, nor a space parent', () => {
+	expect(
+		heldPartners({agents: {bot: {}}}, kitchen({'STA-1': 'bot'}, ['STA-1'])),
+	).toEqual([]);
+	const spaceChild: Stations = {
+		open: new Set(['STA-1', 'STA-2']),
+		starting: new Set(),
+		parents: new Map([
+			[
+				'STA-2',
+				{key: 'STA-2', parent: 'STA-1', kind: 'space', baseBranch: 'b'},
+			],
+		]),
+	};
+	expect(heldPartners({agents: {}}, spaceChild)).toEqual([]);
+});
+
+const launchConfig = (
+	agent: Record<string, unknown> = {},
+	extra: Partial<PappardelleConfig> = {},
+): PappardelleConfig =>
+	testConfig({
+		agent_profile: 'codex',
+		agent_profiles: {
+			codex: {command: 'codex'},
+			agy: {command: 'agy'},
+			envy: {command: 'codex', env: {MODE: 'a'}},
+		},
+		agents: {bot: agent},
+		...extra,
+	});
+const keyOf = (config: PappardelleConfig) =>
+	partnerLaunchKey(config, 'repo', 'bot', '/home');
+
+test('a partner restarts when what it launches with changes', () => {
+	const base = keyOf(launchConfig());
+	expect(keyOf(launchConfig({agent_profile: 'agy'}))).not.toBe(base);
+	expect(keyOf(launchConfig({}, {agent_profile: 'agy'}))).not.toBe(base);
+	expect(keyOf(launchConfig({description: 'reviews PRs'}))).not.toBe(base);
+	expect(
+		keyOf(launchConfig({attach: {socket: 'bot', session: 'bot'}})),
+	).not.toBe(keyOf(launchConfig({attach: {socket: 'bot', session: 'other'}})));
+});
+
+test('a partner restarts when it is given another instructions file', () => {
+	const withFile = (instructions_file: string) =>
+		keyOf(launchConfig({instructions_file}));
+	expect(withFile('a.md')).not.toBe(keyOf(launchConfig()));
+	expect(withFile('a.md')).not.toBe(withFile('b.md'));
+	expect(withFile('~/a.md')).toBe(withFile('/home/a.md'));
+});
+
+test("a partner restarts when its profile's env changes", () => {
+	const envy = (mode: string) =>
+		keyOf(
+			testConfig({
+				agent_profiles: {envy: {command: 'codex', env: {MODE: mode}}},
+				agents: {bot: {agent_profile: 'envy'}},
+			}),
+		);
+	expect(envy('a')).not.toBe(envy('b'));
+});
+
+test('an emoji or first-launch prompt edit does not restart a partner', () => {
+	const base = keyOf(launchConfig());
+	expect(keyOf(launchConfig({emoji: '🐴'}))).toBe(base);
+	expect(keyOf(launchConfig({initialization_command: '/review'}))).toBe(base);
+});
+
+test('a name that is not a configured partner has no launch key', () => {
+	expect(keyOf(launchConfig({}, {agents: {}}))).toBeUndefined();
 });
 
 const config = (extra: Partial<PappardelleConfig> = {}): PappardelleConfig =>
@@ -341,6 +493,17 @@ test('partnerAgentRows gives each agent the main root and the emoji fallback', (
 		{name: 'x', worktreePath: null},
 	]);
 	expect(partnerAgentRows(null, '/repo')).toEqual([]);
+});
+
+test('a held partner keeps its row after the configured ones, marked removed', () => {
+	expect(
+		partnerAgentRows({agents: {reviewer: {}}, default_emoji: '🤖'}, '/repo', [
+			'trotbot',
+		]),
+	).toEqual([
+		{name: 'reviewer', worktreePath: '/repo', emoji: '🤖'},
+		{name: 'trotbot', worktreePath: '/repo', removed: true, emoji: '🤖'},
+	]);
 });
 
 test('each partner gets a stored identity in the main root, since no idow run records one', async () => {

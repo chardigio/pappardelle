@@ -7,8 +7,10 @@ import {readdir} from 'node:fs/promises';
 import {
 	listPartnerAgents,
 	partnerTranscript,
+	type AutomationEntry,
 	type PartnerEntry,
 } from './partner-agents.ts';
+import {agentRuns} from './agent-state.ts';
 import {readRecentTurns} from './read-command.ts';
 import path from 'node:path';
 import {pathExists} from './path-exists.ts';
@@ -22,6 +24,8 @@ import {resolveAgentProfileName, type PappardelleConfig} from './config.ts';
 import type {AgentFacts, TerminalRuntime, TmuxDetails} from './backend-port.ts';
 import type {IssueMetaDao} from './issue-meta.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
+import {baseBranchOf, type SpaceParentDao} from './space-parents.ts';
+import {readStations} from './space-parents-sqlite.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import {
 	findSpaceTranscript,
@@ -30,10 +34,24 @@ import {
 } from './space-state.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
+import {readFileRecord} from './file-record.ts';
 import {readJsonFile} from './json-file.ts';
-import {getIssues} from './tracker.ts';
+import {parentOf} from './station.ts';
+import type {IssueReads} from './tracker.ts';
 import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
+import type {AutomationConfig} from './partner-automations.ts';
+import {runningAutomations} from './automation-groups.ts';
+import {
+	automationKey,
+	parseFailure,
+	parseLastRun,
+} from './automation-runner.ts';
+import {
+	automationFailuresPath,
+	automationGroupsPath,
+	automationLastRunsPath,
+} from './tui-marker.ts';
 
 export interface GitSummary {
 	base: string;
@@ -64,6 +82,8 @@ export type SpaceEntry = {
 	logModified?: number;
 	logMinutesAgo?: number;
 	tmuxSession: string | null;
+	/** The space it was opened under, while that space is open. */
+	parent: string | null;
 	title: string | null;
 	prUrl: string | null;
 	git: GitSummary | null;
@@ -86,7 +106,8 @@ export type SpacesReport =
 
 export interface SpacesDeps {
 	repoName: string;
-	registry: Pick<SpaceRegistryDao, 'openSpaces'>;
+	registry: Pick<SpaceRegistryDao, 'openSpaces' | 'protectedSpaces' | 'phase'>;
+	spaceParents: Pick<SpaceParentDao, 'list'>;
 	spaceIdentities: Pick<SpaceIdentityDao, 'get'>;
 	claudeStatus: Pick<ClaudeStatusDao, 'readableKey' | 'readState'>;
 	runtime: Pick<TerminalRuntime, 'agents'>;
@@ -100,7 +121,11 @@ export interface SpacesDeps {
 	claudeProjectsDir?: string;
 	now?: number;
 	fetchTitles: (keys: string[]) => Promise<Map<string, string | null>>;
-	gitSummary: (worktreePath: string) => Promise<GitSummary | null>;
+	/** `base` is the branch to compare against, in place of the default branch. */
+	gitSummary: (
+		worktreePath: string,
+		base?: string,
+	) => Promise<GitSummary | null>;
 	titleTimeoutMs?: number;
 }
 
@@ -242,6 +267,50 @@ async function withTimeout<T>(
 	}
 }
 
+/** What the automations child records about a repo's automations, by `automationKey`. */
+type AutomationRecords = {
+	lastRuns: ReadonlyMap<string, number>;
+	failures: ReadonlyMap<string, string>;
+	running: ReadonlySet<string>;
+};
+
+async function readAutomationRecords(
+	home: string,
+	repoName: string,
+): Promise<AutomationRecords> {
+	const root = path.join(home, '.pappardelle', 'repos');
+	const [lastRuns, failures, running] = await Promise.all([
+		readFileRecord(automationLastRunsPath(root, repoName), parseLastRun),
+		readFileRecord(automationFailuresPath(root, repoName), parseFailure),
+		runningAutomations(automationGroupsPath(root, repoName)),
+	]);
+	return {lastRuns, failures, running};
+}
+
+function automationEntry(
+	partner: string,
+	{name, every, when}: AutomationConfig,
+	{lastRuns, failures, running}: AutomationRecords,
+	now: number,
+): AutomationEntry {
+	const key = automationKey(partner, name);
+	const failure = failures.get(key);
+	const failing = failure === undefined ? {} : {failure};
+	if (every === undefined)
+		return {name, kind: 'long-lived', running: running.has(key), ...failing};
+	const lastRun = lastRuns.get(key);
+	return {
+		name,
+		kind: 'scheduled',
+		every,
+		...(when ? {when} : {}),
+		...(lastRun === undefined
+			? {}
+			: {lastRun, minutesAgo: roundTenth((now - lastRun) / 60_000)}),
+		...failing,
+	};
+}
+
 /** The partner agents, each with its hook's status and whether its agent runs. */
 async function gatherPartners(
 	deps: SpacesDeps,
@@ -249,8 +318,12 @@ async function gatherPartners(
 	now: number,
 ): Promise<PartnerEntry[]> {
 	const {config, repoName} = deps;
+	const partners = listPartnerAgents(config);
+	const records = partners.some(partner => partner.automations?.length)
+		? await readAutomationRecords(deps.home, repoName)
+		: null;
 	return Promise.all(
-		listPartnerAgents(config).map(async (agent): Promise<PartnerEntry> => {
+		partners.map(async (agent): Promise<PartnerEntry> => {
 			const stored = await deps.claudeStatus.readState(
 				await deps.claudeStatus.readableKey(repoName, agent.name),
 			);
@@ -268,13 +341,20 @@ async function gatherPartners(
 								agent.agent_profile || resolveAgentProfileName(config),
 						}),
 				...spaceStatusFields(stored, facts),
-				running: facts !== null && !facts.exited,
+				running: facts !== null && agentRuns(facts),
 				...(agent.attach
 					? {
 							tmux: {
 								socket: agent.attach.socket,
 								session: agent.attach.session,
 							},
+						}
+					: {}),
+				...(records && agent.automations?.length
+					? {
+							automations: agent.automations.map(automation =>
+								automationEntry(agent.name, automation, records, now),
+							),
 						}
 					: {}),
 			};
@@ -306,17 +386,22 @@ async function gatherPartners(
 export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 	const {repoName, home} = deps;
 	const now = deps.now ?? Date.now();
+	// An agent reads this as the list of spaces. A registry that could not
+	// be read must not tell it there are none.
+	const unreadable = (error: unknown): SpacesReport => ({
+		error: `Could not read the open spaces: ${error instanceof Error ? error.message : String(error)}`,
+		spaces: [],
+	});
 	let keys: string[];
 	try {
 		keys = deps.registry.openSpaces();
 	} catch (error) {
-		// An agent reads this as the list of spaces. A registry that could not
-		// be read must not tell it there are none.
-		return {
-			error: `Could not read the open spaces: ${error instanceof Error ? error.message : String(error)}`,
-			spaces: [],
-		};
+		return unreadable(error);
 	}
+
+	const read = readStations(deps);
+	if (read.kind === 'unreadable') return unreadable(read.error);
+	const {stations} = read;
 
 	const identities = new Map<string, SpaceIdentity>();
 	for (const key of keys) {
@@ -408,10 +493,15 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 			entry.tmuxSession =
 				deps.tmuxDetails?.sessions({repo: repoName, key: name})?.agentSession ??
 				null;
+			entry.parent = parentOf(stations, name);
 			entry.prUrl = prUrl;
+			// A child's branch started from its parent's, so against the default
+			// branch the parent's commits would count as the child's.
+			const link = stations.parents.get(name);
+			const base = (link && baseBranchOf(link)) ?? undefined;
 			entry.git =
 				worktree && (await pathExists(worktree))
-					? await deps.gitSummary(worktree).catch(() => null)
+					? await deps.gitSummary(worktree, base).catch(() => null)
 					: null;
 			const titleMap = await titles;
 			entry.title = titleMap.get(name) ?? null;
@@ -437,17 +527,31 @@ async function git(cwd: string, args: string[]): Promise<string> {
 	return stdout.trim();
 }
 
-async function resolveBase(cwd: string): Promise<string | null> {
+async function refExists(cwd: string, ref: string): Promise<boolean> {
+	try {
+		await git(cwd, ['rev-parse', '--verify', '--quiet', ref]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The branch to compare against: `recorded` while it exists, else the repo's
+ * default branch. A child's recorded base is its parent's branch, which is
+ * deleted once the parent merges.
+ */
+export async function resolveBase(
+	cwd: string,
+	recorded?: string,
+): Promise<string | null> {
+	if (recorded !== undefined && (await refExists(cwd, recorded)))
+		return recorded;
 	try {
 		return await git(cwd, ['rev-parse', '--abbrev-ref', 'origin/HEAD']);
 	} catch {
 		for (const branch of ['main', 'master']) {
-			try {
-				await git(cwd, ['rev-parse', '--verify', '--quiet', branch]);
-				return branch;
-			} catch {
-				// Try the next name
-			}
+			if (await refExists(cwd, branch)) return branch;
 		}
 
 		return null;
@@ -468,27 +572,44 @@ export function parseShortstat(
 /**
  * Commits ahead of the base branch, and the diff from where the branch left
  * it to the working tree, so uncommitted work counts and upstream changes
- * since then don't.
+ * since then don't. The base is `base` while that branch exists, else the
+ * repo's default branch.
  */
 export async function worktreeGitSummary(
 	cwd: string,
+	base?: string,
 ): Promise<GitSummary | null> {
-	const base = await resolveBase(cwd);
-	if (!base) return null;
+	const against = await resolveBase(cwd, base);
+	if (!against) return null;
 	const [ahead, mergeBase] = await Promise.all([
-		git(cwd, ['rev-list', '--count', `${base}..HEAD`]),
-		git(cwd, ['merge-base', base, 'HEAD']),
+		git(cwd, ['rev-list', '--count', `${against}..HEAD`]),
+		git(cwd, ['merge-base', against, 'HEAD']),
 	]);
 	const [stat, untracked] = await Promise.all([
 		git(cwd, ['diff', '--shortstat', mergeBase]),
 		git(cwd, ['ls-files', '--others', '--exclude-standard']),
 	]);
 	return {
-		base,
+		base: against,
 		ahead: Number(ahead),
 		...parseShortstat(stat),
 		untracked: untracked ? untracked.split('\n').length : 0,
 	};
+}
+
+function describeAutomation(automation: AutomationEntry): string {
+	const facts =
+		automation.kind === 'long-lived'
+			? ['long-lived', automation.running ? 'running' : 'not running']
+			: [
+					`every ${automation.every}`,
+					...(automation.when ? [automation.when] : []),
+					automation.minutesAgo === undefined
+						? 'not run yet'
+						: `ran ${age(automation.minutesAgo)}`,
+				];
+	if (automation.failure) facts.push(`failing: ${automation.failure}`);
+	return `${automation.name} (${facts.join(', ')})`;
 }
 
 function age(minutes: number | undefined): string {
@@ -514,6 +635,9 @@ export function formatSpaces(report: SpacesReport): string {
 			partner.running ? partner.status : 'not running',
 			age(partner.minutesAgo),
 			partner.description ?? '',
+			partner.automations
+				? `automations: ${partner.automations.map(automation => describeAutomation(automation)).join(', ')}`
+				: '',
 		]
 			.filter(Boolean)
 			.join('  '),
@@ -548,15 +672,16 @@ export async function runSpacesCommand(
 		SpacesDeps,
 		'fetchTitles' | 'gitSummary' | 'now' | 'titleTimeoutMs'
 	> & {
+		issues: Pick<IssueReads, 'getIssues'>;
 		json: boolean;
 		out: (text: string) => void;
 	},
 ): Promise<number> {
-	const {json, out, ...deps} = options;
+	const {issues: issueReads, json, out, ...deps} = options;
 	const report = await gatherSpaces({
 		...deps,
 		async fetchTitles(keys) {
-			const issues = await getIssues(keys);
+			const issues = await issueReads.getIssues(keys);
 			return new Map(
 				[...issues].map(([key, issue]) => [key, issue?.title ?? null]),
 			);

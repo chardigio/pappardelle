@@ -8,6 +8,7 @@ import type {TrackerIssue} from './providers/types.ts';
 import {readBackendEnv} from './backends.ts';
 import {herdrRuntime} from './herdr/runtime.ts';
 import {KIND_LABEL, REPO_LABEL, SPACE_LABEL} from './herdr/terminals.ts';
+import {readStations} from './space-parents-sqlite.ts';
 import {killSpaceSessions, type AsyncTmuxRunner} from './tmux.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
@@ -71,6 +72,10 @@ function fakeDeps(overrides: Partial<CloseCommandDeps> = {}) {
 		},
 		currentSpace: async () => ({kind: 'none'}),
 		liveSpaces: async () => ({kind: 'live', keys: new Set()}),
+		stations: () => ({
+			kind: 'stations',
+			stations: {open: new Set(), starting: new Set(), parents: new Map()},
+		}),
 		mainRepoRoot: '/repo',
 		spawnTeardown(key, cwd) {
 			events.push(`spawn ${key} ${cwd}`);
@@ -393,6 +398,72 @@ test('a space still being set up by a live idow is not closed', async () => {
 	expect(events.includes('kill STA-1')).toBe(false);
 });
 
+/** Stores where STA-2 was opened as a child of STA-1, which is open. */
+async function parentStores() {
+	const state = await testState();
+	await recordIdentities(state, ['STA-1', 'STA-2']);
+	await state.daos.registry.add('STA-1');
+	await state.daos.spaceParents.record({
+		key: 'STA-2',
+		parent: 'STA-1',
+		kind: 'space',
+		baseBranch: 'STA-1',
+	});
+	return {
+		registry: state.daos.registry,
+		stations: () => readStations(state.daos),
+	};
+}
+
+test('a parent is not closed while a child is open, and is once the child has closed', async () => {
+	const stores = await parentStores();
+	await stores.registry.add('STA-2');
+	for (const close of closes) {
+		const {deps, events} = fakeDeps(stores);
+		expect(await close(deps)).toBe(1);
+		expect(events.length).toBe(1);
+		expect(events[0]!).toMatch(
+			/^(print|log) STA-1 still has child spaces: STA-2; close them first$/,
+		);
+	}
+
+	const child = fakeDeps(stores);
+	expect(await runCloseCommand({key: 'STA-2', yes: true}, child.deps)).toBe(0);
+	const parent = fakeDeps(stores);
+	expect(await runCloseCommand({key: 'STA-1', yes: true}, parent.deps)).toBe(0);
+	expect(stores.registry.phase('STA-1')).toStrictEqual({kind: 'unknown'});
+});
+
+// idow opens the child when its setup finishes, under a parent that would be gone.
+test('a parent is not closed while a child is still being set up', async () => {
+	const stores = await parentStores();
+	await stores.registry.reserveStart('STA-2', process.ppid);
+	const {deps, events} = fakeDeps({
+		...stores,
+		liveSpaces: async () => ({kind: 'live', keys: new Set(['STA-2'])}),
+	});
+	expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(1);
+	expect(events).toStrictEqual([
+		'print STA-1 still has child spaces: STA-2; close them first',
+	]);
+});
+
+test('a parent is not closed when a child opened while the confirm waited', async () => {
+	const stores = await parentStores();
+	const {deps, events} = fakeDeps({
+		...stores,
+		isTTY: true,
+		async confirm() {
+			await stores.registry.reserveStart('STA-2', process.ppid);
+			return true;
+		},
+	});
+	expect(await runCloseCommand({key: 'STA-1', yes: false}, deps)).toBe(1);
+	expect(events).toStrictEqual([
+		'print STA-1 still has child spaces: STA-2; close them first',
+	]);
+});
+
 test('a close that the registry cannot record ends no sessions and says why', async () => {
 	for (const close of closes) {
 		const {deps, events} = fakeDeps();
@@ -417,7 +488,6 @@ test('a space the registry cannot remove is reported as closed but still registe
 	}
 });
 
-// tmux.ts reads one set of stores for the whole process.
 test('close kills the sessions stored for the space, and knows its own session by them', async () => {
 	const state = await testTmuxState();
 	await state.daos.spaceIdentities.record({
@@ -437,7 +507,7 @@ test('close kills the sessions stored for the space, and knows its own session b
 	});
 
 	const {deps} = fakeDeps({
-		killSpaceSessions: async key => killSpaceSessions(key, {run}),
+		killSpaceSessions: async key => killSpaceSessions(state.spaces, key, {run}),
 	});
 	expect(await runCloseTeardown('STA-1', deps)).toBe(0);
 	expect(killed).toStrictEqual([
@@ -447,7 +517,7 @@ test('close kills the sessions stored for the space, and knows its own session b
 	]);
 
 	const runtime = tmuxRuntime({
-		identities: state.daos.spaceIdentities,
+		spaces: state.spaces,
 		runners: {
 			inner: args =>
 				args[0] === 'display-message'
@@ -465,9 +535,8 @@ test('close kills the sessions stored for the space, and knows its own session b
 	expect(inside.events.includes('spawn STA-1 /repo')).toBe(true);
 });
 
-// tmux.ts reads one set of stores for the whole process.
 test('a space with no stored names closes with no sessions to end', async () => {
-	await testTmuxState();
+	const {spaces} = await testTmuxState();
 	const calls: string[][] = [];
 	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
@@ -475,7 +544,7 @@ test('a space with no stored names closes with no sessions to end', async () => 
 	});
 
 	const {deps, events} = fakeDeps({
-		killSpaceSessions: async key => killSpaceSessions(key, {run}),
+		killSpaceSessions: async key => killSpaceSessions(spaces, key, {run}),
 	});
 	expect(await runCloseTeardown('STA-1', deps)).toBe(0);
 	expect(calls).toStrictEqual([]);

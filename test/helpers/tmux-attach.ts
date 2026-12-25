@@ -1,23 +1,78 @@
 import {
 	EXISTING_ONLY,
 	LAST_RUN_UNREADABLE,
+	prepareAgentLaunch,
+	prepareCompanionLaunch,
 	resolveSpaceLaunch,
+	storedLaunchOf,
+	type AgentLaunchInputs,
+	type CompanionLaunchInputs,
+	type LaunchContext,
 } from '../../source/agent-launch.ts';
-import type {ConfigLoad} from '../../source/config.ts';
+import type {StartPolicy} from '../../source/backend-port.ts';
+import {configPathsOf, type ConfigLoad} from '../../source/config.ts';
 import {agentFrameTitle} from '../../source/config-launch-flags.ts';
-import {readReportedConfig} from '../../source/config-report.ts';
-import {showSpace} from '../../source/show-space.ts';
+import {reportConfigLoad} from '../../source/config-report.ts';
 import {
-	agentStartPolicy,
-	companionStartPolicy,
+	fileConfigSource,
+	readConfigOnce,
+} from '../../source/config-repository.ts';
+import {showSpace} from '../../source/show-space.ts';
+import type {StateDaos} from '../../source/state-daos.ts';
+import {readCheckout} from '../../source/space-target.ts';
+import {
+	getWorktreePath,
 	showInViewers,
 	spaceAgentName,
-	storedLaunch,
 	type AsyncTmuxRunner,
+	type TmuxSpaces,
+	type TmuxViewer,
 	type ViewerRequest,
 } from '../../source/tmux.ts';
 
 let latestConfigLoad: ConfigLoad | undefined;
+
+function launchContext({daos, checkout}: TmuxSpaces): LaunchContext {
+	return {
+		backend: 'tmux',
+		mainRepoRoot: () => checkout.mainRoot,
+		worktreePath: async key => getWorktreePath(daos.spaceIdentities, key),
+		stateDb: daos.dbPath,
+	};
+}
+
+/** Starts a space's agent as `inputs` say, preparing it only when it must start. */
+export function agentStartPolicy(
+	spaces: TmuxSpaces,
+	issueKey: string,
+	inputs: AgentLaunchInputs,
+): StartPolicy {
+	return {
+		kind: 'start',
+		prepare: async () =>
+			prepareAgentLaunch(
+				{repo: spaces.checkout.repoName, key: issueKey},
+				inputs,
+				{...launchContext(spaces), states: spaces.daos.spaceState},
+			),
+	};
+}
+
+export function companionStartPolicy(
+	spaces: TmuxSpaces,
+	issueKey: string,
+	inputs: CompanionLaunchInputs,
+): StartPolicy {
+	return {
+		kind: 'start',
+		prepare: async () =>
+			prepareCompanionLaunch(
+				{repo: spaces.checkout.repoName, key: issueKey},
+				inputs,
+				launchContext(spaces),
+			),
+	};
+}
 
 /**
  * Show a space in the tmux viewer panes the way the TUI asks for it: the
@@ -27,6 +82,7 @@ let latestConfigLoad: ConfigLoad | undefined;
  * the viewers then show, so none is shown.
  */
 export async function attachToSpace(
+	{viewer, daos}: {viewer: TmuxViewer; daos: StateDaos},
 	agentViewerPaneId: string,
 	companionViewerPaneId: string,
 	issueKey: string,
@@ -40,13 +96,15 @@ export async function attachToSpace(
 		configLoad: ConfigLoad;
 	},
 ): Promise<boolean> {
+	const {spaces} = viewer;
+	const {spaceState} = spaces.daos;
 	const name = options.label ?? issueKey;
-	const stored = () => storedLaunch(issueKey);
 	const request: ViewerRequest = {
 		signal: options.signal,
 		run: options.run,
 		title: agentFrameTitle(
 			spaceAgentName(
+				spaceState,
 				latestConfigLoad ?? options.configLoad,
 				issueKey,
 				issueTitle,
@@ -54,9 +112,18 @@ export async function attachToSpace(
 			name,
 		),
 		async start() {
-			const load = await readReportedConfig();
+			// The config files as they are now, as the TUI's repository holds them.
+			const {load} = await readConfigOnce(
+				fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+			);
+			reportConfigLoad(load);
 			latestConfigLoad = load;
-			const launch = resolveSpaceLaunch(issueKey, issueTitle, load, stored());
+			const launch = resolveSpaceLaunch(
+				issueKey,
+				issueTitle,
+				load,
+				storedLaunchOf(issueKey, daos),
+			);
 			return {
 				...(launch.kind === 'held-back'
 					? {agent: EXISTING_ONLY, companion: EXISTING_ONLY}
@@ -64,17 +131,20 @@ export async function attachToSpace(
 							agent:
 								launch.kind === 'last-run-unreadable'
 									? LAST_RUN_UNREADABLE
-									: agentStartPolicy(issueKey, {
+									: agentStartPolicy(spaces, issueKey, {
 											...launch.agent,
 											worktreePath: mainWorktreePath,
 										}),
-							companion: companionStartPolicy(issueKey, {
+							companion: companionStartPolicy(spaces, issueKey, {
 								worktreePath: mainWorktreePath,
 								command: launch.companionCommand,
 							}),
 						}),
 				title: () =>
-					agentFrameTitle(spaceAgentName(load, issueKey, issueTitle), name),
+					agentFrameTitle(
+						spaceAgentName(spaceState, load, issueKey, issueTitle),
+						name,
+					),
 			};
 		},
 	};
@@ -83,6 +153,7 @@ export async function attachToSpace(
 		{
 			show: async (_space, {started}) =>
 				showInViewers(
+					viewer,
 					{
 						listPaneId: listPaneId ?? '',
 						agentViewerPaneId,

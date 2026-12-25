@@ -36,16 +36,14 @@ import {
 import {SqliteScheduleDao} from './schedule-sqlite.ts';
 import type {IdentityDefaults, SpaceIdentityDao} from './space-identity.ts';
 import {SqliteSpaceIdentityDao} from './space-identity-sqlite.ts';
+import type {SpaceParentDao} from './space-parents.ts';
+import {SqliteSpaceParentDao} from './space-parents-sqlite.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import {SqliteSpaceRegistryDao} from './space-registry-sqlite.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {SqliteSpaceStateDao} from './space-state-sqlite.ts';
-import {
-	checkpointOutsideWrites,
-	openStateDb,
-	statusSocketPath,
-} from './state-db.ts';
+import {checkpointOutsideWrites, openStateDb} from './state-db.ts';
 import {placeOf, type StatePlace} from './state-prepare.ts';
 import {StatusClient} from './status-client.ts';
 import type {TuiMarkerDao} from './tui-marker.ts';
@@ -56,6 +54,7 @@ import {SqliteUpdateCheckDao} from './update-check-sqlite.ts';
 export type StateDaos = {
 	registry: SpaceRegistryDao;
 	spaceIdentities: SpaceIdentityDao;
+	spaceParents: SpaceParentDao;
 	claudeStatus: ClaudeStatusDao;
 	spaceState: SpaceStateDao;
 	issueMeta: IssueMetaDao;
@@ -102,7 +101,12 @@ export type StateDaoOptions = StatePlace & {
 
 export function createStateDaos(options: StateDaoOptions): StateDaos {
 	const {repo} = options;
-	const {stateDir, dbPath, identity} = placeOf(options);
+	const {
+		stateDir,
+		dbPath,
+		statusSocket: socketPath,
+		identity,
+	} = placeOf(options);
 	const identityDefaults: IdentityDefaults = {repo, ...identity};
 	const clock = options.clock ?? (() => new Date());
 	// Applied when a store opens the connection, so a database that could not
@@ -113,7 +117,6 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
 		if (checkpointsDeferred) checkpointOutsideWrites(state);
 		return state;
 	};
-	const socketPath = statusSocketPath(options.stateDir);
 	const statusClient = new StatusClient(socketPath, {repo});
 	const programStatus = createProgramStatusDao({
 		repo,
@@ -123,10 +126,12 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
 		dbPath,
 	});
 	const spaceIdentities = new SqliteSpaceIdentityDao(openDb, identityDefaults);
+	const spaceState = new SqliteSpaceStateDao(openDb, repo, clock);
 	return {
 		registry: new SqliteSpaceRegistryDao(openDb, repo, spaceIdentities),
 		spaceIdentities,
-		spaceState: new SqliteSpaceStateDao(openDb, repo, clock),
+		spaceParents: new SqliteSpaceParentDao(openDb, repo, spaceState),
+		spaceState,
 		issueMeta: new SqliteIssueMetaDao(openDb, repo, clock),
 		highlight: new SqliteHighlightDao(openDb, dbPath, repo, clock),
 		stateColors: new SqliteStateColorDao(openDb, repo),
@@ -163,7 +168,7 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
  * per repo.
  */
 export function stateDaosByRepo(
-	options: Omit<StateDaoOptions, 'repo'> = {},
+	options: StatePlace & {clock?: () => Date},
 ): (repo: string) => StateDaos {
 	const built = new Map<string, StateDaos>();
 	return repo => {

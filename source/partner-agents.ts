@@ -14,11 +14,24 @@ import {
 	quoteLaunchValue,
 	renderAgentLaunchFlags,
 	renderAgentPrompt,
+	resumeOrLaunch,
 } from './config-launch-flags.ts';
 import {agentRulesFlags} from './companion-rules.ts';
+import {
+	mayBeElsewhere,
+	type ConfigChecks,
+	type References,
+} from './config-checks.ts';
+import {expandHome} from './expand-home.ts';
+import {isRecord} from './is-record.ts';
 import {pathExists} from './path-exists.ts';
+import {
+	validateAutomations,
+	type AutomationConfig,
+} from './partner-automations.ts';
 import {shellQuote} from './shell-quote.ts';
 import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
+import {childrenOf, type Stations} from './station.ts';
 import {claudeProjectDir} from './space-state.ts';
 
 /**
@@ -71,8 +84,15 @@ export interface PartnerAgentConfig {
 	agent_profile?: string;
 	/** Prompt for the first launch only; a resume does not run it again. */
 	initialization_command?: string;
+	/**
+	 * A file of standing instructions the partner is told to read at every
+	 * launch: a path in the main checkout, `~/…` or absolute.
+	 */
+	instructions_file?: string;
 	/** Show this external session in place of launching an agent. */
 	attach?: PartnerAgentAttach;
+	/** Scripts whose output Pappardelle sends to this partner. */
+	automations?: AutomationConfig[];
 }
 
 export type PartnerAgent = PartnerAgentConfig & {name: string};
@@ -121,17 +141,14 @@ export function attachedPartnerSessions(
 	);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isNonEmptyString(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
 }
 
 export function validatePartnerAgents(
 	value: unknown,
-	agentProfileNames: ReadonlySet<string>,
+	references: References,
+	checks: ConfigChecks,
 ): string[] {
 	if (value === undefined) return [];
 	if (!isRecord(value)) return ['agents: must be an object'];
@@ -152,6 +169,7 @@ export function validatePartnerAgents(
 			'description',
 			'agent_profile',
 			'initialization_command',
+			'instructions_file',
 		] as const) {
 			if (raw[field] !== undefined && typeof raw[field] !== 'string')
 				errors.push(`${prefix}.${field}: must be a string`);
@@ -174,7 +192,7 @@ export function validatePartnerAgents(
 		if (
 			typeof profile === 'string' &&
 			profile !== '' &&
-			!agentProfileNames.has(profile)
+			!references.agentProfiles.has(profile)
 		)
 			errors.push(
 				`${prefix}.agent_profile: agent profile "${profile}" not found in agent_profiles`,
@@ -184,6 +202,15 @@ export function validatePartnerAgents(
 		if (typeof init === 'string' && /[\r\n]/.test(init.trimEnd()))
 			errors.push(`${prefix}.initialization_command: must be a single line`);
 
+		const instructions = raw['instructions_file'];
+		if (
+			typeof instructions === 'string' &&
+			(!instructions.trim() || /[\r\n]/.test(instructions.trim()))
+		)
+			errors.push(`${prefix}.instructions_file: must be a path on one line`);
+
+		errors.push(...validateAutomations(raw['automations'], prefix));
+
 		const {attach} = raw;
 		if (attach === undefined) continue;
 		if (!isRecord(attach)) {
@@ -192,7 +219,10 @@ export function validatePartnerAgents(
 		}
 
 		for (const field of ['socket', 'session'] as const) {
-			if (!isNonEmptyString(attach[field]))
+			if (
+				!isNonEmptyString(attach[field]) &&
+				!mayBeElsewhere(attach[field], checks)
+			)
 				errors.push(`${prefix}.attach.${field}: required non-empty string`);
 		}
 
@@ -201,13 +231,16 @@ export function validatePartnerAgents(
 		if (attach['resize'] !== undefined && typeof attach['resize'] !== 'boolean')
 			errors.push(`${prefix}.attach.resize: must be a boolean`);
 
-		// Pappardelle launches nothing for an attach agent, so a first prompt
+		// Pappardelle launches nothing for an attach agent, so a launch prompt
 		// would silently do nothing. An agent_profile stays: the program that
 		// starts the agent reads its flags (`agent-profile flags`).
-		if (raw['initialization_command'] !== undefined)
-			errors.push(
-				`${prefix}: initialization_command does not apply to an attach agent`,
-			);
+		for (const field of [
+			'initialization_command',
+			'instructions_file',
+		] as const) {
+			if (raw[field] !== undefined)
+				errors.push(`${prefix}: ${field} does not apply to an attach agent`);
+		}
 	}
 
 	return errors;
@@ -220,7 +253,15 @@ export function attachTmuxBinary(
 ): string | undefined {
 	const binary = attach.tmux?.trim();
 	if (!binary) return undefined;
-	return binary.startsWith('~/') ? path.join(home, binary.slice(2)) : binary;
+	return expandHome(binary, home);
+}
+
+function partnerInstructionsFile(
+	agent: PartnerAgentConfig,
+	home: string,
+): string | undefined {
+	const file = agent.instructions_file?.trim();
+	return file && expandHome(file, home);
 }
 
 /** The `-L name` or `-S path` words that name an attach partner's server. */
@@ -266,6 +307,8 @@ export function buildPartnerLaunchCommand(
 		skipPermissions: boolean;
 		sessionId?: string;
 		initializationCommand?: string;
+		/** Read at every launch, so it is in the prompt of a resume too. */
+		instructionsFile?: string;
 		/** Pass the companion rules at launch, as workspace_aware_agents does. */
 		rules?: boolean;
 		/** Claude's auto memory folder for this partner; see partnerMemoryDir. */
@@ -284,35 +327,90 @@ export function buildPartnerLaunchCommand(
 	if (agentProfile.isClaude && options.memoryDir)
 		base += ` --settings ${shellQuote(JSON.stringify({autoMemoryDirectory: options.memoryDir}))}`;
 
+	const prompt = (...parts: Array<string | undefined>) => {
+		const text = parts.filter(Boolean).join(' ');
+		return text ? renderAgentPrompt(text, agentProfile.promptArgs) : '';
+	};
+	const instructions =
+		options.instructionsFile &&
+		`Read your standing instructions in ${options.instructionsFile} before anything else, and follow them.`;
 	const init = options.initializationCommand?.trim();
-	let launch = base;
-	if (init) {
-		const prefix = agentProfile.skillPrefix;
-		launch = `${base}${renderAgentPrompt(
-			init.startsWith(prefix) ? init : prefix + init,
-			agentProfile.promptArgs,
-		)}`;
-	}
+	const prefix = agentProfile.skillPrefix;
+	const command = init && (init.startsWith(prefix) ? init : prefix + init);
+	const launch = base + prompt(command, instructions);
 
 	const resumeArgs = options.sessionId
 		? bindResumeArgs(agentProfile, options.sessionId)
 		: undefined;
 	if (!resumeArgs) return launch;
-	return `${base} ${resumeArgs} || { printf '\\033[A\\033[2K'; false; } || ${launch}`;
+	return resumeOrLaunch(`${base} ${resumeArgs}${prompt(instructions)}`, launch);
 }
 
 /**
- * The session keys the startup reaper must keep: the registered workspaces
- * plus every configured partner agent, whose sessions are not in the
- * registry. A partner removed from the config is reaped like any orphan.
+ * Partners taken out of `agents:` that still have a child open or starting.
+ * They keep their sessions and row until their last child closes, since the
+ * children report to them.
+ */
+export function heldPartners(
+	config: Pick<PappardelleConfig, 'agents'> | null | undefined,
+	stations: Stations,
+): string[] {
+	const unconfigured = new Set(
+		[...stations.parents.values()]
+			.filter(link => link.kind === 'partner' && !config?.agents?.[link.parent])
+			.map(link => link.parent),
+	);
+	return [...unconfigured].filter(
+		partner => childrenOf(stations, partner).length > 0,
+	);
+}
+
+/**
+ * The session keys the startup reaper must keep: the registered workspaces,
+ * every configured partner agent, whose sessions are not in the registry,
+ * and the held partners that have stored session names. A partner removed
+ * from the config with no child left is reaped like any orphan.
  */
 export function keptSessionKeys(
 	registered: Iterable<string>,
 	config: Pick<PappardelleConfig, 'agents'> | null | undefined,
+	stations: Stations,
+	named: ReadonlySet<string>,
 ): Set<string> {
 	const keys = new Set(registered);
 	for (const agent of listPartnerAgents(config)) keys.add(agent.name);
+	// The reaper reaps nothing when a kept key has no stored names.
+	for (const partner of heldPartners(config, stations))
+		if (named.has(partner)) keys.add(partner);
 	return keys;
+}
+
+/**
+ * What a partner was launched with that only a restart picks up. The
+ * initialization command is left out: it is the first launch's prompt, and a
+ * restart resumes. Undefined for a name that is not a configured partner.
+ */
+export function partnerLaunchKey(
+	config: PappardelleConfig,
+	repoName: string,
+	name: string,
+	home = homedir(),
+): string | undefined {
+	const agent = findPartnerAgent(config, name);
+	if (!agent) return undefined;
+	if (agent.attach) return JSON.stringify({attach: agent.attach});
+	const profile = partnerAgentProfile(config, agent);
+	return JSON.stringify({
+		launch: buildPartnerLaunchCommand(name, profile, {
+			skipPermissions: getDangerouslySkipPermissions(config),
+			instructionsFile: partnerInstructionsFile(agent, home),
+			rules: workspaceAwareAgents(config),
+			memoryDir: partnerMemoryDir(repoName, name, home),
+		}),
+		env: profile.env,
+		// The partner reads it in its MCP instructions, built when it starts.
+		description: agent.description,
+	});
 }
 
 /**
@@ -327,15 +425,39 @@ export function partnerMemoryDir(
 	name: string,
 	home = homedir(),
 ): string {
+	return path.join(partnerDir(repoName, name, home), 'memory');
+}
+
+/**
+ * Where an automation keeps what it needs between runs, given to it as
+ * `PAPPARDELLE_AUTOMATION_STATE_DIR`. Pappardelle never deletes it: a
+ * partner removed and added back picks up where its scripts left off.
+ */
+export function automationStateDir(
+	repoName: string,
+	partner: string,
+	automation: string,
+	home = homedir(),
+): string {
 	return path.join(
-		home,
-		'.pappardelle',
-		'repos',
-		repoName,
-		'agents',
-		name,
-		'memory',
+		partnerDir(repoName, partner, home),
+		'automations',
+		automation,
 	);
+}
+
+/**
+ * In an automation's state folder once a run has done well. Until then its
+ * script is told it is on its first run, and deleting the folder starts over.
+ */
+export const RAN_MARKER = '.pappardelle-ran';
+
+export async function isFirstRun(stateDir: string): Promise<boolean> {
+	return !(await pathExists(path.join(stateDir, RAN_MARKER)));
+}
+
+function partnerDir(repoName: string, name: string, home: string): string {
+	return path.join(home, '.pappardelle', 'repos', repoName, 'agents', name);
 }
 
 /**
@@ -353,6 +475,15 @@ export function partnerAgentProfile(
 	);
 }
 
+/** A partner's row in the rail. */
+export type PartnerAgentRow = {
+	name: string;
+	worktreePath: string | null;
+	emoji?: string;
+	/** Held: taken out of `agents:`, kept until its last child closes. */
+	removed?: boolean;
+};
+
 /** How a partner agent's pane or block is started. */
 export type PartnerLaunch = {
 	/**
@@ -366,6 +497,8 @@ export type PartnerLaunch = {
 	skipPermissions: boolean;
 	rules: boolean;
 	companionCommand: string;
+	/** The file its launch prompt names, relative to the main checkout or absolute. */
+	instructionsFile?: string;
 };
 
 /** Undefined when `name` is not a configured partner agent. */
@@ -395,14 +528,17 @@ export function resolvePartnerLaunch(
 			command: () => buildAttachCommand(name, attach, home),
 		};
 	const recorded = sessionId(profile.name);
+	const instructionsFile = partnerInstructionsFile(agent, home);
 	return {
 		...base,
 		attached: false,
+		instructionsFile,
 		command: (launched = profile) =>
 			buildPartnerLaunchCommand(name, launched, {
 				skipPermissions,
 				sessionId: recorded,
 				initializationCommand: agent.initialization_command,
+				instructionsFile,
 				rules,
 				memoryDir: partnerMemoryDir(repoName, name, home),
 			}),
@@ -410,14 +546,16 @@ export function resolvePartnerLaunch(
 }
 
 /**
- * The rail rows for the configured partner agents, in config order. A row
- * without an emoji of its own takes `default_emoji`, as the main row does.
+ * The rail rows for the configured partner agents, in config order, then the
+ * held ones, marked removed. A row without an emoji of its own takes
+ * `default_emoji`, as the main row does.
  */
 export function partnerAgentRows(
 	config: Pick<PappardelleConfig, 'agents' | 'default_emoji'> | null,
 	mainRepoRoot: string | null,
-): Array<{name: string; worktreePath: string | null; emoji?: string}> {
-	return listPartnerAgents(config).map(agent => {
+	held: readonly string[] = [],
+): PartnerAgentRow[] {
+	const configured = listPartnerAgents(config).map(agent => {
 		const emoji = agent.emoji ?? config?.default_emoji;
 		return {
 			name: agent.name,
@@ -425,6 +563,15 @@ export function partnerAgentRows(
 			...(emoji === undefined ? {} : {emoji}),
 		};
 	});
+	const removed = held.map(name => ({
+		name,
+		worktreePath: mainRepoRoot,
+		removed: true,
+		...(config?.default_emoji === undefined
+			? {}
+			: {emoji: config.default_emoji}),
+	}));
+	return [...configured, ...removed];
 }
 
 /**
@@ -475,6 +622,27 @@ export async function partnerTranscript(
 	return (await pathExists(file)) ? file : null;
 }
 
+/** An automation in `spaces_list`: what the config says, and how it is doing. */
+export type AutomationEntry =
+	| {
+			name: string;
+			kind: 'scheduled';
+			every: string;
+			when?: string;
+			/** When its last run started. */
+			lastRun?: number;
+			minutesAgo?: number;
+			/** Why its last run failed; absent when it did well. */
+			failure?: string;
+	  }
+	| {
+			name: string;
+			kind: 'long-lived';
+			running: boolean;
+			/** Why it keeps ending; absent once it has stayed up. */
+			failure?: string;
+	  };
+
 /**
  * A partner agent on the board that `pappardelle spaces` (spaces_list) shows
  * beside the spaces, so a coordinator sees every agent in the kitchen in one
@@ -501,4 +669,5 @@ export type PartnerEntry = {
 	tmux?: {socket: string; session: string};
 	/** Its latest prompt and the last reply to it, from its own transcript. */
 	lastTurn?: {prompt: string; ts?: string; reply?: string};
+	automations?: AutomationEntry[];
 };

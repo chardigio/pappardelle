@@ -18,11 +18,13 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {BeadsProvider} from '../source/providers/beads-provider.ts';
+import {configPathsOf, matchProfileByProject} from '../source/config.ts';
 import {
-	getRepoRoot,
-	loadConfig,
-	matchProfileByProject,
-} from '../source/config.ts';
+	fileConfigSource,
+	requireConfig,
+	readConfigOnce,
+} from '../source/config-repository.ts';
+import {readCheckout} from '../source/space-target.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -73,13 +75,13 @@ async function firstIssueId(cwd: string): Promise<string | undefined> {
 async function main(): Promise<number> {
 	console.log('Beads Provider — Local Verification');
 
-	let repoRoot: string;
-	try {
-		repoRoot = getRepoRoot();
-	} catch {
+	const lookup = readCheckout(process.env);
+	if (lookup.kind !== 'checkout') {
 		console.error('❌ Not in a git repository — beads needs one.');
 		return 1;
 	}
+
+	const {repoRoot} = lookup.checkout;
 
 	console.log(`Repo root: ${repoRoot}`);
 	console.log(`Writes: ${ALLOW_WRITES ? 'ENABLED' : 'disabled (read-only)'}`);
@@ -154,7 +156,11 @@ async function main(): Promise<number> {
 	// ------------------------------------------------------------------
 	header('Profile resolution from the ID prefix');
 	try {
-		const config = await loadConfig();
+		const config = requireConfig(
+			await readConfigOnce(
+				fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+			),
+		);
 		const match = issue.project
 			? matchProfileByProject(config, issue.project.name, issue.project.key)
 			: null;

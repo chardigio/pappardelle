@@ -1,13 +1,23 @@
 // Jira issue tracker provider — wraps acli (Atlassian CLI)
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
-import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
+import {
+	isTimeout,
+	runProcess,
+	stdoutOf,
+	type ProcessOutcome,
+} from '../subprocess.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
+import {trackerWrite} from './tracker-write.ts';
 import type {
+	IssueLineage,
+	IssueLineageLookup,
 	IssueTrackerProvider,
+	OnTimeout,
 	TrackerIssue,
 	TrackerProviderName,
+	TrackerWrite,
 } from './types.ts';
 
 const log = createLogger('jira-provider');
@@ -23,6 +33,9 @@ const ACLI_TIMEOUT_MS = 60_000;
 const ACLI_VIEW_FIELDS = 'summary,status,project,labels';
 const ACLI_SEARCH_FIELDS =
 	'issuetype,key,assignee,priority,status,summary,labels';
+const ACLI_LINEAGE_FIELDS = 'issuetype,parent';
+
+const EPIC_ISSUE_TYPE = 'Epic';
 
 interface CacheEntry {
 	issue: TrackerIssue | null;
@@ -122,6 +135,40 @@ export function mapJiraIssue(raw: Record<string, unknown>): TrackerIssue {
 			: null,
 		labels,
 	};
+}
+
+/**
+ * Reads the parent from `fields.parent` only. A company-managed project that
+ * still links epics through the older "Epic Link" custom field reports none.
+ */
+export function jiraLineage(raw: Record<string, unknown>): IssueLineage | null {
+	const fields = (raw['fields'] as Record<string, unknown>) ?? {};
+	const issueType = (fields['issuetype'] as Record<string, unknown>) ?? {};
+	const parent = (fields['parent'] as Record<string, unknown>) ?? {};
+	const typeName = issueType['name'];
+	if (typeof typeName !== 'string') return null;
+	const parentKey = parent['key'];
+	return {
+		kind: typeName === EPIC_ISSUE_TYPE ? 'epic' : 'issue',
+		parent: typeof parentKey === 'string' ? parentKey : null,
+	};
+}
+
+/** acli may exit 1 having written the issue's JSON to stdout. */
+function jsonFromFailedExit(
+	outcome: ProcessOutcome,
+): Record<string, unknown> | null {
+	if (
+		outcome.kind !== 'exited' ||
+		outcome.code === 0 ||
+		!outcome.stdout.trim().startsWith('{')
+	)
+		return null;
+	try {
+		return JSON.parse(outcome.stdout) as Record<string, unknown>;
+	} catch {
+		return null;
+	}
 }
 
 function searchArgs(jql: string): string[] {
@@ -227,6 +274,48 @@ export class JiraProvider implements IssueTrackerProvider {
 		return issue;
 	}
 
+	/**
+	 * One work item as `acli … view` prints it, or undefined when acli isn't
+	 * installed. Throws once the retries are spent, or at the first timeout
+	 * when `onTimeout` is `give-up`.
+	 */
+	private async viewWorkItem(
+		issueKey: string,
+		fields: string,
+		onTimeout: OnTimeout,
+		missingWarning: string,
+	): Promise<Record<string, unknown> | undefined> {
+		const args = [
+			'jira',
+			'workitem',
+			'view',
+			issueKey,
+			'--fields',
+			fields,
+			'--json',
+		];
+		for (let attempt = 1; ; attempt++) {
+			try {
+				const outcome = await this.acli(args, missingWarning);
+				if (!outcome) return undefined;
+				return (
+					jsonFromFailedExit(outcome) ??
+					(JSON.parse(stdoutOf('acli', args, outcome)) as Record<
+						string,
+						unknown
+					>)
+				);
+			} catch (err) {
+				if (attempt === MAX_RETRIES) throw err;
+				if (onTimeout === 'give-up' && isTimeout(err)) throw err;
+				log.debug(
+					`View Jira issue ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
+				);
+				await this.sleepFn(RETRY_DELAY_MS);
+			}
+		}
+	}
+
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
 		if (this.acliMissing) {
 			return this.issueCache.get(issueKey)?.issue ?? null;
@@ -244,73 +333,49 @@ export class JiraProvider implements IssueTrackerProvider {
 			return cached.issue;
 		}
 
-		const args = [
-			'jira',
-			'workitem',
-			'view',
-			issueKey,
-			'--fields',
-			ACLI_VIEW_FIELDS,
-			'--json',
-		];
-		let lastError: unknown;
-		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-			try {
-				const outcome = await this.acli(
-					args,
-					'acli binary not found on PATH — Jira issue fetching disabled. Install acli or check your PATH.',
-				);
-				if (!outcome) {
-					this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
-					return null;
-				}
-
-				// acli may exit 1 having written the issue's JSON to stdout.
-				if (
-					outcome.kind === 'exited' &&
-					outcome.code !== 0 &&
-					outcome.stdout.trim().startsWith('{')
-				) {
-					try {
-						const issue = this.cacheFetched(
-							JSON.parse(outcome.stdout) as Record<string, unknown>,
-							issueKey,
-						);
-						log.debug(
-							`Fetched Jira issue ${issueKey} (from non-zero exit): ${issue.title}`,
-						);
-						return issue;
-					} catch {
-						/* stdout wasn't valid JSON after all */
-					}
-				}
-
-				const issue = this.cacheFetched(
-					JSON.parse(stdoutOf('acli', args, outcome)) as Record<
-						string,
-						unknown
-					>,
-					issueKey,
-				);
+		try {
+			const raw = await this.viewWorkItem(
+				issueKey,
+				ACLI_VIEW_FIELDS,
+				'retry',
+				'acli binary not found on PATH — Jira issue fetching disabled. Install acli or check your PATH.',
+			);
+			if (raw) {
+				const issue = this.cacheFetched(raw, issueKey);
 				log.debug(`Fetched Jira issue ${issueKey}: ${issue.title}`);
 				return issue;
-			} catch (err) {
-				lastError = err;
-				if (attempt < MAX_RETRIES) {
-					log.debug(
-						`Fetch Jira issue ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-					);
-					await this.sleepFn(RETRY_DELAY_MS);
-				}
 			}
+		} catch (err) {
+			log.warn(
+				`Failed to fetch Jira issue ${issueKey} after ${MAX_RETRIES} attempts`,
+				sanitizeSubprocessError(err),
+			);
 		}
 
-		log.warn(
-			`Failed to fetch Jira issue ${issueKey} after ${MAX_RETRIES} attempts`,
-			sanitizeSubprocessError(lastError),
-		);
 		this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
 		return null;
+	}
+
+	async getIssueLineage(issueKey: string): Promise<IssueLineageLookup> {
+		try {
+			const raw = await this.viewWorkItem(
+				issueKey,
+				ACLI_LINEAGE_FIELDS,
+				'give-up',
+				'acli binary not found on PATH — Jira lineage reading disabled. Install acli or check your PATH.',
+			);
+			if (!raw) return {kind: 'unavailable'};
+			const lineage = jiraLineage(raw);
+			if (lineage) return {kind: 'lineage', lineage};
+			log.warn(`acli gave no issue type for ${issueKey}`);
+		} catch (err) {
+			log.warn(
+				`Failed to read the lineage of Jira issue ${issueKey}`,
+				sanitizeSubprocessError(err),
+			);
+		}
+
+		return {kind: 'unavailable'};
 	}
 
 	async getIssues(
@@ -474,6 +539,36 @@ export class JiraProvider implements IssueTrackerProvider {
 			log.warn('Failed to search Jira issues', sanitizeSubprocessError(err));
 			return [];
 		}
+	}
+
+	async setIssueParent(
+		issueKey: string,
+		parentKey: string,
+	): Promise<TrackerWrite> {
+		return {
+			kind: 'unsupported',
+			how: `acli can't set a work item's parent: set ${issueKey}'s parent to ${parentKey} in Jira, then run this again`,
+		};
+	}
+
+	async makeIssueEpic(issueKey: string): Promise<TrackerWrite> {
+		return trackerWrite(
+			async () =>
+				this.runAcli(
+					[
+						'jira',
+						'workitem',
+						'edit',
+						'--key',
+						issueKey,
+						'--type',
+						'Epic',
+						'--yes',
+					],
+					'acli binary not found on PATH — Jira issue types cannot be changed.',
+				),
+			'acli',
+		);
 	}
 
 	async createComment(issueKey: string, body: string): Promise<boolean> {

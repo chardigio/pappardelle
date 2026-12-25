@@ -2,6 +2,7 @@ import {test, expect} from 'bun:test';
 import {
 	CLI_HELP,
 	CliUsageError,
+	flagsBeforeCommand,
 	parseCli,
 	parseSendArgs,
 	subcommandGate,
@@ -287,6 +288,19 @@ test('a prompt keeps its flag-shaped words after its first word, and a quoted on
 	expect(parseCli(['STE-20', '-h']).flags.help).toBe(true);
 });
 
+test('--flag=value keeps the whitespace in its value, and a quoted prompt that starts with a flag is text', () => {
+	const cli = parseCli(['--profile=Mobile App', '--parent=-eird-1', 'STA-1']);
+	expect(cli.flags.profile).toBe('Mobile App');
+	expect(cli.flags.parent).toBe('-eird-1');
+	expect(cli.input).toStrictEqual(['STA-1']);
+	for (const prompt of [
+		'--profile is ignored',
+		'--yes=no is read as yes',
+		'--turns=3 is ignored',
+	])
+		expect(parseCli([prompt]).input).toStrictEqual([prompt]);
+});
+
 test('an unknown flag before the input and a flag given twice are usage errors', () => {
 	expect(() => parseCli(['--cwd=/does/not/exist', 'fix it'])).toThrow(
 		new CliUsageError('Unknown flag --cwd'),
@@ -404,9 +418,59 @@ test('a value flag given twice is an error', () => {
 		'The flag --profile can only be set once.',
 	);
 	expect(() => parseCli(['--agent-profile=a', '--agent-profile=b'])).toThrow(
-		'The flag --agentProfile can only be set once.',
+		'The flag --agent-profile can only be set once.',
 	);
-	expect(parseCli(['--yes', '--yes', 'STA-1']).flags.yes).toBe(true);
+});
+
+test('a boolean flag given twice is an error', () => {
+	for (const flag of [
+		'--yes',
+		'--wait',
+		'--resume',
+		'--no-resume',
+		'--station-chef',
+	]) {
+		expect(() => parseCli([flag, flag, 'STA-1'])).toThrow(
+			`The flag ${flag} can only be set once.`,
+		);
+	}
+
+	for (const pair of [
+		['--resume', '--no-resume'],
+		['--no-resume', '--resume'],
+	]) {
+		expect(() => parseCli([...pair, 'STA-1'])).toThrow(
+			"--resume and --no-resume can't be combined.",
+		);
+	}
+});
+
+test('a flag before a command is refused, naming the command', () => {
+	for (const argv of [
+		['--yes', 'station-chef', 'STA-1'],
+		['--parent', 'STA-1', 'station-chef', 'STA-2'],
+		['--yes', 'close', 'STA-1'],
+		['--yes', 'reparent', 'STA-2', '--parent', 'STA-1'],
+		['--yes', 'plugin', 'install'],
+		['--resume', 'space', 'list'],
+	]) {
+		const {input} = parseCli(argv);
+		expect(flagsBeforeCommand(argv, input)).toStartWith(
+			`Flags go after ${input[0]}: `,
+		);
+	}
+});
+
+test('a flag after its command, or before a prompt, an issue key, words after -- or a command outside the check, is not refused', () => {
+	for (const argv of [
+		['close', 'STA-1', '--yes'],
+		['--yes', 'STA-1'],
+		['--yes', 'close the door on login'],
+		['--profile', 'mcp', '--', 'mcp', 'is', 'slow'],
+		['--json', 'spaces'],
+	]) {
+		expect(flagsBeforeCommand(argv, parseCli(argv).input)).toBe(null);
+	}
 });
 
 test('--help and -h ask for help anywhere, unless --help= gives another value than true', () => {
@@ -459,4 +523,16 @@ test('-- ends flags even right after a short flag', () => {
 	const cli = parseCli(['-h', '--', '--yes', 'fix']);
 	expect(cli.flags.yes).toBe(undefined);
 	expect(cli.input).toStrictEqual(['--yes', 'fix']);
+});
+
+test('promote answers --help and rejects a flag it does not know, so nothing is promoted', () => {
+	const help = subcommandGate(['promote', '--help']);
+	expect(help.action === 'help' && help.text).toContain(
+		'$ pappardelle promote',
+	);
+	expect(subcommandGate(['promote', 'STE-1', '--epic'])).toStrictEqual({
+		action: 'reject',
+		message:
+			'Unknown flag --epic for pappardelle promote\nUsage: pappardelle promote [issue-key]\nRun pappardelle promote --help for details',
+	});
 });

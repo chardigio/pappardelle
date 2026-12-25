@@ -5,7 +5,7 @@ import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import {agentSessionEnv} from '../source/spawn-env.ts';
-import {stateDbPath} from '../source/state-db.ts';
+import {readStateSettings} from '../source/state-env.ts';
 import {envFlags} from '../source/tmux.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
@@ -63,7 +63,10 @@ try {
 		'-e',
 		`HISTFILE=${path.join(harness.root, 'shell-history')}`,
 		...envFlags(
-			agentSessionEnv({}, {stateDb: stateDbPath(), userHome: homedir()}),
+			agentSessionEnv(
+				{},
+				{stateDb: readStateSettings(process.env).dbPath, userHome: homedir()},
+			),
 		),
 		'/bin/bash',
 		'--noprofile',
@@ -71,7 +74,7 @@ try {
 		shellStartup,
 		'-i',
 	]);
-	await harness.programStatus(repo).attach(key, session);
+	await harness.programStatus(repo).attach(key, session, harness.socket);
 	const statuses = await harness.mount(repo, key, session);
 	const args = [agent, '--effort', 'low', '--mode', 'plan'];
 	console.log(`Fixture ${harness.root}; ${agent} ${version}`);

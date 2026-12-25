@@ -25,7 +25,9 @@ function spawnTmuxRunnerAsync(
 		);
 }
 
-export const defaultInnerSendRunner = spawnTmuxRunnerAsync(innerTmuxArgs);
+export function innerSendRunner(innerSocket: string): SendTmuxRunner {
+	return spawnTmuxRunnerAsync(args => innerTmuxArgs(args, innerSocket));
+}
 
 /**
  * `command` run on `target` after leaving any pane mode, so a viewer scrolled

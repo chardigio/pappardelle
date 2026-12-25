@@ -1,16 +1,20 @@
 import {test, expect} from 'bun:test';
 import {
 	buildRailRows,
+	childKeyLabel,
 	flatRailRows,
+	nestStations,
 	nextSelectableRow,
 	railRowHeight,
 	railGroupOf,
 	railGroupsFromConfig,
 	resolveCursorRow,
 	searchRailRows,
-	sectionJumpRow,
+	railSelectionAfterRemoval,
 	splitAgentRows,
+	sectionJumpRow,
 	type RailRow,
+	type StationPlace,
 } from './rail-groups.ts';
 import type {SpaceData} from './types.ts';
 
@@ -39,13 +43,20 @@ const main: SpaceData = {
 };
 const defaults = railGroupsFromConfig();
 
+function placed(name: string, place: StationPlace): string {
+	if (place.kind === 'parent') return `  ${name} +${place.children}`;
+	if (place.kind === 'child')
+		return `    ${place.isLast ? '└' : '├'} ${place.keyLabel}`;
+	return `  ${name}`;
+}
+
 function shape(rows: readonly RailRow[]): string[] {
 	return rows.map(row =>
 		row.kind === 'header'
 			? `# ${row.group.name} (${row.count})`
 			: row.kind === 'pending'
 				? `~ ${row.space.name}`
-				: `  ${row.space.name}`,
+				: placed(row.space.name, row.place),
 	);
 }
 
@@ -182,6 +193,183 @@ test('the narrow layout keeps the group order without headers', () => {
 	).toStrictEqual(['  main', '  STE-20', '  STE-10', '  STE-15', '  STE-5']);
 });
 
+// ============================================================================
+// stations
+// ============================================================================
+
+// STE-20 leads a station: STE-12 is done and STE-8 in review, both under it.
+const station = [
+	main,
+	issueSpace('STE-20', 'In Progress', 'started'),
+	issueSpace('STE-15', 'In Review', 'started'),
+	issueSpace('STE-12', 'Done', 'completed', {parent: 'STE-20'}),
+	issueSpace('STE-8', 'In Review', 'started', {parent: 'STE-20'}),
+	issueSpace('STE-5', 'Done', 'completed'),
+];
+
+test('children are listed under their parent, in its group whatever their own status', () => {
+	expect(
+		shape(buildRailRows({displaySpaces: station, groups: defaults})),
+	).toStrictEqual([
+		'  main',
+		'# In Progress (3)',
+		'  STE-20 +2',
+		'    ├ 12',
+		'    └ 8',
+		'# In Review (1)',
+		'  STE-15',
+		'# Done (1)',
+		'  STE-5',
+	]);
+});
+
+test('a child moves with its parent when the parent changes group', () => {
+	const reviewed = station.map(space =>
+		space.name === 'STE-20'
+			? issueSpace('STE-20', 'In Review', 'started')
+			: space,
+	);
+	expect(
+		shape(buildRailRows({displaySpaces: reviewed, groups: defaults})),
+	).toStrictEqual([
+		'  main',
+		'# In Review (4)',
+		'  STE-20 +2',
+		'    ├ 12',
+		'    └ 8',
+		'  STE-15',
+		'# Done (1)',
+		'  STE-5',
+	]);
+});
+
+test('a child whose parent is not listed is a top-level row in its own group', () => {
+	const orphaned = station.filter(space => space.name !== 'STE-20');
+	expect(
+		shape(buildRailRows({displaySpaces: orphaned, groups: defaults})),
+	).toStrictEqual([
+		'  main',
+		'# In Review (2)',
+		'  STE-15',
+		'  STE-8',
+		'# Done (2)',
+		'  STE-12',
+		'  STE-5',
+	]);
+});
+
+test('the flat rail lists children under their parent too', () => {
+	expect(shape(flatRailRows(station))).toStrictEqual([
+		'  main',
+		'  STE-20 +2',
+		'    ├ 12',
+		'    └ 8',
+		'  STE-15',
+		'  STE-5',
+	]);
+});
+
+// The partner agent ops leads a station too: STE-30 and STE-9 are under it.
+const ops: SpaceData = {name: 'ops', worktreePath: '/r', isPartnerAgent: true};
+const partnerStation = [
+	main,
+	ops,
+	issueSpace('STE-30', 'In Progress', 'started', {parent: 'ops'}),
+	...station.slice(1),
+	issueSpace('STE-9', 'Done', 'completed', {parent: 'ops'}),
+];
+const underOps = ['  main', '  ops +2', '    ├ 30', '    └ 9'];
+
+test("a partner agent's children are listed under it above the groups, by their numbers, and count toward no group", () => {
+	expect(
+		shape(buildRailRows({displaySpaces: partnerStation, groups: defaults})),
+	).toStrictEqual([
+		...underOps,
+		'# In Progress (3)',
+		'  STE-20 +2',
+		'    ├ 12',
+		'    └ 8',
+		'# In Review (1)',
+		'  STE-15',
+		'# Done (1)',
+		'  STE-5',
+	]);
+	expect(shape(flatRailRows(partnerStation))).toStrictEqual([
+		...underOps,
+		'  STE-20 +2',
+		'    ├ 12',
+		'    └ 8',
+		'  STE-15',
+		'  STE-5',
+	]);
+});
+
+test("a partner agent's children in two projects keep their whole keys", () => {
+	const mixed = [
+		ops,
+		issueSpace('STE-30', 'In Progress', 'started', {parent: 'ops'}),
+		issueSpace('RXAI-9', 'In Progress', 'started', {parent: 'ops'}),
+	];
+	expect(shape(flatRailRows(mixed))).toStrictEqual([
+		'  ops +2',
+		'    ├ STE-30',
+		'    └ RXAI-9',
+	]);
+});
+
+test("the workspace box takes a partner agent's children with it, and no other child", () => {
+	for (const rows of [
+		buildRailRows({displaySpaces: partnerStation, groups: defaults}),
+		buildRailRows({
+			displaySpaces: partnerStation,
+			groups: defaults,
+			headers: false,
+		}),
+		flatRailRows(partnerStation),
+	]) {
+		const {agents, spaces: rest} = splitAgentRows(rows);
+		expect(shape(agents)).toStrictEqual(underOps);
+		expect(shape(rest)).toContain('    ├ 12');
+	}
+});
+
+test('a child of a partner agent the rail no longer lists is a top-level row in its own group', () => {
+	const gone = partnerStation.filter(space => space !== ops);
+	expect(
+		shape(buildRailRows({displaySpaces: gone, groups: defaults})).slice(0, 3),
+	).toStrictEqual(['  main', '# In Progress (4)', '  STE-30']);
+});
+
+test("nestStations keeps the incoming order of parents and of each parent's children", () => {
+	expect(
+		nestStations(station.slice(1)).map(({space, place}) =>
+			placed(space.name, place),
+		),
+	).toStrictEqual([
+		'  STE-20 +2',
+		'    ├ 12',
+		'    └ 8',
+		'  STE-15',
+		'  STE-5',
+	]);
+});
+
+test("a child's key that extends its parent's is cut to what it adds", () => {
+	expect(childKeyLabel('pappardelle-jijn.1', 'pappardelle-jijn')).toBe('.1');
+});
+
+test("a child's key in its parent's project is cut to its number", () => {
+	expect(childKeyLabel('RXAI-501', 'RXAI-488')).toBe('501');
+	expect(childKeyLabel('STE-201', 'STE-20')).toBe('201');
+	expect(childKeyLabel('pappardelle-6sv8', 'pappardelle-jijn')).toBe('6sv8');
+});
+
+test("a child's key in another project is shown whole", () => {
+	expect(childKeyLabel('OPS-12', 'RXAI-488')).toBe('OPS-12');
+	expect(childKeyLabel('RXAIX-12', 'RXAI-488')).toBe('RXAIX-12');
+	expect(childKeyLabel('STE-12', 'main')).toBe('STE-12');
+});
+
 test('flat rows are the display list with pending rows marked', () => {
 	const pending: SpaceData = {
 		name: 'STE-30',
@@ -264,11 +452,138 @@ test('agent rows and headers are one line in a two-line rail', () => {
 	]);
 });
 
+test('a child is one line in a two-line rail, and its parent is not', () => {
+	const rows = buildRailRows({displaySpaces: station, groups: defaults});
+	expect(
+		rows.map(row => `${shape([row])[0]!.trim()}: ${railRowHeight(row, 2)}`),
+	).toStrictEqual([
+		'main: 1',
+		'# In Progress (3): 1',
+		'STE-20 +2: 2',
+		'├ 12: 1',
+		'└ 8: 1',
+		'# In Review (1): 1',
+		'STE-15: 2',
+		'# Done (1): 1',
+		'STE-5: 2',
+	]);
+});
+
 test('search results are one flat list of agents and spaces', () => {
 	expect(shape(searchRailRows([main, spaces[1]!]))).toStrictEqual([
 		'  main',
 		'  STE-20',
 	]);
+});
+
+test('search results keep their ranked order, with no child moved under its parent', () => {
+	const ranked = [station[4]!, station[2]!, station[1]!, station[3]!];
+	expect(shape(searchRailRows(ranked))).toStrictEqual([
+		'  STE-8',
+		'  STE-15',
+		'  STE-20',
+		'  STE-12',
+	]);
+});
+
+// ============================================================================
+// railSelectionAfterRemoval
+// ============================================================================
+
+// Listed newest first, drawn by station: ops with STE-30 and STE-9 under it,
+// then STE-20 with STE-12 and STE-8, then STE-15 and STE-5.
+const removalStation: SpaceData[] = [
+	main,
+	ops,
+	issueSpace('STE-30', 'In Progress', 'started', {parent: 'ops'}),
+	issueSpace('STE-20', 'In Progress', 'started'),
+	issueSpace('STE-15', 'In Review', 'started'),
+	issueSpace('STE-12', 'Todo', 'unstarted', {parent: 'STE-20'}),
+	issueSpace('STE-9', 'Done', 'completed', {parent: 'ops'}),
+	issueSpace('STE-8', 'Done', 'completed', {parent: 'STE-20'}),
+	issueSpace('STE-5', 'Done', 'completed'),
+];
+
+for (const [description, selected, closed, expected] of [
+	[
+		"a parent's first child goes to its next sibling",
+		'STE-12',
+		['STE-12'],
+		'STE-8',
+	],
+	[
+		"a parent's last child goes to the sibling above",
+		'STE-8',
+		['STE-8'],
+		'STE-12',
+	],
+	[
+		"a parent's only child goes to the parent",
+		'STE-12',
+		['STE-12', 'STE-8'],
+		'STE-20',
+	],
+	[
+		"a partner agent's last child goes to the sibling above",
+		'STE-9',
+		['STE-9'],
+		'STE-30',
+	],
+	[
+		"a partner agent's only child goes to the partner",
+		'STE-9',
+		['STE-9', 'STE-30'],
+		'ops',
+	],
+	[
+		'a whole station closing goes to the next row',
+		'STE-12',
+		['STE-20', 'STE-12', 'STE-8'],
+		'STE-15',
+	],
+	['a top-level row goes to the next row', 'STE-15', ['STE-15'], 'STE-5'],
+	['the last row goes to the one above', 'STE-5', ['STE-5'], 'STE-15'],
+] as const) {
+	test(`railSelectionAfterRemoval: ${description}`, () => {
+		const listed = new Set(
+			removalStation
+				.map(space => space.name)
+				.filter(name => !(closed as readonly string[]).includes(name)),
+		);
+		for (const rows of [
+			flatRailRows(removalStation),
+			buildRailRows({displaySpaces: removalStation, groups: defaults}),
+		])
+			expect(railSelectionAfterRemoval(rows, selected, listed)).toBe(expected);
+	});
+}
+
+test('railSelectionAfterRemoval: nothing when no row is left', () => {
+	expect(
+		railSelectionAfterRemoval(flatRailRows(removalStation), 'STE-5', new Set()),
+	).toBeUndefined();
+});
+
+test('railSelectionAfterRemoval: the next row is the one the layout draws', () => {
+	// Listed STE-3, STE-2, STE-1; grouped, STE-2 leads In Progress above both
+	// In Review rows.
+	const spaces = [
+		main,
+		issueSpace('STE-3', 'In Review', 'started'),
+		issueSpace('STE-2', 'In Progress', 'started'),
+		issueSpace('STE-1', 'In Review', 'started'),
+	];
+	const listed = new Set(['main', 'STE-3', 'STE-1']);
+	expect(railSelectionAfterRemoval(flatRailRows(spaces), 'STE-2', listed)).toBe(
+		'STE-1',
+	);
+	expect(
+		railSelectionAfterRemoval(
+			buildRailRows({displaySpaces: spaces, groups: defaults}),
+			'STE-2',
+			listed,
+		),
+	).toBe('STE-3');
 });
 
 const bots: SpaceData[] = ['ops', 'qa', 'docs', 'deploy'].map(name => ({
@@ -323,14 +638,24 @@ test('PgUp in the agents, PgDown in the tickets, and PgDown with no tickets stay
 	expect(sectionJumpRow(onlyAgents, 0, 'down', {})).toBe(-1);
 });
 
-test('PgUp and PgDown move between the sections in the flat and the stacked rail too', () => {
+test("PgUp and PgDown treat a partner agent's children as agents, in the flat and the stacked rail too", () => {
 	for (const rows of [
-		flatRailRows(crew),
-		buildRailRows({displaySpaces: crew, groups: defaults, headers: false}),
+		buildRailRows({displaySpaces: partnerStation, groups: defaults}),
+		buildRailRows({
+			displaySpaces: partnerStation,
+			groups: defaults,
+			headers: false,
+		}),
+		flatRailRows(partnerStation),
 	]) {
-		expect(rowName(rows, sectionJumpRow(rows, 2, 'down', {}))).toBe('STE-1');
+		const child = rows.findIndex(row => rowName([row], 0) === 'STE-30');
+		expect(sectionJumpRow(rows, child, 'up', {})).toBe(-1);
 		expect(
-			rowName(rows, sectionJumpRow(rows, 6, 'up', {agents: 'deploy'})),
-		).toBe('deploy');
+			rowName(rows, sectionJumpRow(rows, child, 'down', {spaces: 'STE-15'})),
+		).toBe('STE-15');
+		const ticket = rows.findIndex(row => rowName([row], 0) === 'STE-15');
+		expect(
+			rowName(rows, sectionJumpRow(rows, ticket, 'up', {agents: 'STE-30'})),
+		).toBe('STE-30');
 	}
 });

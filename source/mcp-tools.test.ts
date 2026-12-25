@@ -15,7 +15,11 @@ import {AUTO_APPROVED_TOOLS, MCP_TOOLS, type CliCall} from './mcp-tools.ts';
 import {runSpaceCommand} from './space-command.ts';
 import {newSpaceIdentity} from './space-identity.ts';
 import {encodeCursor} from './space-watch.ts';
-import {parseSuperviseArgs, SuperviseUsageError} from './supervise-args.ts';
+import {
+	parseSuperviseArgs,
+	superviseHelp,
+	SuperviseUsageError,
+} from './supervise-args.ts';
 
 function call(
 	name: string,
@@ -171,7 +175,7 @@ test('space_get maps onto space get, and all onto space list', async () => {
 		return runSpaceCommand(argv, {
 			checkout: () => ({
 				kind: 'checkout',
-				checkout: {repoName: state.repo, mainRoot: '/repo'},
+				checkout: {repoName: state.repo, repoRoot: '/repo', mainRoot: '/repo'},
 			}),
 			daos: () => state.daos,
 			env: {PAPPARDELLE_SPACE: 'STA-1'},
@@ -183,6 +187,7 @@ test('space_get maps onto space get, and all onto space list', async () => {
 				})),
 			gitBranch: async () => null,
 			resolveKey: async raw => raw,
+			config: async () => ({kind: 'missing'}),
 			out: text => outputs.push(text),
 			err: text => errors.push(text),
 		});
@@ -214,6 +219,45 @@ test('space_open passes agent_profile to the CLI as --agent-profile', () => {
 	expect(cli('space_open', {input: 'STA-1'}).flags.agentProfile).toBe(
 		undefined,
 	);
+});
+
+test('space_open passes parent and station_chef to the CLI as --parent and --station-chef', () => {
+	const child = cli('space_open', {input: 'STA-2', parent: 'STA-1'});
+	expect(child.positional).toStrictEqual(['STA-2']);
+	expect(child.flags.parent).toBe('STA-1');
+	expect(child.flags.stationChef).toBe(undefined);
+	const stationChef = cli('space_open', {input: 'STA-1', station_chef: true});
+	expect(stationChef.positional).toStrictEqual(['STA-1']);
+	expect(stationChef.flags.parent).toBe(undefined);
+	expect(stationChef.flags.stationChef).toBe(true);
+	// Agents send "" for an optional string they mean to leave out.
+	for (const parent of ['', '  '])
+		expect(cli('space_open', {input: 'STA-2', parent}).flags.parent).toBe(
+			undefined,
+		);
+});
+
+test('space_open hands the CLI a dash-led parent and a profile with a space in it as their values', () => {
+	expect(
+		cli('space_open', {
+			input: 'STA-1',
+			parent: '-eird-xyz',
+			profile: 'Mobile App',
+		}),
+	).toMatchObject({
+		positional: ['STA-1'],
+		flags: {parent: '-eird-xyz', profile: 'Mobile App'},
+	});
+});
+
+test('space_station_chef marks the named space, or the calling one when none is named', () => {
+	expect(cli('space_station_chef', {key: 'STA-1'}).positional).toStrictEqual([
+		'station-chef',
+		'STA-1',
+	]);
+	expect(cli('space_station_chef', {}).positional).toStrictEqual([
+		'station-chef',
+	]);
 });
 
 test('agent_profiles_list maps onto agent-profile list as JSON', async () => {
@@ -301,6 +345,17 @@ test('space_press_keys and space_answer refuse a name that is no key, naming the
 	}
 });
 
+test("a watch with no keys is described as covering the caller's station, to an agent and in the CLI help", () => {
+	const tool = MCP_TOOLS.find(candidate => candidate.name === 'space_watch')!;
+	const keys = (tool.inputSchema as {keys: z.ZodType}).keys.description ?? '';
+	const help = superviseHelp.replaceAll(/\s+/g, ' ');
+	for (const text of [keys, help]) {
+		expect(text).toContain('open child spaces');
+		expect(text).toContain('every space with no open parent');
+		expect(text).not.toContain('every space with an agent');
+	}
+});
+
 test('space_open keeps a description that starts with a dash as the input', () => {
 	const {positional, flags} = cli('space_open', {
 		input: '-fix the login',
@@ -369,6 +424,11 @@ test('link_pr runs from the source repository and passes the workspace on', () =
 	const {input, flags} = parseCli(args);
 	expect(input).toStrictEqual(['link-pr', 'https://github.com/o/r/pull/7']);
 	expect(flags.workspace).toBe('/work');
+	const spaced = parseCli(
+		call('link_pr', {url: 'https://x', workspace: '/My Projects/app'}).args,
+	);
+	expect(spaced.input).toStrictEqual(['link-pr', 'https://x']);
+	expect(spaced.flags.workspace).toBe('/My Projects/app');
 	expect(call('link_pr', {url: 'https://x'}).cwd).toBe(undefined);
 });
 
@@ -380,12 +440,13 @@ const ASKS_FIRST = new Set([
 	'space_read',
 	'space_highlight',
 	'space_press_keys',
-	'space_open',
-	'space_close',
 	'link_pr',
 	'tui_restart',
 	// Approving a hold is the chef's word, so its prompt is where they give it.
 	'space_hold_resolve',
+	// They rewrite the config, which can name a binary the TUI runs (attach.tmux).
+	'partner_add',
+	'partner_remove',
 ]);
 
 test('every tool but the ones that ask first is auto-approved', () => {
@@ -524,4 +585,42 @@ test("space_answer passes every question's answers at once, and a malformed one 
 			'[{"options":[1]}]',
 		]),
 	).toThrow('answer takes one of');
+});
+
+test('space_reparent moves keys under a parent, or detaches them, past a dash-led key', () => {
+	expect(
+		parseSuperviseArgs(
+			call('space_reparent', {keys: ['-weird-1', 'STA-2'], parent: 'STA-5'})
+				.args,
+		),
+	).toStrictEqual({
+		verb: 'reparent',
+		keys: ['-weird-1', 'STA-2'],
+		parent: 'STA-5',
+	});
+	expect(
+		parseSuperviseArgs(
+			call('space_reparent', {keys: ['STA-2'], parent: '-ops'}).args,
+		),
+	).toStrictEqual({verb: 'reparent', keys: ['STA-2'], parent: '-ops'});
+	expect(
+		parseSuperviseArgs(
+			call('space_reparent', {keys: ['STA-2'], parent: ' ', detach: true}).args,
+		),
+	).toStrictEqual({verb: 'reparent', keys: ['STA-2'], parent: null});
+});
+
+test('space_reparent takes exactly one of parent and detach', () => {
+	expect(() => call('space_reparent', {keys: ['STA-2']})).toThrow();
+	expect(() =>
+		call('space_reparent', {keys: ['STA-2'], parent: 'STA-5', detach: true}),
+	).toThrow();
+});
+
+test('space_promote promotes the space it names, or its own', () => {
+	expect(call('space_promote', {}).args).toStrictEqual(['promote']);
+	expect(call('space_promote', {key: 'STA-3'}).args).toStrictEqual([
+		'promote',
+		'STA-3',
+	]);
 });

@@ -177,6 +177,45 @@ test('buildNewSessionArgs orders --agent-profile the way idow parses it', () => 
 	]);
 });
 
+test('buildNewSessionArgs puts --base then --station-chef after --agent-profile, where idow reads them', () => {
+	expect(
+		buildNewSessionArgs('STA-500', {
+			profileName: 'pappardelle',
+			agentProfileName: 'codex',
+			base: 'sd-epic',
+			stationChef: true,
+			inputIsIssueKey: true,
+		}),
+	).toStrictEqual([
+		'--profile',
+		'pappardelle',
+		'--agent-profile',
+		'codex',
+		'--base',
+		'sd-epic',
+		'--station-chef',
+		'--issue-key',
+		'STA-500',
+	]);
+	expect(
+		buildNewSessionArgs('STA-500', {base: 'sd-epic', inputIsIssueKey: true}),
+	).toStrictEqual(['--base', 'sd-epic', '--issue-key', 'STA-500']);
+	// idow reads --partner-parent after --station-chef.
+	expect(
+		buildNewSessionArgs('fix auth bug', {
+			agentProfileName: 'codex',
+			partnerParent: 'ops',
+			inputIsIssueKey: false,
+		}),
+	).toStrictEqual([
+		'--agent-profile',
+		'codex',
+		'--partner-parent',
+		'ops',
+		'fix auth bug',
+	]);
+});
+
 // ============================================================================
 // buildOpenWorkspaceArgs (pressing 'o' should open with --resume --open)
 // ============================================================================

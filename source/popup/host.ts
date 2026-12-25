@@ -1,4 +1,4 @@
-import type {PopupHost} from '../backend-port.ts';
+import type {TuiServices} from '../tui-services.tsx';
 import {createLogger, type LogEntry} from '../logger.ts';
 import {neverStarted, ProcessError, runProcess} from '../subprocess.ts';
 import type {ConfirmPayload, PopupActions, PopupSpec} from './spec.ts';
@@ -10,16 +10,10 @@ import {
 	type PopupClient,
 	type PopupTerminal,
 } from './terminal.ts';
+import type {PopupLayer, ShownPopup} from './layer.ts';
 import {tmuxArgv} from '../tmux-argv.ts';
 
 const log = createLogger('popup');
-
-let activePopupHost: PopupHost | null = null;
-
-/** Register the active layout session's popup host (null falls back to tmux). */
-export function setActivePopupHost(host: PopupHost | null): void {
-	activePopupHost = host;
-}
 
 export type PopupOutcome = 'confirmed' | 'cancelled' | 'unavailable';
 
@@ -37,13 +31,6 @@ export type PopupHandlers = {
 	subscribeErrors?: (push: (errors: LogEntry[]) => void) => () => void;
 };
 
-/** A popup on screen. */
-export type ShownPopup = {
-	/** Resolves once the popup has closed, whoever closed it. */
-	closed: Promise<void>;
-	close: () => void;
-};
-
 /**
  * Put the dialog on screen, answering through `actions`, or resolve undefined
  * when the popup could not be shown.
@@ -55,16 +42,13 @@ export type ShowPopup = (
 	client: string[],
 ) => Promise<ShownPopup | undefined>;
 
-/** Popups on screen now, so a TUI that is quitting can close them. */
-const shownPopups = new Set<ShownPopup>();
-
 /**
  * Close every popup on screen. An open popup keeps a read pending on its
  * terminal, which would keep a quitting TUI's process running and the popup
  * on the client, taking its keys.
  */
-export function closeShownPopups(): void {
-	for (const popup of shownPopups) popup.close();
+export function closeShownPopups({shown}: PopupLayer): void {
+	for (const popup of shown) popup.close();
 }
 
 export type PopupDeps = {
@@ -73,6 +57,7 @@ export type PopupDeps = {
 };
 
 async function showInTerminal(
+	services: TuiServices,
 	open: () => Promise<PopupTerminal | {cancelled: true} | undefined>,
 	spec: PopupSpec,
 	actions: PopupActions,
@@ -90,7 +75,7 @@ async function showInTerminal(
 		terminal = opened;
 		return {
 			closed: terminal.closed,
-			close: presentPopup(spec, actions, terminal),
+			close: presentPopup(spec, actions, terminal, services),
 		};
 	} catch (error) {
 		terminal?.close();
@@ -102,8 +87,15 @@ async function showInTerminal(
 	}
 }
 
-const showInTmux: ShowPopup = async (spec, size, actions, client) =>
-	showInTerminal(async () => openPopupTerminal(size, client), spec, actions);
+const showInTmux =
+	(services: TuiServices): ShowPopup =>
+	async (spec, size, actions, client) =>
+		showInTerminal(
+			services,
+			async () => openPopupTerminal(size, client),
+			spec,
+			actions,
+		);
 
 /**
  * Run a shell command in a popup over the TUI, sized for an interactive
@@ -111,11 +103,12 @@ const showInTmux: ShowPopup = async (spec, size, actions, client) =>
  * can be read. Resolves with the command's exit code.
  */
 export async function runCommandPopup(
+	{host}: PopupLayer,
 	command: string,
 	{cwd, title}: {cwd: string; title: string},
 ): Promise<number | undefined> {
-	if (activePopupHost) {
-		return activePopupHost.runCommand(command, {cwd, title});
+	if (host) {
+		return host.runCommand(command, {cwd, title});
 	}
 
 	const client = await findPopupClient();
@@ -186,25 +179,30 @@ function popupTitle(spec: PopupSpec): string {
  * the promise waits for the handler, so a caller that blocks new popups until
  * it resolves never lets a second close overlap one still running its deinit
  * hooks.
+ *
+ * `services` are given to every component in the dialog, as the rail's are.
  */
 export async function openPopup(
+	services: TuiServices,
 	spec: PopupSpec,
 	handlers: PopupHandlers = {},
 	deps: PopupDeps = {},
 ): Promise<PopupOutcome> {
 	const {popupSize} = await import('./size.ts');
-	const host = !deps.show && !deps.client ? activePopupHost : null;
+	const {popups} = services;
+	const host = !deps.show && !deps.client ? popups.host : null;
 	const client: PopupClient = host
 		? {args: [], size: await host.clientSize()}
 		: await (deps.client ?? findPopupClient)();
 	const show: ShowPopup = host
 		? async (popupSpec, size, popupActions) =>
 				showInTerminal(
+					services,
 					async () => host.openTerminal(size, popupTitle(popupSpec)),
 					popupSpec,
 					popupActions,
 				)
-		: (deps.show ?? showInTmux);
+		: (deps.show ?? showInTmux(services));
 
 	return new Promise<PopupOutcome>(resolve => {
 		let settled = false;
@@ -279,11 +277,11 @@ export async function openPopup(
 				}
 
 				popup = shown;
-				shownPopups.add(shown);
+				popups.shown.add(shown);
 				handlers.onShown?.();
 				if (closeRequested) shown.close();
 				void shown.closed.then(() => {
-					shownPopups.delete(shown);
+					popups.shown.delete(shown);
 					markPopupClosed();
 					if (!running) finish('cancelled');
 				});

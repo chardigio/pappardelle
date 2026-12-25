@@ -21,6 +21,7 @@ export const SUPERVISE_VERBS = [
 	'unschedule',
 	'holds',
 	'relay',
+	'reparent',
 	'tui',
 ] as const;
 
@@ -83,9 +84,11 @@ export type SuperviseCommand =
 	  }
 	| {verb: 'queue'; key: string; text?: string}
 	| {verb: 'relay'; keys: string[]}
+	/** `parent`: null detaches the spaces. */
+	| {verb: 'reparent'; keys: string[]; parent: string | null}
 	| {verb: 'relay-watch'; group: string}
 	| {verb: 'message'; key: string; from: string; text?: string}
-	| {verb: 'sous-chef-wake'; since?: WatchCursor}
+	| {verb: 'wake'; since?: WatchCursor}
 	| {verb: 'schedule'; key: string; request: ScheduleRequest}
 	| {verb: 'fire'; id: string}
 	| {verb: 'schedules'; key?: string}
@@ -94,6 +97,7 @@ export type SuperviseCommand =
 	| {verb: 'hold-resolve'; id: string; resolution: 'approve' | 'dismiss'}
 	| {verb: 'panes'}
 	| {verb: 'focus-log'; seconds: number}
+	| {verb: 'automations'}
 	| {verb: 'help'; text: string};
 
 /** One question's answer: options by number in the question's order, and typed text. */
@@ -111,6 +115,7 @@ export const superviseHelp = `
 	  $ pappardelle queue KEY [text]
 	  $ pappardelle relay KEY...
 	  $ pappardelle message KEY --from SENDER [text]
+	  $ pappardelle reparent KEY... (--parent PARENT | --detach)
 	  $ pappardelle schedule KEY --at TIME --message TEXT
 	  $ pappardelle schedule KEY --after-limit [--message TEXT]
 	  $ pappardelle schedule KEY --keep-going --every DURATION --nudge TEXT [--until TIME]
@@ -130,14 +135,16 @@ export const superviseHelp = `
 	              dialog, answered by a person), usage_limit, draft
 	              (text in the input box), idle, exited or no_session, with the
 	              pending command, question or deferred wake-ups. --tabs also
-	              reads every tab of a question dialog, which presses Right and
-	              Left in it
+	              reads every tab of a question dialog, which presses Left and
+	              Right in it and leaves it on the step it showed
 	  wait        Return once the state matches (or at once if the agent has
 	              exited or the session is gone), or after --timeout (default 50,
 	              at most ${MAX_WAIT_SECONDS}) with the state as it is then
-	  watch       Wait for any of several spaces (default: every space with an
-	              agent but your own) to change state, or with --until to reach
-	              one of those states (blocked is any that waits on a person).
+	  watch       Wait for any of several spaces (default: your station, which
+	              is a space's open child spaces, and for main and the chef
+	              every space with no open parent) to change state, or with
+	              --until to reach one of those states (blocked is any that
+	              waits on a person).
 	              A space that closes or whose agent exits comes back whatever
 	              --until says.
 	              Without --since, spaces already in an --until state come back
@@ -167,6 +174,15 @@ export const superviseHelp = `
 	              with a hint to reply the same way. It goes through the
 	              agent's own channel where it has one (codex queue, OpenCode's
 	              API, agy's inbox), else it is typed into the input box
+	  reparent    Move spaces under PARENT, a space or a partner agent: a
+	              child to another parent, or a space with no parent adopted.
+	              Under a space, the issue's tracker parent is set to PARENT's
+	              issue first (Jira's by hand: acli can't), and the link
+	              records PARENT's branch as the base. --detach leaves the
+	              spaces with no parent. The chef, main and any space that runs
+	              a station may move any space. Branches are never rewritten:
+	              the moved space is told when its branch carries commits its
+	              new base lacks
 	  schedule    Wake the agent with an OS timer: a message at a time, continue
 	              once a usage limit resets, or a nudge whenever it sits
 	              idle two checks in a row (dismisses Codex's model-switch offer
@@ -394,7 +410,7 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				since: {type: 'string'},
 				timeout: {type: 'string'},
 				json: {type: 'boolean'},
-				'sous-chef': {type: 'boolean'},
+				wake: {type: 'boolean'},
 			});
 			const until = (values.until as string[] | undefined) ?? [];
 			const unknown = until.find(
@@ -416,8 +432,7 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				}
 			}
 
-			if (values['sous-chef'])
-				return {verb: 'sous-chef-wake', ...(since ? {since} : {})};
+			if (values.wake) return {verb: 'wake', ...(since ? {since} : {})};
 			return {
 				verb,
 				keys: positionals,
@@ -492,6 +507,23 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 			return {verb, keys: positionals};
 		}
 
+		case 'reparent': {
+			const {values, positionals} = parse(rest, {
+				parent: {type: 'string'},
+				detach: {type: 'boolean'},
+			});
+			const parent = values.parent as string | undefined;
+			if (
+				positionals.length === 0 ||
+				(parent === undefined) === !values.detach ||
+				parent?.trim() === ''
+			)
+				throw new SuperviseUsageError(
+					'Usage: pappardelle reparent KEY... (--parent PARENT | --detach)',
+				);
+			return {verb, keys: positionals, parent: parent ?? null};
+		}
+
 		case 'queue': {
 			const [key, ...text] = rest;
 			if (!key)
@@ -557,6 +589,8 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 		case 'tui': {
 			const [sub, ...tuiArgs] = rest;
 			if (sub === 'panes') return {verb: 'panes'};
+			// The TUI's own child, so not in the help.
+			if (sub === 'automations') return {verb: 'automations'};
 			if (sub === 'focus-log') {
 				const {values} = parse(tuiArgs, {seconds: {type: 'string'}});
 				const seconds =

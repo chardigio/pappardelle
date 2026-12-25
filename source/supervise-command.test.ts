@@ -1,3 +1,4 @@
+import {stripVTControlCharacters} from 'node:util';
 import fs from 'node:fs';
 import {resolveSpaceKey} from './issue-utils.ts';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import {
 	formatState,
 	runSuperviseCommand,
 	type SuperviseDeps,
+	type WatchResult,
 } from './supervise-command.ts';
 import {formatChange, type SpaceChange} from './supervise-format.ts';
 import {POLICY_REFUSED_EXIT} from './answer-decision.ts';
@@ -23,8 +25,13 @@ import type {PendingCall} from './pending-calls.ts';
 import type {Hold} from './holds.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 import type {ProgramStatusDao} from './program-status-monitor.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import type {Caller} from './station.ts';
+import type {MoveDeps} from './move.ts';
+import {exited} from '../test/helpers/process-outcome.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
-import {testState} from '../test/helpers/state.ts';
+import {questionScreen} from '../test/helpers/relay-screens.ts';
+import {idowIdentities, testState} from '../test/helpers/state.ts';
 import {
 	agentWithPrompt,
 	superviseDeps,
@@ -57,6 +64,10 @@ const permission = (command: string) =>
 		' Esc to cancel · Tab to amend',
 	].join('\n');
 
+const MAIN: Caller = {kind: 'space', key: 'main'};
+const CHEF: Caller = {kind: 'user'};
+const space = (key: string): Caller => ({kind: 'space', key});
+
 const worktree = '/home/u/.worktrees/repo/STA-1';
 const policy: ApprovalPolicy = {
 	worktree,
@@ -75,7 +86,7 @@ async function harness(
 	screens: string[],
 	{
 		ignoresKeys = false,
-		caller = 'main',
+		caller = MAIN,
 		readAgyQuota,
 		readSnapshot,
 		paneListings,
@@ -85,7 +96,25 @@ async function harness(
 		messageSender,
 		resolveKey,
 		prompts,
+		dialog,
+		moving,
 	}: {
+		/** What a move reads and writes. */
+		moving?: Pick<SuperviseDeps, 'moves' | 'sousChefMode' | 'reportToSousChef'>;
+		/**
+		 * A question dialog's steps, one screen each, shown in place of
+		 * `screens`: Left and Right move between them, stopping at either end,
+		 * except a Left that `ignoresLeftAt` the step it is pressed on.
+		 */
+		dialog?: {
+			steps: Array<string | string[]>;
+			at: number;
+			ignoresLeftAt?: number;
+			/** The first capture after a tab key still shows the step before it. */
+			lags?: boolean;
+			/** The selected row, on a step given as one screen per row. */
+			row?: number;
+		};
 		/** The agent's own record of its prompts, where it isn't Claude's hook. */
 		prompts?: AgentPrompts;
 		messageChannel?: SuperviseDeps['messageChannel'];
@@ -94,7 +123,7 @@ async function harness(
 		/** The backend submits text with Enter and cannot type it alone, as herdr-core does. */
 		submitOnly?: boolean;
 		ignoresKeys?: boolean;
-		caller?: string;
+		caller?: Caller;
 		readAgyQuota?: SuperviseDeps['readAgyQuota'];
 		readSnapshot?: ProgramStatusDao['read'];
 		paneListings?: string[];
@@ -117,6 +146,7 @@ async function harness(
 	let reads = 0;
 	let paneReads = 0;
 	let redraws = 0;
+	let staleAt: number | undefined;
 	let live = true;
 	const runner: OuterTmuxRunner = args => {
 		if (args[0] === 'list-sessions') {
@@ -128,6 +158,15 @@ async function harness(
 			if (redraws > 0) {
 				redraws--;
 				return {status: 0, stdout: fixture('claude-idle')};
+			}
+
+			if (dialog) {
+				const step = dialog.steps[staleAt ?? dialog.at]!;
+				staleAt = undefined;
+				return {
+					status: 0,
+					stdout: typeof step === 'string' ? step : step[dialog.row ?? 0]!,
+				};
 			}
 
 			const screen = screens[Math.min(reads++, screens.length - 1)]!;
@@ -157,6 +196,7 @@ async function harness(
 		...(messageChannel ? {messageChannel} : {}),
 		...(messageSender ? {messageSender} : {}),
 		...(resolveKey ? {resolveKey} : {}),
+		...moving,
 		runner,
 		now: () => new Date(clock),
 		async sleep(ms) {
@@ -174,7 +214,32 @@ async function harness(
 			pressed.push(names);
 			// Moving between question tabs is read back by the test's own screens.
 			const movesTab = names.every(name => name === 'Right' || name === 'Left');
+			const movesRow = names.every(name => name === 'Down' || name === 'Up');
+			if (dialog && movesRow) {
+				const step = dialog.steps[dialog.at]!;
+				const rows = typeof step === 'string' ? 1 : step.length;
+				for (const name of names)
+					dialog.row = Math.max(
+						0,
+						Math.min(rows - 1, (dialog.row ?? 0) + (name === 'Down' ? 1 : -1)),
+					);
+				return 'sent';
+			}
+
 			if (!ignoresKeys && !movesTab) redraws = 1;
+			if (dialog?.lags && movesTab) staleAt = dialog.at;
+			if (dialog && movesTab)
+				for (const name of names) {
+					if (name === 'Left' && dialog.ignoresLeftAt === dialog.at) continue;
+					dialog.row = 0;
+					dialog.at = Math.max(
+						0,
+						Math.min(
+							dialog.steps.length - 1,
+							dialog.at + (name === 'Right' ? 1 : -1),
+						),
+					);
+				}
 			return 'sent';
 		},
 		async typeText(_key, text) {
@@ -394,20 +459,26 @@ test('an approved hold is not used up by a press the agent did not take', async 
 	expect(h.holds.load('h9')?.state).toBe('approved');
 });
 
-test('a space answers no prompts and resolves no holds', async () => {
+test('a space answers no prompts outside its station and resolves no holds', async () => {
 	const h = await harness([permission('doctl account get')]);
 	await h.run('answer', 'STA-1', '--option', '1');
-	const space = await harness([permission('rm -rf node_modules')], {
-		caller: 'STA-9',
+	const other = await harness([permission('rm -rf node_modules')], {
+		caller: space('STA-9'),
 	});
-	expect(await space.run('answer', 'STA-1', '--option', '1')).toBe(
+	expect(await other.run('answer', 'STA-1', '--option', '1')).toBe(
 		POLICY_REFUSED_EXIT,
 	);
-	expect(space.pressed).toStrictEqual([]);
-	await space.holds.save(h.holds.load('h1')!);
-	expect(await space.run('holds', 'approve', 'h1')).toBe(POLICY_REFUSED_EXIT);
-	expect(await space.run('holds', 'dismiss', 'h1')).toBe(POLICY_REFUSED_EXIT);
-	expect(space.holds.load('h1')?.state).toBe('open');
+	expect(other.err.at(-1)).toBe(
+		"Only the chef or the sous-chef answers STA-1's prompts",
+	);
+	expect(other.pressed).toStrictEqual([]);
+	await other.holds.save(h.holds.load('h1')!);
+	expect(await other.run('holds', 'approve', 'h1')).toBe(POLICY_REFUSED_EXIT);
+	expect(await other.run('holds', 'dismiss', 'h1')).toBe(POLICY_REFUSED_EXIT);
+	expect(other.err.at(-1)).toBe(
+		'Only the chef or the sous-chef resolves holds',
+	);
+	expect(other.holds.load('h1')?.state).toBe('open');
 });
 
 test('a hold an approval cannot match is refused, not approved', async () => {
@@ -550,7 +621,9 @@ test('a tool call that answers prompts holds; a Bash command naming one goes to 
 	});
 	expect(await tool.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(tool.classified).toStrictEqual([]);
-	expect(tool.holds.load('h1')!.reason).toMatch(/answers prompts/);
+	expect(tool.holds.load('h1')!.reason).toBe(
+		"it answers prompts for agents, which only the chef or a space's supervisor does",
+	);
 
 	const bash = await harness([permission('rg space_answer source')]);
 	expect(await bash.run('answer', 'STA-1', '--option', '1')).toBe(0);
@@ -1090,29 +1163,160 @@ test('wait returns at once for a space with no agent session', async () => {
 	expect(h.elapsed()).toBe(0);
 });
 
-test('reading question tabs walks right through them and back', async () => {
-	const h = await harness([
-		fixture('claude-question-two'),
-		fixture('claude-question-two-right'),
-		fixture('claude-question-two-back'),
-	]);
+// A live Claude Code 2.1.353 dialog of four questions, the third headed
+// `Submit`, at each of its steps.
+const submitTabSteps = [
+	'claude-353-ask-submit-tab-80',
+	'claude-353-ask-submit-tab-tab1-80',
+	'claude-353-ask-submit-tab-tab2-80',
+	'claude-353-ask-submit-tab-tab3-80',
+	'claude-353-ask-submit-tab-review-80',
+].map(name => fixture(name));
+const submitTabQuestions = [
+	'First paragraph here.\n\nSecond paragraph: pick alpha?',
+	'Pick beta?',
+	'Pick gamma?',
+	'Pick delta?',
+];
+
+const readTabs = async (h: Awaited<ReturnType<typeof harness>>) => {
 	expect(await h.run('state', 'STA-1', '--tabs', '--json')).toBe(0);
 	const {tabs} = JSON.parse(h.out[0]!) as {tabs: Array<{question: string}>};
-	expect(tabs.map(tab => tab.question)).toStrictEqual([
+	return tabs.map(tab => tab.question);
+};
+
+test('question tabs are read in order from any step, and the dialog is left on it', async () => {
+	for (const [at, pressed] of [
+		[0, ['Right', 'Right', 'Right', 'Left', 'Left', 'Left']],
+		[2, ['Left', 'Left', 'Right', 'Right', 'Right', 'Left']],
+		[4, ['Left', 'Left', 'Left', 'Left', 'Right', 'Right', 'Right', 'Right']],
+	] as const) {
+		const dialog = {steps: submitTabSteps, at};
+		const h = await harness([], {dialog});
+		expect(await readTabs(h)).toStrictEqual(submitTabQuestions);
+		expect(h.pressed.flat()).toStrictEqual([...pressed]);
+		expect(dialog.at).toBe(at);
+	}
+});
+
+test('a dialog read from its review step keeps Cancel selected', async () => {
+	const cancel = fixture('claude-353-ask-submit-tab-review-cancel-80');
+	const submit = cancel
+		.replace(/^.*1\. .*Submit answers.*$/m, '  ❯ 1. Submit answers')
+		.replace(/^.*2\. .*Cancel.*$/m, '    2. Cancel');
+	const dialog = {
+		steps: [...submitTabSteps.slice(0, 4), [submit, cancel]],
+		at: 4,
+		row: 1,
+	};
+	const h = await harness([], {dialog});
+	expect(await readTabs(h)).toStrictEqual(submitTabQuestions);
+	expect(h.pressed.flat().at(-1)).toBe('Down');
+	expect(dialog).toMatchObject({at: 4, row: 1});
+});
+
+test('the tab a read starts on is listed with the row it had selected', async () => {
+	const onNo = submitTabSteps[1]!
+		.replace(
+			'\u001B[94m❯ \u001B[2m\u001B[37m1. \u001B[0m\u001B[94mYes',
+			'  \u001B[2m\u001B[37m1. \u001B[0mYes',
+		)
+		.replace(
+			'    \u001B[2m\u001B[37m2. \u001B[0mNo',
+			'  \u001B[94m❯ \u001B[2m\u001B[37m2. \u001B[0m\u001B[94mNo',
+		);
+	const dialog = {
+		steps: [
+			submitTabSteps[0]!,
+			[submitTabSteps[1]!, onNo],
+			...submitTabSteps.slice(2),
+		],
+		at: 1,
+		row: 1,
+	};
+	const h = await harness([], {dialog});
+	expect(await h.run('state', 'STA-1', '--tabs', '--json')).toBe(0);
+	const {tabs} = JSON.parse(h.out[0]!) as {
+		tabs: Array<{options: Array<{selected: boolean}>}>;
+	};
+	expect(
+		tabs.map(tab => tab.options.findIndex(option => option.selected) + 1),
+	).toStrictEqual([1, 2, 1, 1]);
+	expect(dialog).toMatchObject({at: 1, row: 1});
+});
+
+test('question tabs as text are each listed under their tab', async () => {
+	const h = await harness([], {dialog: {steps: submitTabSteps, at: 2}});
+	expect(await h.run('state', 'STA-1', '--tabs')).toBe(0);
+	const text = h.out[0]!;
+	expect(
+		text.split('\n').filter(line => line.startsWith('Tab ')),
+	).toStrictEqual([
+		'Tab 1 of 4: Alpha',
+		'Tab 2 of 4: Beta',
+		'Tab 3 of 4: Submit (shown)',
+		'Tab 4 of 4: Delta',
+	]);
+	expect(text).toContain('Tab 4 of 4: Delta\nPick delta?\n  1. Yes');
+});
+
+test('a dialog that does not move where pressed fails, and is put back on the step it started on', async () => {
+	const dialog = {steps: submitTabSteps, at: 3, ignoresLeftAt: 2};
+	const h = await harness([], {dialog});
+	expect(await h.run('state', 'STA-1', '--tabs')).toBe(1);
+	expect(h.err[0]!).toMatch(
+		/did not move to tab 2 \(Beta\); the dialog was put back on the step it started on/,
+	);
+	expect(dialog.at).toBe(3);
+});
+
+test('a dialog that does not move off its review step fails, with or without styles', async () => {
+	const plain = submitTabSteps.map(screen => stripVTControlCharacters(screen));
+	for (const steps of [submitTabSteps, plain]) {
+		const dialog = {steps, at: 4, ignoresLeftAt: 3};
+		const h = await harness([], {dialog});
+		expect(await h.run('state', 'STA-1', '--tabs', '--json')).toBe(1);
+		expect(h.err[0]!).toMatch(/did not move to tab \d/);
+	}
+});
+
+test('question tabs are not read while the selection is on a Next or free-text row', async () => {
+	const onNext = fixture('claude-ask-multi')
+		.replace('  ❯ 1. [✔] Apple', '    1. [✔] Apple')
+		.replace('       Next', '     ❯ Next');
+	for (const screen of [onNext, fixture('claude-341-ask-typing-normal-60')]) {
+		const h = await harness([screen]);
+		expect(await h.run('state', 'STA-1', '--tabs')).toBe(2);
+		expect(h.err[0]!).toMatch(/is not on an option/);
+		expect(h.pressed).toStrictEqual([]);
+	}
+});
+
+test('a dialog whose capture has no styles is read from the step its review step is counted back from', async () => {
+	const dialog = {
+		steps: [
+			'claude-question-two',
+			'claude-question-two-right',
+			'claude-submit',
+		].map(name => fixture(name)),
+		at: 1,
+		lags: true,
+	};
+	const h = await harness([], {dialog});
+	expect(await readTabs(h)).toStrictEqual([
 		'What is your favorite color?',
 		'What is your favorite fruit?',
 	]);
-	expect(h.pressed).toStrictEqual([['Right'], ['Left']]);
+	expect(JSON.parse(h.out[0]!)).toMatchObject({question: {step: 1}});
+	expect(h.pressed.flat()).toStrictEqual(['Right', 'Left', 'Left', 'Right']);
+	expect(dialog.at).toBe(1);
 });
 
-test('reading tabs fails loudly when the dialog does not come back', async () => {
-	const h = await harness([
-		fixture('claude-question-two'),
-		fixture('claude-question-two-right'),
-		fixture('claude-question-two-right'),
-	]);
-	expect(await h.run('state', 'STA-1', '--tabs')).toBe(1);
-	expect(h.err[0]!).toMatch(/did not return to its first tab/);
+test('question tabs are not read while the free-text row is open', async () => {
+	const h = await harness([fixture('claude-353-ask-typing-30')]);
+	expect(await h.run('state', 'STA-1', '--tabs')).toBe(2);
+	expect(h.err[0]!).toMatch(/free-text row on tab 2 \(Drag widths\) is open/);
+	expect(h.pressed).toStrictEqual([]);
 });
 
 test('a timeout past the cap and a missing --until are usage errors', () => {
@@ -1574,7 +1778,7 @@ test('agy shell, edit, read and MCP prompts pass through answer without the 10s 
 	expect(mcpSelfApprove.pressed).toStrictEqual([['2']]);
 	expect(mcpSelfApprove.classified).toStrictEqual([]);
 	expect(mcpSelfApprove.holds.load('h1')?.reason).toMatch(
-		/answers prompts for agents/,
+		/answers prompts for agents, which only the chef or a space's supervisor does/,
 	);
 });
 
@@ -2155,24 +2359,47 @@ test('a message the typing could not submit either keeps why its channel could n
 	});
 });
 
-test("Claude 2.1.340's question tabs are walked right and back", async () => {
-	const second = fixture('claude-ask-two-answered').replace(
-		'Cold start ✔',
-		'Cold start  ',
-	);
-	const tabs = await harness([
-		fixture('claude-ask-two'),
-		second,
-		fixture('claude-ask-two'),
-	]);
-	expect(await tabs.run('state', 'STA-1', '--tabs', '--json')).toBe(0);
-	const {tabs: read} = JSON.parse(tabs.out[0]!) as {
-		tabs: Array<{question: string}>;
+test("Claude 2.1.340's question tabs are walked from its second tab", async () => {
+	const dialog = {
+		steps: [
+			'claude-ask-two',
+			'claude-ask-two-answered',
+			'claude-ask-two-review',
+		].map(name => fixture(name)),
+		at: 1,
 	};
-	expect(read.map(tab => tab.question)).toStrictEqual([
+	expect(await readTabs(await harness([], {dialog}))).toStrictEqual([
 		'Ship AOT with slower cold start?',
 		'Drop mise.toml?',
 	]);
+	expect(dialog.at).toBe(1);
+});
+
+test('every tab is walked when a narrow pane wraps the tab bar', async () => {
+	const first = fixture('claude-353-ask-wrapped-60').replace(
+		'\u001B[7m Init command \u001B[0m',
+		' Init command ',
+	);
+	const tabs = ['Init command', 'Drag widths', 'Held display', 'Attach viewer'];
+	const questions = [
+		'Keep the init command?',
+		'Keep the drag widths?',
+		'Keep the held display?',
+		'Keep the attach viewer?',
+	];
+	const dialog = {
+		steps: [
+			...tabs.map((tab, index) =>
+				first
+					.replace(` ${tab}`, `\u001B[7m ${tab} \u001B[0m`)
+					.replace(/^ {2}Keep the init command\?/m, `  ${questions[index]}`),
+			),
+			fixture('claude-353-ask-wrapped-review-50'),
+		],
+		at: 0,
+	};
+	expect(await readTabs(await harness([], {dialog}))).toStrictEqual(questions);
+	expect(dialog.at).toBe(0);
 });
 
 test('each tab of a multi-question dialog counts as answered once the dialog moves on', async () => {
@@ -2238,4 +2465,590 @@ test("state shows where the prompt was read from, and the agent's record of it",
 	).toBe(
 		"STA-1: permission\nRead from the screen: OpenCode's service isn't running",
 	);
+});
+
+const toppings = questionScreen({
+	tabs: ['Toppings'],
+	question: 'Which toppings do you want?',
+	options: ['Cheese', 'Olives'],
+});
+const crust = questionScreen({
+	tabs: ['Crust'],
+	question: 'Which crust do you want?',
+	options: ['Thin', 'Deep'],
+});
+
+/**
+ * A repo whose spaces are open and each show their screen, with `links`
+ * recorded from child to parent; a parent with no screen is closed. The
+ * registry, the links, the relays and the holds are the real stores, and each
+ * verb runs as the caller given.
+ */
+async function kitchen(
+	initial: Record<string, string>,
+	links: Record<string, string> = {},
+) {
+	const screens = {...initial};
+	const {daos} = await testState({
+		spaces: Object.keys(screens).filter(key => key !== 'main'),
+	});
+	for (const [key, parent] of Object.entries(links))
+		await daos.spaceParents.record({
+			key,
+			parent,
+			kind: 'space',
+			baseBranch: parent,
+		});
+	const pressed: string[][] = [];
+	const spawned: string[] = [];
+	let ids = 0;
+	let clock = new Date(2026, 10, 9, 12, 0).getTime();
+	const runner: OuterTmuxRunner = args => {
+		if (args[0] === 'list-sessions') {
+			return {
+				status: 0,
+				stdout: Object.keys(screens)
+					.map(key => `agent-repo-${key}\n`)
+					.join(''),
+			};
+		}
+
+		if (args[0] === 'capture-pane') {
+			const key = /^=agent-repo-(.*):$/.exec(args.at(-1)!)?.[1] ?? '';
+			const screen = screens[key];
+			return screen === undefined
+				? {status: 1, stdout: ''}
+				: {status: 0, stdout: screen};
+		}
+
+		return {status: 1, stdout: ''};
+	};
+
+	const {deps, out, err} = superviseDeps({
+		identities: idowIdentities('repo', () => Object.keys(screens)),
+		runner,
+		readSnapshot: async () => null,
+		now: () => new Date(clock),
+		async sleep(ms) {
+			clock += ms;
+		},
+		async waitForStatusChange(ms) {
+			clock += ms;
+		},
+		async sendKeys(key, keys) {
+			pressed.push([key, ...keys.map(name => keyName(name))]);
+			// The agent takes the key: its prompt is gone.
+			screens[key] = fixture('claude-idle');
+			return 'sent';
+		},
+		policy: async () => policy,
+		store: () => daos.schedules,
+		holds: () => daos.holds,
+		newHoldId: () => `h${++ids}`,
+		relays: () => daos.questionRelays,
+		spawnRelayWatch: group => spawned.push(group),
+		stations: () => readStations(daos),
+	});
+	const run = async (caller: Caller, ...argv: string[]) =>
+		runSuperviseCommand(argv, {...deps, caller});
+	return {
+		deps,
+		screens,
+		pressed,
+		spawned,
+		out,
+		err,
+		holds: daos.holds,
+		relays: daos.questionRelays,
+		async opens(key: string, screen: string) {
+			await daos.registry.add(key);
+			screens[key] = screen;
+		},
+		async closes(key: string) {
+			await daos.registry.remove(key);
+			Reflect.deleteProperty(screens, key);
+		},
+		run,
+		async watch(caller: Caller, ...argv: string[]): Promise<WatchResult> {
+			await run(caller, 'watch', '--until', 'blocked', '--json', ...argv);
+			return JSON.parse(out.at(-1)!) as WatchResult;
+		},
+		/** The spaces a watch with no keys reports as blocked. */
+		async watched(caller: Caller, ...argv: string[]): Promise<string[]> {
+			const {changes} = await this.watch(caller, ...argv);
+			return changes.map(change => change.key).sort();
+		},
+	};
+}
+
+test('a parent answers its child, and so does the chef', async () => {
+	for (const caller of [space('EPIC-1'), CHEF]) {
+		const k = await kitchen(
+			{'EPIC-1': fixture('claude-idle'), 'KID-1': toppings},
+			{'KID-1': 'EPIC-1'},
+		);
+		expect(await k.run(caller, 'answer', 'KID-1', '--option', '1')).toBe(0);
+		expect(k.pressed).toStrictEqual([['KID-1', '1']]);
+	}
+});
+
+test("main, a sibling and the child itself are refused the child's prompt", async () => {
+	const k = await kitchen(
+		{
+			'EPIC-1': fixture('claude-idle'),
+			'KID-1': toppings,
+			'KID-2': fixture('claude-idle'),
+		},
+		{'KID-1': 'EPIC-1', 'KID-2': 'EPIC-1'},
+	);
+	for (const caller of [MAIN, space('KID-2'), space('KID-1')]) {
+		expect(await k.run(caller, 'answer', 'KID-1', '--option', '1')).toBe(
+			POLICY_REFUSED_EXIT,
+		);
+		expect(k.err.at(-1)).toBe(
+			"Only the chef or EPIC-1 answers KID-1's prompts",
+		);
+	}
+
+	expect(k.pressed).toStrictEqual([]);
+});
+
+test("a relay outside the relayer's station records nothing, and one inside it names the relayer", async () => {
+	const k = await kitchen(
+		{'EPIC-1': fixture('claude-idle'), 'KID-1': toppings, 'SOLO-1': crust},
+		{'KID-1': 'EPIC-1'},
+	);
+	expect(await k.run(MAIN, 'relay', 'SOLO-1', 'KID-1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(k.err.at(-1)).toBe("Only the chef or EPIC-1 answers KID-1's prompts");
+	expect(k.relays.list()).toStrictEqual([]);
+	expect(k.spawned).toStrictEqual([]);
+
+	expect(await k.run(space('EPIC-1'), 'relay', 'KID-1')).toBe(0);
+	expect(k.relays.get('KID-1')?.relayer).toBe('EPIC-1');
+	// The chef has no dialog of its own to mirror into: its relay is main's.
+	expect(await k.run(CHEF, 'relay', 'SOLO-1')).toBe(0);
+	expect(k.relays.get('SOLO-1')?.relayer).toBe('main');
+});
+
+test("a parent's relay leaves the sous-chef's relay under the same header standing", async () => {
+	const k = await kitchen(
+		{'EPIC-1': fixture('claude-idle'), 'KID-1': toppings, 'SOLO-1': crust},
+		{'KID-1': 'EPIC-1'},
+	);
+	expect(await k.run(MAIN, 'relay', 'SOLO-1')).toBe(0);
+	expect(await k.run(space('EPIC-1'), 'relay', 'KID-1')).toBe(0);
+	expect(k.relays.get('SOLO-1')?.header).toBe(k.relays.get('KID-1')?.header);
+	expect(k.relays.get('SOLO-1')?.state).toStrictEqual({kind: 'open'});
+});
+
+test('main still answers a relay it holds after the parent of its space reopened, and nothing after it', async () => {
+	const k = await kitchen({'ORPHAN-1': toppings}, {'ORPHAN-1': 'EPIC-2'});
+	expect(await k.run(MAIN, 'relay', 'ORPHAN-1')).toBe(0);
+	await k.opens('EPIC-2', fixture('claude-idle'));
+	expect(await k.run(MAIN, 'answer', 'ORPHAN-1', '--option', '1')).toBe(0);
+	expect(k.pressed).toStrictEqual([['ORPHAN-1', '1']]);
+
+	k.screens['ORPHAN-1'] = crust;
+	expect(await k.run(MAIN, 'answer', 'ORPHAN-1', '--option', '1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(k.pressed).toHaveLength(1);
+});
+
+test("a reopened parent cannot relay a prompt main already relayed, and main's relay stands", async () => {
+	const k = await kitchen(
+		{'ORPHAN-1': toppings, 'ORPHAN-2': crust},
+		{'ORPHAN-1': 'EPIC-2', 'ORPHAN-2': 'EPIC-2'},
+	);
+	expect(await k.run(MAIN, 'relay', 'ORPHAN-1')).toBe(0);
+	const held = k.relays.get('ORPHAN-1');
+	await k.opens('EPIC-2', fixture('claude-idle'));
+
+	expect(await k.run(space('EPIC-2'), 'relay', 'ORPHAN-2', 'ORPHAN-1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(k.err.at(-1)).toBe(
+		"ORPHAN-1's prompt is already relayed by the sous-chef: leave the answer to it",
+	);
+	expect(k.relays.get('ORPHAN-2')).toBe(null);
+	expect(k.relays.get('ORPHAN-1')).toStrictEqual(held);
+	expect(k.spawned).toHaveLength(1);
+
+	// Its own relayer relays it again, as when it asks the chef anew.
+	expect(await k.run(MAIN, 'relay', 'ORPHAN-1')).toBe(0);
+	expect(k.relays.get('ORPHAN-1')?.relayer).toBe('main');
+	expect(k.spawned).toHaveLength(2);
+});
+
+test('main relays a child whose parent relayed it and closed, unless a partner agent relayed it', async () => {
+	const k = await kitchen({'KID-1': toppings}, {'KID-1': 'EPIC-1'});
+	await k.opens('EPIC-1', fixture('claude-idle'));
+	expect(await k.run(space('EPIC-1'), 'relay', 'KID-1')).toBe(0);
+	await k.closes('EPIC-1');
+	// A partner agent is never open, so its dialog may still be up.
+	expect(
+		await runSuperviseCommand(['relay', 'KID-1'], {
+			...k.deps,
+			caller: MAIN,
+			isPartnerAgent: async key => key === 'EPIC-1',
+		}),
+	).toBe(POLICY_REFUSED_EXIT);
+	expect(k.relays.get('KID-1')?.relayer).toBe('EPIC-1');
+
+	expect(await k.run(MAIN, 'relay', 'KID-1')).toBe(0);
+	expect(k.relays.get('KID-1')).toMatchObject({
+		relayer: 'main',
+		state: {kind: 'open'},
+	});
+	expect(await k.run(MAIN, 'answer', 'KID-1', '--option', '1')).toBe(0);
+	expect(k.pressed).toStrictEqual([['KID-1', '1']]);
+});
+
+test("a parent's hold says to pass it to the sous-chef, and only main or the chef approves it", async () => {
+	const k = await kitchen(
+		{
+			'EPIC-1': fixture('claude-idle'),
+			'KID-1': permission('doctl account get'),
+		},
+		{'KID-1': 'EPIC-1'},
+	);
+	expect(await k.run(space('EPIC-1'), 'answer', 'KID-1', '--option', '1')).toBe(
+		0,
+	);
+	expect(k.out.at(-1)!.split('\n').at(-1)).toBe(
+		"Holds are the chef's to resolve: report h1 to the sous-chef in a message",
+	);
+	expect(await k.run(space('EPIC-1'), 'holds', 'approve', 'h1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(k.err.at(-1)).toBe('Only the chef or the sous-chef resolves holds');
+	expect(k.holds.load('h1')?.state).toBe('open');
+	expect(await k.run(MAIN, 'holds', 'approve', 'h1')).toBe(0);
+	expect(k.holds.load('h1')?.state).toBe('approved');
+});
+
+test("the sous-chef's own hold carries no escalation", async () => {
+	const k = await kitchen({'SOLO-1': permission('doctl account get')});
+	expect(await k.run(MAIN, 'answer', 'SOLO-1', '--option', '1')).toBe(0);
+	expect(k.out.at(-1)).not.toContain('report h1');
+});
+
+test("a watch with no keys covers the caller's station", async () => {
+	// EPIC-2 is closed, so its child is main's until it reopens.
+	const k = await kitchen(
+		{
+			main: fixture('claude-idle'),
+			'EPIC-1': permission('ls'),
+			'KID-1': permission('ls'),
+			'ORPHAN-1': permission('ls'),
+			'SOLO-1': permission('ls'),
+		},
+		{'KID-1': 'EPIC-1', 'ORPHAN-1': 'EPIC-2'},
+	);
+	const top = ['EPIC-1', 'ORPHAN-1', 'SOLO-1'];
+	expect(await k.watched(MAIN)).toStrictEqual(top);
+	expect(await k.watched(CHEF)).toStrictEqual(top);
+	expect(await k.watched(space('EPIC-1'))).toStrictEqual(['KID-1']);
+	expect(await k.watched(space('KID-1'), '--timeout', '1')).toStrictEqual([]);
+});
+
+test("a child whose parent reopens leaves main's watch for its parent's", async () => {
+	const k = await kitchen(
+		{'ORPHAN-1': permission('ls')},
+		{'ORPHAN-1': 'EPIC-2'},
+	);
+	const first = await k.watch(MAIN);
+	expect(first.changes.map(change => change.key)).toStrictEqual(['ORPHAN-1']);
+	await k.opens('EPIC-2', fixture('claude-idle'));
+	k.screens['ORPHAN-1'] = permission('ls -la');
+	expect(
+		await k.watched(MAIN, '--since', first.cursor, '--timeout', '1'),
+	).toStrictEqual([]);
+	expect(await k.watched(space('EPIC-2'))).toStrictEqual(['ORPHAN-1']);
+});
+
+test('a state database that cannot be read answers nothing, rather than reading as no stations', async () => {
+	const {deps, err} = superviseDeps({
+		stations: () => ({kind: 'unreadable', error: new Error('disk I/O error')}),
+	});
+	expect(
+		await runSuperviseCommand(['answer', 'STA-1', '--option', '1'], deps),
+	).toBe(1);
+	expect(err).toStrictEqual([
+		'Could not reach the state database: Error: disk I/O error',
+	]);
+});
+
+/**
+ * `watch --wake` run as `caller` over six polls, `change` made after the
+ * first: each note it sent, by the space that got it.
+ */
+async function wakes(
+	k: Awaited<ReturnType<typeof kitchen>>,
+	caller: Caller,
+	change: () => void,
+	{looping = []}: {looping?: string[]} = {},
+) {
+	const sent: Array<[key: string, note: string]> = [];
+	let polls = 0;
+	let close = () => {};
+	await runSuperviseCommand(['watch', '--wake'], {
+		...k.deps,
+		caller,
+		followStdin(_onLine, closed) {
+			close = closed;
+		},
+		wakeLoopRuns: async key => looping.includes(key),
+		async takeWakeLoopLock(key) {
+			looping.push(key);
+			return {held: true, async release() {}};
+		},
+		async waitForStatusChange(ms) {
+			if (++polls === 1) change();
+			if (polls === 6) close();
+			await k.deps.waitForStatusChange(ms);
+		},
+		async send(key, text) {
+			sent.push([key, text.split('.')[0]!]);
+			return 'sent';
+		},
+	});
+	return sent;
+}
+
+test('watch --wake wakes the space it runs in about its own station', async () => {
+	const idle = fixture('claude-idle');
+	const k = await kitchen(
+		{main: idle, 'EPIC-1': idle, 'KID-1': idle, 'SOLO-1': idle},
+		{'KID-1': 'EPIC-1'},
+	);
+	const asks = () => {
+		k.screens['KID-1'] = toppings;
+		k.screens['SOLO-1'] = crust;
+	};
+
+	const looping: string[] = [];
+	expect(await wakes(k, space('EPIC-1'), asks, {looping})).toStrictEqual([
+		['EPIC-1', '[from pappardelle] KID-1 question'],
+	]);
+	expect(looping).toStrictEqual(['EPIC-1']);
+
+	k.screens['KID-1'] = idle;
+	k.screens['SOLO-1'] = idle;
+	expect(await wakes(k, MAIN, asks, {looping})).toStrictEqual([
+		['main', '[from pappardelle] SOLO-1 question'],
+	]);
+	expect(looping).toStrictEqual(['EPIC-1']);
+});
+
+test("watch --wake that cannot reach the agents logs the runtime's reason, and leaves its lock to no one", async () => {
+	const k = await kitchen(
+		{'EPIC-1': fixture('claude-idle'), 'KID-1': toppings},
+		{'KID-1': 'EPIC-1'},
+	);
+	const warned: string[] = [];
+	let polls = 0;
+	let close = () => {};
+	await runSuperviseCommand(['watch', '--wake'], {
+		...k.deps,
+		caller: space('EPIC-1'),
+		runtime: {
+			...k.deps.runtime,
+			liveSpaces: async () => ({kind: 'unavailable', reason: 'no tmux'}),
+		},
+		followStdin(_onLine, closed) {
+			close = closed;
+		},
+		wakeLoopRuns: async () => false,
+		logger: {info() {}, warn: message => warned.push(message)},
+		async waitForStatusChange(ms) {
+			if (++polls === 10) close();
+			await k.deps.waitForStatusChange(ms);
+		},
+	});
+	expect(warned).toStrictEqual([
+		"Wake-ups for EPIC-1 are off: Could not reach the spaces' agents: no tmux",
+	]);
+});
+
+test('watch --wake is refused outside a space, which has no agent to wake', async () => {
+	const k = await kitchen({'SOLO-1': fixture('claude-idle')});
+	expect(await k.run(CHEF, 'watch', '--wake')).toBe(2);
+	expect(k.err.at(-1)).toBe(
+		'watch --wake wakes the agent of the space it runs in; run it from a space',
+	);
+});
+
+/** STA-1 and STA-5 are open, neither under a parent; STA-5 is on sd-STA-5. */
+async function moving() {
+	const state = await testState({spaces: ['STA-1', 'STA-5']});
+	const moves: MoveDeps = {
+		daos: state.daos,
+		tracker: {
+			getIssueLineage: async () => ({
+				kind: 'lineage',
+				lineage: {kind: 'issue', parent: null},
+			}),
+			setIssueParent: async () => ({kind: 'written'}),
+		},
+		git: async (_cwd, args) =>
+			args[0] === 'symbolic-ref' ? exited(0, '', 'sd-STA-5\n') : exited(1),
+		liveSpaces: async () => ({kind: 'live', keys: new Set()}),
+		isPartnerAgent: async () => false,
+		defaultBase: async () => 'main',
+	};
+	return {
+		state,
+		moving: {
+			moves: () => moves,
+			sousChefMode: () => false,
+			reportToSousChef: async () => unreachable('not in sous-chef mode'),
+		},
+	};
+}
+
+const MOVED_NOTE =
+	"[from pappardelle] the chef moved this space under STA-5 (had no parent). STA-5 alone answers your prompts now. Update `STA-5` when blocked, done, opening a PR or changing plan. This space's PR/MR now goes into sd-STA-5.";
+
+test('reparent moves a space, logs the move and tells the moved space', async () => {
+	const m = await moving();
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'user'},
+		moving: m.moving,
+	});
+	expect(await h.run('reparent', 'STA-1', '--parent', 'STA-5')).toBe(0);
+	expect(h.out[0]).toBe(
+		'STA-1 moved under STA-5 (had no parent); its tracker parent is now STA-5',
+	);
+	expect(h.sent[0]).toStrictEqual({text: MOVED_NOTE});
+	expect(h.logged).toStrictEqual([
+		{
+			action: 'reparent',
+			key: 'STA-1',
+			detail:
+				'from no parent to STA-5 on sd-STA-5; tracker parent set (was none)',
+		},
+	]);
+	expect(readStations(m.state.daos)).toMatchObject({
+		stations: {
+			parents: new Map([
+				[
+					'STA-1',
+					{
+						key: 'STA-1',
+						parent: 'STA-5',
+						kind: 'space',
+						baseBranch: 'sd-STA-5',
+					},
+				],
+			]),
+		},
+	});
+});
+
+test('a move whose station changed after the tracker write logs the tracker parent it set', async () => {
+	const m = await moving();
+	const {tracker} = m.moving.moves();
+	tracker.setIssueParent = async () => {
+		await m.state.daos.spaceParents.record({
+			key: 'STA-9',
+			parent: 'STA-1',
+			kind: 'partner',
+		});
+		return {kind: 'written'};
+	};
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'user'},
+		moving: m.moving,
+	});
+	expect(await h.run('reparent', 'STA-1', '--parent', 'STA-5')).toBe(1);
+	expect(h.err).toStrictEqual([
+		'STA-1 was not moved: its station changed while it was being moved, so run this again to see why. Its tracker parent is already STA-5 (it had none)',
+	]);
+	expect(h.logged).toStrictEqual([
+		{
+			action: 'reparent',
+			key: 'STA-1',
+			detail: 'tracker parent set to STA-5 (was none), link not changed',
+		},
+	]);
+});
+
+test('a note the space could not take is printed for the caller to pass on, and the move still succeeds', async () => {
+	const m = await moving();
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'user'},
+		moving: m.moving,
+	});
+	h.sendGets('draft');
+	expect(await h.run('reparent', 'STA-1', '--parent', 'STA-5')).toBe(0);
+	expect(h.err).toContainEqual(
+		expect.stringContaining(`Pass this on to STA-1 yourself: ${MOVED_NOTE}`),
+	);
+});
+
+test('a refused move exits 1 and moves nothing', async () => {
+	const m = await moving();
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'user'},
+		moving: m.moving,
+	});
+	expect(await h.run('reparent', 'main', 'STA-1', '--parent', 'STA-5')).toBe(1);
+	expect(h.err).toStrictEqual([
+		'main: The main checkout is never a child space. Nothing was moved',
+	]);
+	expect(h.sent).toStrictEqual([]);
+	expect(h.logged).toStrictEqual([]);
+});
+
+test('a worker moves no space', async () => {
+	const m = await moving();
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'space', key: 'STA-1'},
+		moving: m.moving,
+	});
+	expect(await h.run('reparent', 'STA-5', '--detach')).toBe(1);
+	expect(h.err[0]).toMatch(
+		/^Only the chef, the sous-chef or a space that runs a station/,
+	);
+});
+
+test('reparent takes keys after --, and exactly one of --parent and --detach', () => {
+	expect(
+		parseSuperviseArgs([
+			'reparent',
+			'--parent',
+			'STA-5',
+			'--',
+			'-weird-1',
+			'STA-2',
+		]),
+	).toStrictEqual({
+		verb: 'reparent',
+		keys: ['-weird-1', 'STA-2'],
+		parent: 'STA-5',
+	});
+	expect(
+		parseSuperviseArgs(['reparent', '--detach', '--', 'STA-2']),
+	).toStrictEqual({
+		verb: 'reparent',
+		keys: ['STA-2'],
+		parent: null,
+	});
+	for (const argv of [
+		['reparent', '--detach'],
+		['reparent', 'STA-2'],
+		['reparent', 'STA-2', '--detach', '--parent', 'STA-5'],
+		['reparent', 'STA-2', '--parent', 'STA-5', '--force'],
+		['reparent', 'STA-2', '--parent', ''],
+		['reparent', 'STA-2', '--parent', ' '],
+	])
+		expect(() => parseSuperviseArgs(argv)).toThrow(SuperviseUsageError);
+});
+
+test('reparent usage errors exit 2', async () => {
+	const h = await harness([]);
+	expect(await h.run('reparent', 'STA-1')).toBe(2);
 });

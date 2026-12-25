@@ -1,20 +1,14 @@
-import {readConfig, type ConfigLoad, type ConfigPaths} from './config.ts';
+import type {ConfigLoad} from './config.ts';
 import {inlineConfigErrors} from './config-errors.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import {createLogger, dismissRecentErrors, getRecentErrors} from './logger.ts';
 
 const log = createLogger('config');
 
-// The TUI reads the config on every selection, and the rail keeps only the
-// last few errors, for a few minutes: each line is raised once while it is
-// on screen, and raised again if the rail dropped it.
+// The rail keeps only the last few errors, for a few minutes: each line is
+// raised once while it is on screen, and raised again if the rail dropped it.
 let stateLine: string | undefined;
 const linesWhileInvalid = new Set<string>();
-let restartNeeded = false;
-
-const OFF_UNTIL_RESTART =
-	'Keybindings, watchlists, auto-remove and rail settings are off until Pappardelle restarts';
-const RESTART_AFTER_FIX =
-	'.pappardelle.yml loads now: restart Pappardelle to turn keybindings, watchlists, auto-remove and rail settings back on';
 
 function raise(message: string): void {
 	if (getRecentErrors().some(entry => entry.message === message)) return;
@@ -25,31 +19,22 @@ function dismiss(messages: ReadonlySet<string>): void {
 	dismissRecentErrors(entry => messages.has(entry.message));
 }
 
-let reads = 0;
-
 /**
- * The config, with the rail saying whether it is invalid. Fixing or removing
- * the file takes the line down at the next read, along with the lines that
+ * Has the rail say whether the config is invalid, now and after every change.
+ * Fixing or removing the file takes the line down, along with the lines that
  * only held while it was invalid.
  */
-export async function readReportedConfig(
-	paths?: ConfigPaths,
-): Promise<ConfigLoad> {
-	const read = ++reads;
-	const load = await readConfig(paths);
-	// A read that a later one overtook would put back the state of a file
-	// that has changed since.
-	if (read === reads) report(load);
-	return load;
+export function followConfigReports(
+	repository: Pick<ConfigRepository, 'current' | 'observe'>,
+): () => void {
+	reportConfigLoad(repository.current().load);
+	return repository.observe(snapshot => {
+		reportConfigLoad(snapshot.load);
+	});
 }
 
-/** Has the rail say what an already read config says, as `readReportedConfig` does. */
+/** Has the rail say what the config says again, in case it dropped the line. */
 export function reportConfigLoad(load: ConfigLoad): void {
-	reads++;
-	report(load);
-}
-
-function report(load: ConfigLoad): void {
 	const message =
 		load.kind === 'invalid'
 			? `.pappardelle.yml is invalid: ${inlineConfigErrors(load.errors)}`
@@ -66,21 +51,6 @@ function report(load: ConfigLoad): void {
 		dismiss(linesWhileInvalid);
 		linesWhileInvalid.clear();
 	}
-
-	if (restartNeeded && load.kind === 'valid') {
-		restartNeeded = false;
-		dismiss(new Set([OFF_UNTIL_RESTART]));
-		raise(RESTART_AFTER_FIX);
-	}
-}
-
-/**
- * The TUI reads some settings once at startup, so fixing the file doesn't
- * bring them back; the rail says so now and again once the file loads.
- */
-export function reportStartedWithInvalidConfig(): void {
-	restartNeeded = true;
-	raise(OFF_UNTIL_RESTART);
 }
 
 /** A line that stops being true once the config loads, such as a held-back session. */

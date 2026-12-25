@@ -6,7 +6,6 @@ import {homedir} from 'node:os';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
 import {ringStateBell} from './state-db-watch.ts';
-import {readStateEnv} from './state-env.ts';
 
 const log = createLogger('state-db');
 
@@ -290,6 +289,42 @@ const MIGRATIONS: string[] = [
 	) STRICT`,
 	`ALTER TABLE highlight_targets ADD COLUMN until_listed INTEGER NOT NULL
 		DEFAULT 0 CHECK (until_listed IN (0, 1))`,
+	// The space a space was opened under. A row outlives both of its spaces,
+	// so a child opened again is still its parent's, until a move replaces or
+	// removes it. Main is no one's child or parent.
+	`CREATE TABLE space_parents (
+		repo TEXT NOT NULL,
+		key TEXT NOT NULL,
+		parent_key TEXT NOT NULL,
+		base_branch TEXT NOT NULL,
+		PRIMARY KEY (repo, key),
+		CHECK (key <> parent_key),
+		CHECK (key <> 'main' AND parent_key <> 'main')
+	) STRICT`,
+	`ALTER TABLE space_state ADD COLUMN line_cook INTEGER
+		CHECK (line_cook IN (0, 1))`,
+	// The space that recorded each relay. Until a parent could relay its
+	// children, every relay was main's.
+	`ALTER TABLE question_relays ADD COLUMN relayer TEXT NOT NULL DEFAULT 'main'`,
+	// A partner agent can be a parent, and it has no branch for its child to
+	// start from. SQLite can't drop a column's NOT NULL, so the table is
+	// rebuilt.
+	`CREATE TABLE space_parents_rebuilt (
+		repo TEXT NOT NULL,
+		key TEXT NOT NULL,
+		parent_key TEXT NOT NULL,
+		parent_kind TEXT NOT NULL CHECK (parent_kind IN ('space', 'partner')),
+		base_branch TEXT,
+		PRIMARY KEY (repo, key),
+		CHECK (key <> parent_key),
+		CHECK (key <> 'main' AND parent_key <> 'main'),
+		CHECK ((parent_kind = 'space') = (base_branch IS NOT NULL))
+	) STRICT`,
+	`INSERT INTO space_parents_rebuilt
+		SELECT repo, key, parent_key, 'space', base_branch FROM space_parents`,
+	'DROP TABLE space_parents',
+	'ALTER TABLE space_parents_rebuilt RENAME TO space_parents',
+	'ALTER TABLE space_state RENAME COLUMN line_cook TO station_chef',
 ];
 
 let defaultPathForTests: string | undefined;
@@ -305,42 +340,23 @@ export function setDefaultStateDbPathForTests(
 	defaultPathForTests = dbPath;
 }
 
-/**
- * Where the database lives. An explicit state directory (a test's temp
- * directory) always holds its own; PAPPARDELLE_STATE_DB moves the default one.
- */
-export function stateDbPath(
-	stateDir?: string,
-	env: NodeJS.ProcessEnv = process.env,
-): string {
-	if (stateDir) return path.join(stateDir, 'state.db');
-	return (
-		readStateEnv(env).dbPath ??
-		defaultPathForTests ??
-		path.join(DEFAULT_STATE_DIR, 'state.db')
-	);
+/** The database a state directory holds. */
+export function stateDbPath(stateDir: string): string {
+	return path.join(stateDir, 'state.db');
+}
+
+/** The database when PAPPARDELLE_STATE_DB doesn't move it. */
+export function defaultStateDbPath(): string {
+	return defaultPathForTests ?? stateDbPath(DEFAULT_STATE_DIR);
 }
 
 // The number is the protocol's. A daemon that an update left running keeps
 // its old file name, so a newer client never speaks to it.
 const STATUS_SOCKET_NAME = 'status-1.sock';
 
-/**
- * Where the status daemon listens: beside the database, so whatever moves the
- * database (a test's temp directory, PAPPARDELLE_STATE_DB) moves the daemon
- * with it. PAPPARDELLE_STATUS_SOCKET names another place, except that an
- * explicit state directory always holds its own socket, as it does its own
- * database.
- */
-export function statusSocketPath(
-	stateDir?: string,
-	env: NodeJS.ProcessEnv = process.env,
-): string {
-	if (stateDir) return path.join(stateDir, STATUS_SOCKET_NAME);
-	return (
-		readStateEnv(env).statusSocket ??
-		path.join(path.dirname(stateDbPath(undefined, env)), STATUS_SOCKET_NAME)
-	);
+/** The status daemon's socket in a state directory, beside its database. */
+export function statusSocketPath(stateDir: string): string {
+	return path.join(stateDir, STATUS_SOCKET_NAME);
 }
 
 export function isBusyError(error: unknown): boolean {
@@ -490,13 +506,15 @@ function enableWal(db: Database): void {
  * SQLite gives the -wal and -shm files the database's mode when it makes
  * them, so the file is made 0600 before SQLite opens it.
  */
-async function keepPrivate(dbPath: string): Promise<void> {
+async function keepPrivate({dbPath, movedDbPath}: StateDbPlace): Promise<void> {
 	const dir = path.dirname(dbPath);
 	await mkdir(dir, {recursive: true, mode: 0o700});
 	// A database moved by PAPPARDELLE_STATE_DB may sit in a directory that
 	// isn't Pappardelle's, such as /tmp, so only the files are made private.
-	const moved = readStateEnv().dbPath;
-	if (moved === undefined || path.resolve(moved) !== path.resolve(dbPath))
+	if (
+		movedDbPath === undefined ||
+		path.resolve(movedDbPath) !== path.resolve(dbPath)
+	)
 		await chmod(dir, 0o700);
 	await appendFile(dbPath, '', {mode: 0o600});
 	await Promise.all(
@@ -509,6 +527,9 @@ async function keepPrivate(dbPath: string): Promise<void> {
 		}),
 	);
 }
+
+/** A database to prepare, and the one PAPPARDELLE_STATE_DB names, if any. */
+export type StateDbPlace = {dbPath: string; movedDbPath: string | undefined};
 
 /** How a process's preparation of one database went (`prepareConnection`). */
 export type StateDbPreparation =
@@ -532,9 +553,10 @@ const preparations = new Map<string, PreparationState>();
  * the process runs is read again.
  */
 export async function prepareConnection(
-	dbPath: string,
+	place: StateDbPlace,
 	firstOpen: (state: StateDb) => Promise<void>,
 ): Promise<StateDbPreparation> {
+	const {dbPath} = place;
 	const current = preparations.get(dbPath);
 	if (current?.kind === 'prepared') return current;
 	if (current?.kind === 'preparing') return current.done;
@@ -544,13 +566,13 @@ export async function prepareConnection(
 		const result = await current.done;
 		return result.kind === 'prepared'
 			? result
-			: prepareConnection(dbPath, firstOpen);
+			: prepareConnection(place, firstOpen);
 	}
 
 	const retrying = current?.kind === 'failed';
 	const done = (async (): Promise<StateDbPreparation> => {
 		try {
-			await keepPrivate(dbPath);
+			await keepPrivate(place);
 			await firstOpen(connect(dbPath));
 			preparations.set(dbPath, {kind: 'prepared'});
 			return {kind: 'prepared'};
@@ -565,7 +587,7 @@ export async function prepareConnection(
 				kind: 'failed',
 				error,
 				retry() {
-					void prepareConnection(dbPath, firstOpen);
+					void prepareConnection(place, firstOpen);
 				},
 			});
 			return {kind: 'failed', error};
@@ -640,7 +662,7 @@ export function openStateDb(dbPath: string): StateDb {
  * `<stateDir>/repos` from before it held them. None when neither can be read.
  */
 export async function listKnownRepos(
-	dbPath = stateDbPath(),
+	dbPath: string,
 	stateDir = DEFAULT_STATE_DIR,
 ): Promise<string[]> {
 	const repos = new Set<string>();

@@ -30,7 +30,6 @@ import type {
 	TerminalRuntime,
 	TuiLaunch,
 } from '../backend-port.ts';
-import {BACKEND_ENV_VAR} from '../backend.ts';
 import {DEFAULT_SPLIT} from '../companion-splits.ts';
 import {
 	DEFAULT_GEOMETRY,
@@ -40,7 +39,6 @@ import {
 } from '../layout-plan.ts';
 import {createLogger} from '../logger.ts';
 import {startupTrace} from '../startup-trace.ts';
-import {stateDbPath} from '../state-db.ts';
 import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
 import {
 	deleteBlockMeta,
@@ -97,6 +95,7 @@ import {
 	type WantedCompanionSplit,
 } from './layout-tree.ts';
 import {rexPopupHost, type RexLayerEventSubscriber} from './popup.ts';
+import {railBlock, rexWindowTitle} from './rail-block.ts';
 import {serverStartedAtMs} from './resume.ts';
 import {
 	closeRestoredShell,
@@ -142,10 +141,6 @@ function tiledLayerBlockIds(window: RexViewWindow): Set<string> {
 	return new Set(layerBlockIds(tiledLayer(window)));
 }
 
-function rexWindowTitle(repo: string): string {
-	return `🍝 ${repo}`;
-}
-
 function repoFromSessionLabel(label: string | undefined): string {
 	if (!label) return 'pappardelle';
 	return label.startsWith(DEDICATED_SESSION_PREFIX)
@@ -169,6 +164,8 @@ export type RexHostDeps = {
 	runtime: TerminalRuntime;
 	client: RexClient;
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
+	/** The state database, for the commands the session's keys run. */
+	stateDb: string;
 	/** Called when entering a dedicated session without Remote Control focus. */
 	print?: (line: string) => void;
 	/** Writes to the terminal this process runs in. */
@@ -318,32 +315,18 @@ async function enterDedicatedSession(
 
 	if (!hasLiveRail) {
 		await closeRestoredRails(sessionId, rexWindowTitle(launch.repo), client);
-		const env = {
-			...deps.runtime.detachedEnv(),
-			[BACKEND_ENV_VAR]: 'rex',
-		};
 		const windowTitle = rexWindowTitle(launch.repo);
 		const created = await client.call(
 			'session.new_window',
 			{
 				window_label: windowTitle,
 				layout: {
-					block: {
-						flavor: REX_TERMINAL_FLAVOR,
-						label: windowTitle,
-						// Run through the user's shell for the PATH its startup files
-						// set, as a pane's program is, but with no shell to fall back
-						// to: Rex closes the block when the TUI quits. The rail reports
-						// itself to Rex with the token Rex gives it.
-						options: {
-							shell: process.env['SHELL'] || '/bin/sh',
-							interactive: true,
-							login: false,
-							cwd: launch.cwd,
-							env,
-							command: ['/bin/sh', '-c', launch.command],
-						},
-					},
+					block: railBlock({
+						title: windowTitle,
+						cwd: launch.cwd,
+						command: launch.command,
+						server: place.server,
+					}),
 				},
 			},
 			{sessionId},
@@ -612,6 +595,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 				place: {...place, sessionId},
 				runtime: deps.runtime,
 				client,
+				stateDb: deps.stateDb,
 				resubscribeMs: deps.resubscribeMs ?? REX_RESUBSCRIBE_MS,
 			});
 
@@ -633,6 +617,9 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 		statusReportDepth() {
 			return 0;
 		},
+
+		// Its panes are sized by the terminal's own drags, which it does not override.
+		dropDraggedWidths() {},
 
 		companionWidth: {kind: 'adjustable'},
 	};
@@ -799,10 +786,19 @@ function rexLayoutSession(init: {
 	place: RexPlace;
 	runtime: TerminalRuntime;
 	client: RexClient;
+	stateDb: string;
 	resubscribeMs: number;
 }): LayoutSession {
-	const {sessionId, windowId, railBlockId, railTitle, place, runtime, client} =
-		init;
+	const {
+		sessionId,
+		windowId,
+		railBlockId,
+		railTitle,
+		place,
+		runtime,
+		client,
+		stateDb,
+	} = init;
 
 	let plan = init.initialPlan;
 	let geometry = init.initialGeometry;
@@ -2740,22 +2736,9 @@ function rexLayoutSession(init: {
 						? (proc.value.foreground?.cwd ?? proc.value.child?.cwd)
 						: null) ?? process.cwd();
 
-				const envArgs = [
-					'PAPPARDELLE_BACKEND=rex',
-					...(process.env['PATH'] ? [`PATH=${process.env['PATH']}`] : []),
-				];
 				const created = await client.call<{block_id?: string}>(
 					'session.new_block',
-					{
-						flavor: REX_TERMINAL_FLAVOR,
-						label: railTitle,
-						options: {
-							shell: 'none',
-							login: false,
-							cwd,
-							command: ['/usr/bin/env', ...envArgs, '/bin/sh', '-c', command],
-						},
-					},
+					railBlock({title: railTitle, cwd, command, server: place.server}),
 					{sessionId},
 				);
 				if (!created.ok || !created.value.block_id) {
@@ -2795,7 +2778,7 @@ function rexLayoutSession(init: {
 				{
 					repo: railTitle,
 					cwd: process.cwd(),
-					dbPath: stateDbPath(),
+					dbPath: stateDb,
 					railBlockId,
 				},
 			);
@@ -2803,7 +2786,7 @@ function rexLayoutSession(init: {
 			return outcome;
 		},
 
-		async bindGlobalKeys(bindings) {
+		async bindGlobalKeys(bindings, labels) {
 			if (bindings.some(b => b.key !== null)) sessionKeysTouched = true;
 			const outcome = await bindRexSessionKeys(
 				sessionId,
@@ -2813,8 +2796,11 @@ function rexLayoutSession(init: {
 				{
 					repo: railTitle,
 					cwd: process.cwd(),
-					dbPath: stateDbPath(),
+					dbPath: stateDb,
 					railBlockId,
+					...(labels?.sousChefEmoji === undefined
+						? {}
+						: {sousChefEmoji: labels.sousChefEmoji}),
 				},
 			);
 			if (outcome.kind === 'cleared') sessionKeysTouched = false;

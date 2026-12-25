@@ -33,6 +33,7 @@ function setup(overrides: Partial<WorkspaceRefreshDeps> = {}) {
 		statusKey: async key => `repo-${key}`,
 		getCachedIssue: issue,
 		readEmoji: async () => '🍝',
+		readMainEmoji: () => '👨‍🍳',
 		setSpaces(update) {
 			const next = update(spaces);
 			if (next !== spaces) publications.push(next);
@@ -87,6 +88,52 @@ test('membership publishes while main discovery and dirty status are pending', a
 	dirty.resolve(true);
 	await h.refresh.idle();
 	expect(h.spaces[0]!.isDirty).toBe(true);
+});
+
+test('a space names its parent only while the parent is open', async () => {
+	const open = new Set(['STA-1', 'STA-2']);
+	const h = setup({
+		readRegistry: async () => [...open],
+		readStations: () => ({
+			kind: 'stations',
+			stations: {
+				open,
+				starting: new Set(),
+				parents: new Map([
+					[
+						'STA-1',
+						{key: 'STA-1', parent: 'STA-2', kind: 'space', baseBranch: 'STA-2'},
+					],
+				]),
+			},
+		}),
+	});
+	const parents = () =>
+		Object.fromEntries(h.spaces.map(space => [space.name, space.parent]));
+	await h.settle();
+	expect(parents()).toStrictEqual({
+		main: undefined,
+		'STA-2': undefined,
+		'STA-1': 'STA-2',
+	});
+	open.delete('STA-2');
+	await h.settle();
+	expect(parents()).toStrictEqual({main: undefined, 'STA-1': undefined});
+	open.add('STA-2');
+	await h.settle();
+	expect(parents()['STA-1']).toBe('STA-2');
+});
+
+test('parent links that cannot be read are reported and leave the rail as it was', async () => {
+	const h = setup();
+	await h.settle();
+	const before = h.spaces;
+	const unreadable = new Error('disk I/O error');
+	h.deps.readRegistry = async () => ['STA-3'];
+	h.deps.readStations = () => ({kind: 'unreadable', error: unreadable});
+	await h.settle();
+	expect(h.errors).toStrictEqual([unreadable]);
+	expect(h.spaces).toBe(before);
 });
 
 test('first-paint gate publishes membership before workspace details', async () => {
@@ -318,6 +365,15 @@ test('metadata failures retain prior rows and a valid empty registry removes onl
 	h.deps.readRegistry = async () => [];
 	await h.settle();
 	expect(h.spaces).toStrictEqual([before[0]!]);
+});
+
+test("main's row takes the main emoji, and spaces their profile's", async () => {
+	const h = setup();
+	await h.settle();
+	expect(h.spaces.find(space => space.isMainWorktree)?.profileEmoji).toBe('👨‍🍳');
+	expect(h.spaces.find(space => space.name === 'STA-1')?.profileEmoji).toBe(
+		'🍝',
+	);
 });
 
 test('stop suppresses late disk, tracker and hook publications', async () => {

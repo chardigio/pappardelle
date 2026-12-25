@@ -21,6 +21,8 @@ export type McpTool = {
 	destructive: boolean;
 	inputSchema: z.ZodRawShape;
 	toCli: (input: Record<string, unknown>, context?: ToolContext) => CliCall;
+	/** Offered only to the sous-chef: the main checkout's agent in sous-chef mode. */
+	audience?: 'sous-chef';
 };
 
 function defineTool<Shape extends z.ZodRawShape>(tool: {
@@ -28,6 +30,7 @@ function defineTool<Shape extends z.ZodRawShape>(tool: {
 	description: string;
 	readOnly?: boolean;
 	destructive?: boolean;
+	audience?: 'sous-chef';
 	inputSchema: Shape;
 	toCli: (input: z.infer<z.ZodObject<Shape>>, context?: ToolContext) => CliCall;
 }): McpTool {
@@ -39,9 +42,10 @@ function defineTool<Shape extends z.ZodRawShape>(tool: {
 	};
 }
 
+// One word per flag, so a value that starts with a dash stays a value.
 function flags(values: Record<string, string | number | undefined>): string[] {
 	return Object.entries(values).flatMap(([name, value]) =>
-		value === undefined ? [] : [`--${name}`, String(value)],
+		value === undefined ? [] : [`--${name}=${value}`],
 	);
 }
 
@@ -84,8 +88,14 @@ const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
  * agent changes its companion constantly to show its work, the supervision
  * tools because watching other spaces means calling them in a loop,
  * space_message because agents coordinate through it and every message
- * arrives tagged with its sender, and agent_profiles_list because it only
- * reads the config. companion_run,
+ * arrives tagged with its sender, agent_profiles_list because it only
+ * reads the config, and space_open and space_close because a space that runs
+ * a station opens and closes its child spaces as the work goes, with nobody
+ * at its prompt, and space_station_chef because it changes only how the space's
+ * own agent launches. space_reparent and space_promote also write the tracker
+ * (an issue's parent, an issue's type) and change which space supervises
+ * another; they are approved for the same reason as space_open, since a
+ * station is rearranged as the work goes. companion_run,
  * companion_type and companion_press_keys can run any shell line in a pane,
  * so this gives an agent Bash's power without a Bash prompt; the companion
  * workflow was judged worth that. space_answer stays safe unprompted because
@@ -120,10 +130,38 @@ export const AUTO_APPROVED_TOOLS = [
 	'space_schedule',
 	'space_schedules',
 	'space_unschedule',
+	'space_open',
+	'space_station_chef',
+	'space_reparent',
+	'space_promote',
 	'agent_profiles_list',
+	'config_check',
+	'space_close',
 	'tui_panes',
 	'tui_focus_log',
 ] as const;
+
+export function watchCall({
+	keys = [],
+	until = [],
+	since,
+	timeout,
+}: {
+	keys?: string[];
+	until?: WatchTarget[];
+	since?: string;
+	timeout?: number;
+}): CliCall {
+	return {
+		args: [
+			'watch',
+			...until.flatMap(state => ['--until', state]),
+			...flags({since, timeout}),
+			'--json',
+			...(keys.length > 0 ? ['--', ...keys] : []),
+		],
+	};
+}
 
 export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
@@ -262,7 +300,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'spaces_list',
 		description:
-			"List every open space: agent status, minutes since the last update, issue title, PR, commits ahead and diff size against the base branch, pipeline, unresolved comments, recap. partners lists the partner agents apart from the spaces: permanent agents beside the main checkout's, with no issue, worktree or PR, each with its role, status, whether it is running and its last exchange. The space tools take a partner's name as its key",
+			"List every open space: agent status, minutes since the last update, issue title, PR, commits ahead and diff size against the base branch, pipeline, unresolved comments, recap. partners lists the partner agents apart from the spaces: permanent agents beside the main checkout's, with no issue, worktree or PR, each with its role, status, whether it is running, its last exchange and its automations: their schedule, when a scheduled one last started, whether a long-lived one runs, and why one is failing. The space tools take a partner's name as its key",
 		readOnly: true,
 		inputSchema: {},
 		toCli: () => ({args: ['spaces', '--json']}),
@@ -426,7 +464,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_question_tabs',
 		description:
-			'Read every question of a multi-question AskUserQuestion dialog in a space. It presses Right through the tabs and Left back to the first, so the dialog ends where it started. Refuses if an answer or another tab read is already running on the same space',
+			"Read every question of a multi-question AskUserQuestion dialog in a space, in tab order. It presses Left to the first tab, Right through the rest and back to the step the dialog showed, so it ends where it started. `question.step` is that step: the 0-based tab `space_answer` answers next, or `review`. Refuses while the dialog's free-text row is open for typing, or if an answer or another tab read is already running on the same space",
 		inputSchema: {key},
 		toCli: ({key}) => ({args: ['state', key, '--tabs', '--json']}),
 	}),
@@ -466,7 +504,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.array(z.string())
 				.optional()
 				.describe(
-					'Spaces to watch. Defaults to every space with an agent, and every running partner agent, except your own',
+					'Spaces to watch. Defaults to your station: your open child spaces, or for the main checkout every space with no open parent and every running partner agent',
 				),
 			until: z
 				.array(z.enum(WATCH_TARGETS as [WatchTarget, ...WatchTarget[]]))
@@ -488,15 +526,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
 					'Defaults to 50, under the 60 seconds Codex gives a tool call. Raise it only if your client allows longer',
 				),
 		},
-		toCli: ({keys, until, since, timeout_seconds: timeout}) => ({
-			args: [
-				'watch',
-				...(until ?? []).flatMap(state => ['--until', state]),
-				...flags({since, timeout}),
-				'--json',
-				...(keys?.length ? ['--', ...keys] : []),
-			],
-		}),
+		toCli: ({keys, until, since, timeout_seconds: timeout}) =>
+			watchCall({keys, until, since, timeout}),
 	}),
 	defineTool({
 		name: 'space_answer',
@@ -657,7 +688,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_open',
 		description:
-			"Open a space, or reopen one whose session is gone, and save it on the board. An issue key opens or resumes that issue. A description files a new issue, and the output names its key: never rerun one, since a rerun files a duplicate. A failure means setup or registration failed; if setup finished, the worktree may exist without showing on the board. A partner agent's name starts that partner if Pappardelle launches it, and files nothing; a partner on its own tmux server is never started here",
+			"Open a space, or reopen one whose session is gone, and save it on the board. An issue key opens or resumes that issue. A description files a new issue, and the output names its key: never rerun one, since a rerun files a duplicate. With parent, the issue opens as a child space: its branch starts from the parent's, or from the default branch under a partner agent, and the parent alone answers its prompts. A failure means the open was refused, or setup or registration failed; if setup finished, the worktree may exist without showing on the board. A partner agent's name starts that partner if Pappardelle launches it, and files nothing; a partner on its own tmux server is never started here",
 		inputSchema: {
 			input: z
 				.string()
@@ -680,7 +711,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.string()
 				.optional()
 				.describe(
-					"An agent profile name from agent_profiles_list. The space keeps it for later launches; without it an existing space resumes on the agent profile it last ran. Not applied when the space's agent is already running",
+					"An agent profile name from agent_profiles_list. The space keeps it for later launches; without it an existing space resumes on the agent profile it last ran, and a new station chef opens on station_chef.agent_profile. Not applied when the space's agent is already running",
 				),
 			wait: z
 				.boolean()
@@ -694,10 +725,36 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.describe(
 					"Select the space in the user's running TUI once it lists it, moving their selection off what they were looking at. Only when the user asked to see the space; by default it opens without changing the selection",
 				),
+			parent: z
+				.string()
+				.optional()
+				.describe(
+					"The space to open this one under as its child space: your own key, since a space opens children only under itself (the sous-chef may name any space). input must be the key of an issue that is a child of the parent's issue in the tracker. A partner agent has no issue, so under one input is any issue key or a description. A space already open, or another's child, is moved with space_reparent instead",
+				),
+			station_chef: z
+				.boolean()
+				.optional()
+				.describe(
+					'Mark the space a station chef, whose agent coordinates its issue through child spaces. An epic first opened in sous-chef mode is one without it',
+				),
 		},
-		toCli: ({input, resume, profile, agent_profile, wait, select}) => ({
+		toCli: ({
+			input,
+			resume,
+			profile,
+			agent_profile,
+			wait,
+			select,
+			parent,
+			station_chef,
+		}) => ({
 			args: [
-				...flags({profile, 'agent-profile': agent_profile}),
+				...flags({
+					profile,
+					'agent-profile': agent_profile,
+					parent: parent?.trim() || undefined,
+				}),
+				...(station_chef ? ['--station-chef'] : []),
 				...(resume === undefined ? [] : [resume ? '--resume' : '--no-resume']),
 				...(wait ? ['--wait'] : []),
 				...(select ? ['--select'] : []),
@@ -708,12 +765,162 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		}),
 	}),
 	defineTool({
+		name: 'space_station_chef',
+		description:
+			"Mark a space a station chef, whose agent coordinates its issue through child spaces: from then on its agent opens on the /station-chef flow at every launch. Marks your own space unless key names another, which only the sous-chef may. The main checkout and a child space can't be one",
+		inputSchema: {key: key.optional()},
+		toCli: ({key}) => ({args: ['station-chef', ...(key ? [key] : [])]}),
+	}),
+	defineTool({
+		name: 'space_reparent',
+		description:
+			"Move spaces between stations: under parent, a space or a partner agent, whether each is another's child now or has no parent (it is adopted), or with detach, out from under its parent. Under a space, each issue's tracker parent is set to the parent's issue first; Jira can't take a parent this way, so set it in Jira by hand and call this again. The chef, the sous-chef and any space that runs a station may move any space. Stations stay one level deep: a parent is never a child, and a space with children never becomes one. An adopted station chef stops being one. Branches are never rewritten: a moved space is told when its branch carries commits its new base lacks, and rebasing it is its own call. The moved spaces and the supervisors they left and joined are told",
+		inputSchema: {
+			keys: z.array(z.string()).min(1).describe('The spaces to move'),
+			parent: z
+				.string()
+				.optional()
+				.describe('The space or partner agent to move them under'),
+			detach: z
+				.boolean()
+				.optional()
+				.describe('Leave them with no parent, answered by the sous-chef'),
+		},
+		toCli({keys, parent, detach}) {
+			const named = parent?.trim() || undefined;
+			if ((named === undefined) === !detach)
+				throw new Error('space_reparent takes either parent or detach');
+			return {
+				args: [
+					'reparent',
+					...(named === undefined ? ['--detach'] : [`--parent=${named}`]),
+					'--',
+					...keys,
+				],
+			};
+		},
+	}),
+	defineTool({
+		name: 'space_promote',
+		description:
+			"Promote a space to a station chef: its issue is made an epic in the tracker (Linear has no epic type, so there only the space is marked), then the space is marked as space_station_chef marks it. Promotes your own space unless key names another, which only the sous-chef may. A child space can't be promoted until space_reparent detaches it. Message a promoted space other than your own to run /station-chef",
+		inputSchema: {key: key.optional()},
+		toCli: ({key}) => ({args: ['promote', ...(key ? [key] : [])]}),
+	}),
+	defineTool({
 		name: 'agent_profiles_list',
 		description:
 			"The agent profiles a space can be opened on, for space_open's agent_profile, each with the config files that define it",
 		readOnly: true,
 		inputSchema: {},
 		toCli: () => ({args: ['agent-profile', 'list', '--json']}),
+	}),
+	defineTool({
+		name: 'config_check',
+		description:
+			"Whether Pappardelle's config loads: each config file (home, project, local) as present, missing or unreadable, the config's validation errors, and each file's unknownKeys, which Pappardelle ignores: fix them, they are usually misspelled. Call it after editing a config file",
+		readOnly: true,
+		inputSchema: {},
+		toCli: () => ({args: ['config', 'check', '--json']}),
+	}),
+	defineTool({
+		name: 'partner_add',
+		description:
+			"Add a partner agent under agents:, or replace one of that name, in the main checkout's local or project config file. Agree every field with the chef first. Refused when another config file defines the name, or when the config would not load. A running TUI starts a new launched partner at once. A changed initialization_command drops its conversation, so its next start runs the new first prompt; a running one restarts fresh at once. A replaced entry keeps its automations, and its instructions_file unless it becomes an attach partner; both are written by hand. Then call config_check",
+		audience: 'sous-chef',
+		inputSchema: {
+			name: z
+				.string()
+				.describe(
+					'Lowercase letters, digits, - or _, starting with a letter; not main',
+				),
+			layer: z
+				.enum(['local', 'project'])
+				.describe(
+					'local: .pappardelle.local.yml, personal. project: .pappardelle.yml, shared with the team',
+				),
+			description: z
+				.string()
+				.describe(
+					'Its role, one line of at most 120 characters. The sous-chef routes work by it and the partner reads it as its role',
+				),
+			agent_profile: z
+				.string()
+				.optional()
+				.describe(
+					'An agent profile from agent_profiles_list; default: the top-level agent_profile',
+				),
+			initialization_command: z
+				.string()
+				.optional()
+				.describe(
+					'Its first prompt, one line, sent on its first launch only. Not for an attach partner',
+				),
+			emoji: z.string().optional().describe('Shown left of its status icon'),
+			attach: z
+				.object({
+					socket: z
+						.string()
+						.describe('The tmux -L name, or a socket path for -S'),
+					session: z.string(),
+					tmux: z
+						.string()
+						.optional()
+						.describe('The tmux binary that runs that server'),
+					resize: z
+						.boolean()
+						.optional()
+						.describe("Let the viewer size the session's window"),
+				})
+				.optional()
+				.describe(
+					'For a session something else keeps running on its own tmux server; Pappardelle only shows it',
+				),
+		},
+		toCli: ({
+			name,
+			layer,
+			description,
+			agent_profile,
+			initialization_command,
+			emoji,
+			attach,
+		}) => ({
+			args: [
+				'partner',
+				'add',
+				`--layer=${layer}`,
+				`--description=${description}`,
+				...(agent_profile === undefined
+					? []
+					: [`--agent-profile=${agent_profile}`]),
+				...(initialization_command === undefined
+					? []
+					: [`--initialization-command=${initialization_command}`]),
+				...(emoji === undefined ? [] : [`--emoji=${emoji}`]),
+				...(attach
+					? [
+							`--attach-socket=${attach.socket}`,
+							`--attach-session=${attach.session}`,
+							...(attach.tmux === undefined
+								? []
+								: [`--attach-tmux=${attach.tmux}`]),
+							...(attach.resize ? ['--attach-resize'] : []),
+						]
+					: []),
+				'--',
+				name,
+			],
+		}),
+	}),
+	defineTool({
+		name: 'partner_remove',
+		description:
+			"Take a partner agent out of agents: in the main checkout's config files, on the chef's word: first tell the chef whether it has open child spaces (spaces_list). A running TUI closes it, or keeps it until its last child space closes. One defined only in the home config is refused",
+		destructive: true,
+		audience: 'sous-chef',
+		inputSchema: {name: z.string().describe("The partner's name")},
+		toCli: ({name}) => ({args: ['partner', 'remove', '--', name]}),
 	}),
 	defineTool({
 		name: 'space_close',

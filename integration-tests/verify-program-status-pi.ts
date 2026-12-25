@@ -5,7 +5,7 @@ import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import {agentSessionEnv} from '../source/spawn-env.ts';
-import {stateDbPath} from '../source/state-db.ts';
+import {readStateSettings} from '../source/state-env.ts';
 import {envFlags} from '../source/tmux.ts';
 import {StatusHarness} from './program-status-harness.ts';
 
@@ -111,12 +111,15 @@ try {
 		'-e',
 		`HISTFILE=${path.join(harness.root, 'shell-history')}`,
 		...envFlags(
-			agentSessionEnv({}, {stateDb: stateDbPath(), userHome: homedir()}),
+			agentSessionEnv(
+				{},
+				{stateDb: readStateSettings(process.env).dbPath, userHome: homedir()},
+			),
 		),
 		'/bin/bash',
 		'-l',
 	]);
-	await harness.programStatus(repo).attach(key, session);
+	await harness.programStatus(repo).attach(key, session, harness.socket);
 	await harness.mount(repo, key, session);
 	console.log(`Fixture ${harness.root}; Pi ${version}; model=${model}`);
 	await launch('fresh launch');

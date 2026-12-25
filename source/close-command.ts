@@ -6,24 +6,29 @@ import type {
 } from './backend-port.ts';
 import {selfLaunchArgs} from './runtime.ts';
 import {startDetached} from './subprocess.ts';
-import {getMainRepoRoot, getRepoName, readConfig} from './config.ts';
+import type {Checkout} from './space-target.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import {findPartnerAgent} from './partner-agents.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {confirm} from './confirm.ts';
 import {
 	deinitSkipped,
+	closeHooksDeps,
 	runCloseHooks,
 	type CloseHooksOutcome,
 	type ClosingSpace,
 } from './close-space.ts';
 import {createLogger} from './logger.ts';
 import type {TrackerIssue} from './providers/types.ts';
+import {readStations, type StationsLookup} from './space-parents-sqlite.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import {MAIN_WORKTREE_KEY, tearDownSpace} from './space-utils.ts';
-import {deleteQaSimulator, getWorktreePath} from './tmux.ts';
-import {getIssue} from './tracker.ts';
+import {childrenOf} from './station.ts';
+import {qaSimulatorCleanup} from './qa-simulator.ts';
+import {getWorktreePath} from './tmux.ts';
+import type {IssueReads} from './tracker.ts';
 
 // `pappardelle close <space>`: the CLI twin of pressing x in the TUI, for
 // agents and scripts that can't answer the TUI's confirm popup. A running TUI
@@ -39,6 +44,7 @@ export type CloseCommandDeps = {
 	liveSpaces: () => Promise<LiveSpaces>;
 	/** Whether a key names a partner agent (`agents:` in the config). */
 	isPartnerAgent?: (key: string) => Promise<boolean>;
+	stations: () => StationsLookup;
 	getIssue: (key: string) => Promise<TrackerIssue | null>;
 	worktreePath: (key: string) => Promise<string | null>;
 	runHooks: (space: ClosingSpace) => Promise<CloseHooksOutcome>;
@@ -77,6 +83,12 @@ export async function runCloseCommand(
 			`Close ${key}? Runs pre_workspace_deinit hooks and ends its agent and companion sessions. [y/N] `,
 		);
 		if (!ok) return 0;
+		// A child may have opened while the question waited.
+		const since = await closeRefusal(key, deps);
+		if (since) {
+			deps.print(since);
+			return 1;
+		}
 	}
 
 	const trackerIssue = await deps.getIssue(key).catch(() => null);
@@ -158,6 +170,15 @@ async function closeRefusal(
 	// now would not stick.
 	if (lookup.phase === 'starting')
 		return `${key} is still being set up; close it once it has opened`;
+	const read = deps.stations();
+	if (read.kind === 'unreadable')
+		return `Could not read the space registry: ${String(read.error)}`;
+	// A child's work lands on its parent's branch and its prompts are the
+	// parent's to answer, so the parent outlives it. A child idow is still
+	// setting up counts: it opens when setup finishes.
+	const children = childrenOf(read.stations, key);
+	if (children.length > 0)
+		return `${key} still has child spaces: ${children.join(', ')}; close them first`;
 	// A space left closing by an interrupted close counts, so closing it
 	// again finishes the job.
 	return null;
@@ -199,32 +220,37 @@ async function tearDown(key: string, deps: CloseCommandDeps): Promise<boolean> {
 export function defaultCloseCommandDeps(
 	daos: StateDaos,
 	runtime: TerminalRuntime,
+	config: Pick<ConfigRepository, 'current'>,
+	issues: Pick<IssueReads, 'getIssue'>,
+	checkout: Checkout,
 ): CloseCommandDeps {
-	const repo = getRepoName();
+	const repo = checkout.repoName;
+	const simulators = qaSimulatorCleanup(daos.registry);
 	return {
 		registry: daos.registry,
-		getIssue,
-		worktreePath: getWorktreePath,
+		getIssue: async key => issues.getIssue(key),
+		worktreePath: async key => getWorktreePath(daos.spaceIdentities, key),
 		async runHooks(space) {
-			return runCloseHooks(space);
+			return runCloseHooks(space, closeHooksDeps(config, checkout));
 		},
 		async killSpaceSessions(key) {
 			return runtime.kill({repo, key});
 		},
 		async cleanup(key) {
 			await forgetClosedSpace(daos, repo, key);
-			return deleteQaSimulator(key);
+			return simulators.delete(key);
 		},
 		liveSpaces: async () => runtime.liveSpaces(repo),
 		async isPartnerAgent(key) {
-			const load = await readConfig();
+			const {load} = config.current();
 			return (
 				load.kind === 'valid' &&
 				findPartnerAgent(load.config, key) !== undefined
 			);
 		},
+		stations: () => readStations(daos),
 		currentSpace: async () => runtime.currentSpace(repo),
-		mainRepoRoot: getMainRepoRoot(),
+		mainRepoRoot: checkout.mainRoot,
 		spawnTeardown(key, cwd) {
 			startDetached(
 				process.execPath,

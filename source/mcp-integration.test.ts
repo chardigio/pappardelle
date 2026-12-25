@@ -161,6 +161,110 @@ test('spaces_list answers from the CLI in a configured repo', async () => {
 	).toStrictEqual([['STE-1', 'agent-project-STE-1']]);
 });
 
+test('a space that marks itself a station chef is told so by its next session', async () => {
+	const f = fixture();
+	prepareSpace(f, 'KEY-1');
+	const space = {PAPPARDELLE_SPACE: 'KEY-1'};
+
+	const first = await connect(f, space);
+	expect(first.getInstructions() ?? '').not.toMatch(/station chef/);
+	const marked = await first.callTool({
+		name: 'space_station_chef',
+		arguments: {},
+	});
+	expect(marked.isError, text(marked)).toBeFalsy();
+	expect(text(marked)).toBe('KEY-1 is now a station chef');
+	const again = await first.callTool({
+		name: 'space_station_chef',
+		arguments: {key: 'KEY-1'},
+	});
+	expect(text(again)).toBe('KEY-1 is already a station chef');
+	await first.close();
+
+	// Its session carries the space's environment, so this server wakes it.
+	const next = await connect(f, space);
+	expect(next.getInstructions()).toContain(
+		'You are a station chef: follow /station-chef.',
+	);
+	expect(next.getInstructions()).toContain('Pappardelle wakes you');
+});
+
+test('a child space is told to report to its parent, and can never be a station chef', async () => {
+	const f = fixture();
+	prepareSpace(f, 'KEY-1');
+	prepareSpace(f, 'KEY-2');
+	const daos = await stateDaos(f);
+	await daos.registry.add('KEY-1');
+	await daos.spaceParents.record({
+		key: 'KEY-2',
+		parent: 'KEY-1',
+		kind: 'space',
+		baseBranch: 'KEY-1',
+	});
+
+	const child = await connect(f, {PAPPARDELLE_SPACE: 'KEY-2'});
+	const instructions = child.getInstructions() ?? '';
+	expect(instructions).toContain('Update `KEY-1` when blocked');
+	expect(instructions).not.toContain('sous-chef');
+
+	const refused = await child.callTool({
+		name: 'space_station_chef',
+		arguments: {},
+	});
+	expect(refused.isError).toBe(true);
+	expect(text(refused)).toMatch(
+		/KEY-2 is a child space, and a child space can't be a station chef/,
+	);
+	const other = await child.callTool({
+		name: 'space_station_chef',
+		arguments: {key: 'KEY-1'},
+	});
+	expect(other.isError).toBe(true);
+	expect(text(other)).toMatch(/A space marks only itself a station chef/);
+	expect(daos.spaceState.read('KEY-1')?.stationChef).toBe(undefined);
+});
+
+test('a child its station chef detaches reports to the sous-chef from its next session, and a worker moves nothing', async () => {
+	const f = fixture();
+	fs.appendFileSync(
+		path.join(f.repo, '.pappardelle.yml'),
+		'sous_chef:\n  enabled: true\n',
+	);
+	for (const key of ['KEY-1', 'KEY-2', 'KEY-3']) prepareSpace(f, key);
+	const daos = await stateDaos(f);
+	for (const key of ['KEY-1', 'KEY-2', 'KEY-3']) await daos.registry.add(key);
+	await daos.spaceState.write('KEY-1', {stationChef: true});
+	await daos.spaceParents.record({
+		key: 'KEY-2',
+		parent: 'KEY-1',
+		kind: 'space',
+		baseBranch: 'KEY-1',
+	});
+
+	const worker = await connect(f, {PAPPARDELLE_SPACE: 'KEY-3'});
+	const refused = await worker.callTool({
+		name: 'space_reparent',
+		arguments: {keys: ['KEY-2'], detach: true},
+	});
+	expect(refused.isError).toBe(true);
+	expect(text(refused)).toMatch(
+		/^Only the chef, the sous-chef or a space that runs a station/,
+	);
+
+	const stationChef = await connect(f, {PAPPARDELLE_SPACE: 'KEY-1'});
+	const detached = await stationChef.callTool({
+		name: 'space_reparent',
+		arguments: {keys: ['KEY-2'], detach: true},
+	});
+	expect(detached.isError, text(detached)).toBeFalsy();
+	expect(text(detached)).toContain('KEY-2 detached from KEY-1');
+
+	const child = await connect(f, {PAPPARDELLE_SPACE: 'KEY-2'});
+	const instructions = child.getInstructions() ?? '';
+	expect(instructions).not.toContain('Update `KEY-1`');
+	expect(instructions).toContain('sous-chef');
+});
+
 test('with no PAPPARDELLE_SPACE, the worktree path names the space for the server and the CLI', async () => {
 	const f = fixture();
 	const git = (...args: string[]) =>

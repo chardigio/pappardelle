@@ -38,6 +38,7 @@ export function setup(
 	const vcsCalls = path.join(root, 'vcs-calls');
 	const configCalls = path.join(root, 'config-calls');
 	const openCalls = path.join(root, 'open-calls');
+	const worktreeArgs = path.join(root, 'worktree-args');
 	const yq = execFileSync('which', ['yq'], {encoding: 'utf8'}).trim();
 	const launchers = path.join(root, 'launchers');
 	const runtimeCalls = path.join(root, 'runtime-calls');
@@ -67,6 +68,8 @@ export function setup(
 		'derive-title.sh',
 		'companion-rules.txt',
 		'messaging-rules.txt',
+		'report-to-rules.txt',
+		'station-chef-rules.txt',
 		'install-agent-rules.sh',
 	]) {
 		fs.copyFileSync(path.join(scriptsDir, file), path.join(scripts, file));
@@ -147,7 +150,8 @@ exec "$IDOW_TEST_YQ" "$@"`,
 	}
 	writeScript(
 		path.join(scripts, 'create-worktree.sh'),
-		`while [[ "$1" != --worktree ]]; do shift; done
+		`printf '%s\\n' "$@" > "$IDOW_TEST_WORKTREE_ARGS"
+while [[ "$1" != --worktree ]]; do shift; done
 mkdir -p "$2"
 jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 	);
@@ -217,6 +221,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 		vcsCalls,
 		configCalls,
 		openCalls,
+		worktreeArgs,
 		launchers,
 		runtimeCalls,
 		home,
@@ -229,6 +234,9 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			extraEnv = {},
 			profile,
 			agentProfile,
+			base,
+			stationChef = false,
+			partnerParent,
 			input,
 			cwd,
 		}: {
@@ -240,8 +248,15 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			extraEnv?: Record<string, string>;
 			profile?: string;
 			agentProfile?: string;
+			/** The branch a new space's branch starts from. */
+			base?: string;
+			stationChef?: boolean;
+			/** The partner agent the space is recorded as a child of. */
+			partnerParent?: string;
 			input?: string;
 		} = {}): Promise<string> {
+			// A description is a new issue, which idow asks a profile for.
+			const workspaceProfile = profile ?? (input ? 'dev' : undefined);
 			const env = {...process.env};
 			delete env['PAPPARDELLE_PROJECT_ROOT'];
 			delete env['MAIN_REPO'];
@@ -259,11 +274,12 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 					[
 						path.join(scripts, 'idow'),
 						...(open ? ['--resume', '--open'] : []),
-						...(profile ? ['--profile', profile] : []),
+						...(workspaceProfile ? ['--profile', workspaceProfile] : []),
 						...(agentProfile ? ['--agent-profile', agentProfile] : []),
-						...(input
-							? ['--profile', 'dev', input]
-							: ['--issue-key', 'test-abc']),
+						...(base ? ['--base', base] : []),
+						...(stationChef ? ['--station-chef'] : []),
+						...(partnerParent ? ['--partner-parent', partnerParent] : []),
+						...(input ? [input] : ['--issue-key', 'test-abc']),
 					],
 					{
 						cwd: cwd ?? (projectRoot ? root : linked),
@@ -279,6 +295,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 							IDOW_TEST_VCS_CALLS: vcsCalls,
 							IDOW_TEST_CONFIG_CALLS: configCalls,
 							IDOW_TEST_OPEN_CALLS: openCalls,
+							IDOW_TEST_WORKTREE_ARGS: worktreeArgs,
 							IDOW_TEST_YQ: yq,
 							IDOW_TEST_LAUNCHERS: launchers,
 							IDOW_TEST_RUNTIME_CALLS: runtimeCalls,

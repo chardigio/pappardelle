@@ -14,25 +14,25 @@ import {
 	issueKeyPrefix,
 	issueKeyTeamPrefix,
 } from './issue-utils.ts';
-import type {TrackerProviderName, VcsProviderName} from './providers/types.ts';
+import type {
+	IssueTrackerConfig,
+	TrackerProviderName,
+	VcsHostConfig,
+} from './providers/types.ts';
 import type {PaneWidth, PaneWidths} from './layout-sizing.ts';
 import {DEFAULT_SPLIT, type SplitDirection} from './companion-splits.ts';
 import {logger} from './logger.ts';
+import type {SpaceRole} from './space-role.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {unwrapBeadsJson} from './providers/beads-json.ts';
 import {
-	ProcessError,
 	processFailure,
 	runProcess,
-	runProcessSync,
 	succeeded,
 	type ProcessOutcome,
 } from './subprocess.ts';
-import {
-	ConfigNotFoundError,
-	ConfigValidationError,
-	NotInGitRepoError,
-} from './config-errors.ts';
+import {ConfigValidationError} from './config-errors.ts';
+import type {Checkout, CheckoutLookup} from './space-target.ts';
 import {
 	initializationCommandConflictErrors,
 	renameDeprecatedInitializationCommand,
@@ -44,13 +44,9 @@ import {
 	supportsSousChefPrompt,
 	type LaunchField,
 } from './config-launch-flags.ts';
+import {WHOLE_CONFIG, type ConfigChecks} from './config-checks.ts';
 import {configErrors} from './config-validation.ts';
-import {
-	selectBackend,
-	type BackendChoice,
-	type BackendSetting,
-	type TerminalBackendName,
-} from './backend.ts';
+import type {TerminalBackendName} from './backend.ts';
 import {
 	DEFAULT_STATUS_NOTIFICATIONS,
 	type StatusNotificationsMode,
@@ -222,14 +218,8 @@ export interface VcsConfig {
 	label: string;
 }
 
-export interface IssueTrackerConfig {
-	provider: TrackerProviderName;
-	base_url?: string; // Required for jira
-}
-
-export interface VcsHostConfig {
-	provider: VcsProviderName;
-	host?: string; // For self-hosted GitLab
+export interface JiraConfig {
+	issue_type?: string;
 }
 
 export interface IssueWatchlistConfig {
@@ -267,8 +257,13 @@ export interface ApprovalClassifierConfig {
 /** How each space is drawn in the TUI list. */
 export type ListLayout = 'single_line' | 'two_line';
 
+/** Which of a space's key and title leads its row, in its status colour. */
+export type ListPrimary = 'key' | 'title';
+
 export interface ListViewConfig {
 	layout?: ListLayout;
+	/** Only the two-line layout reads it. Absent means the key. */
+	primary?: ListPrimary;
 	/** Groups the rail by issue status. Absent keeps the flat list. */
 	group_by?: 'status';
 	/** Groups after Agents, in rail order. Absent means `DEFAULT_RAIL_GROUPS`. */
@@ -322,6 +317,8 @@ export interface Profile {
 	github?: GitHubConfig;
 	/** Provider-agnostic VCS config; falls back to `github` if absent. */
 	vcs?: VcsConfig;
+	/** Overrides `issue_tracker.default_issue_type`. Read by scripts/idow. */
+	jira?: JiraConfig;
 	links?: LinkConfig[];
 	apps?: AppConfig[];
 	/** Commands to run after worktree creation, after global post_workspace_init. */
@@ -402,6 +399,20 @@ export interface SousChefConfig {
 	 * `false` or '' turns it off. Absent ⇒ DEFAULT_SOUS_CHEF_KEY.
 	 */
 	key?: string | false;
+	/**
+	 * Emoji left of main's row in the rail while sous-chef mode is on. Absent
+	 * ⇒ the top-level `default_emoji`, then DEFAULT_SOUS_CHEF_EMOJI. '' keeps
+	 * the slot blank.
+	 */
+	emoji?: string;
+}
+
+export interface StationChefConfig {
+	/**
+	 * The agent profile a station chef's agent launches with. Absent or '' ⇒ the
+	 * one the space's workspace profile resolves to.
+	 */
+	agent_profile?: string;
 }
 
 export interface PappardelleConfig {
@@ -447,6 +458,7 @@ export interface PappardelleConfig {
 	 */
 	auto_remove_when_done?: boolean;
 	sous_chef?: SousChefConfig;
+	station_chef?: StationChefConfig;
 	/**
 	 * How spaces are reported to the TUI's terminal, and which can make it
 	 * notify. Absent ⇒ DEFAULT_STATUS_NOTIFICATIONS.
@@ -520,110 +532,6 @@ export interface PappardelleConfig {
 // ============================================================================
 // Config Loading
 // ============================================================================
-
-/**
- * Get the root of the working tree we are standing in. Inside a linked
- * worktree that is the worktree itself, not the main checkout — use
- * `getMainRepoRoot` when you specifically need the latter.
- */
-let repoRootCache: string | undefined;
-
-export function getRepoRoot(): string {
-	if (repoRootCache !== undefined) return repoRootCache;
-
-	try {
-		// The TUI asks for the common directory right after the root, so one git
-		// process answers both.
-		const [root, commonDir] = gitRevParse(
-			'--show-toplevel',
-			'--path-format=absolute',
-			'--git-common-dir',
-		).split('\n');
-		if (!root) throw new Error('git reported no working tree');
-		repoRootCache = root;
-		gitCommonDirCache ??= commonDir || undefined;
-		return repoRootCache;
-	} catch {
-		throw new NotInGitRepoError();
-	}
-}
-
-let gitCommonDirCache: string | undefined;
-
-/**
- * The main repo's `.git` directory, even from inside a worktree. It can be
- * read from a bare repository, where there is no working tree to report.
- */
-function getGitCommonDir(): string {
-	gitCommonDirCache ??= gitRevParse(
-		'--path-format=absolute',
-		'--git-common-dir',
-	);
-	return gitCommonDirCache;
-}
-
-/** What `git rev-parse` prints in this directory. Throws outside a repository. */
-function gitRevParse(...flags: string[]): string {
-	const args = ['rev-parse', ...flags];
-	const result = runProcessSync('git', args);
-	if (!succeeded(result)) throw new ProcessError('git', args, result);
-	return result.stdout.trim();
-}
-
-let mainRepoRootCache: string | undefined;
-
-export function getMainRepoRoot(): string {
-	if (mainRepoRootCache !== undefined) return mainRepoRootCache;
-	mainRepoRootCache = resolveMainRepoRoot();
-	return mainRepoRootCache;
-}
-
-function resolveMainRepoRoot(): string {
-	// Set by whoever created this workspace, so a worktree session is told its
-	// main checkout instead of forking git to work it out again.
-	const injected = process.env['PAPPARDELLE_MAIN_REPO_ROOT'];
-	if (injected) return injected;
-
-	try {
-		const commonDir = getGitCommonDir();
-		if (commonDir) return path.dirname(commonDir.replace(/\/+$/, ''));
-	} catch {
-		// Fall through to the worktree root
-	}
-
-	return getRepoRoot();
-}
-
-/**
- * Extract the repository name from a git common dir path.
- * `git rev-parse --path-format=absolute --git-common-dir` returns the main
- * repo's `.git` directory even when run from a worktree, e.g.
- * `/Users/charlie/cs/stardust-labs/.git`. The parent directory's basename
- * is the repo name.
- */
-export function repoNameFromGitCommonDir(gitCommonDir: string): string {
-	// Strip trailing slash then get parent basename
-	const normalized = gitCommonDir.replace(/\/+$/, '');
-	return path.basename(path.dirname(normalized));
-}
-
-/**
- * Get the repository name, correctly resolving through worktrees.
- * Cached after first successful call — the repo name never changes during a session
- * and this avoids spawning `git rev-parse` on every poll cycle.
- */
-let cachedRepoName: string | null = null;
-
-export function getRepoName(): string {
-	if (cachedRepoName) return cachedRepoName;
-
-	try {
-		cachedRepoName = repoNameFromGitCommonDir(getGitCommonDir());
-		return cachedRepoName;
-	} catch {
-		throw new NotInGitRepoError();
-	}
-}
 
 /**
  * Merge local keybinding overrides on top of base keybindings.
@@ -739,34 +647,9 @@ export function getDefaultHomeConfigDir(): string {
 	return path.join(os.homedir(), '.pappardelle');
 }
 
-/**
- * Load config from explicit paths, supporting the 3-layer merge:
- *   1. Home config   (homeConfigDir/.pappardelle.yml)
- *   2. Project config (projectDir/.pappardelle.yml)
- *   3. Local config   (projectDir/.pappardelle.local.yml)
- *
- * At least one layer must provide a config file, otherwise throws ConfigNotFoundError.
- */
-export async function loadConfigFromPaths(
-	opts: ConfigPaths,
-): Promise<PappardelleConfig> {
-	const files = await readConfigLayers(opts);
-	const errors = layerErrors(files);
-	if (errors.length > 0) {
-		throw new ConfigValidationError(errors);
-	}
-
-	const layers = parsedLayers(files);
-	if (layers.every(({layer}) => !layer)) {
-		throw new ConfigNotFoundError(opts.projectDir ?? '(no project dir)');
-	}
-
-	return buildConfigFromLayers(layers);
-}
-
 export const HOME_CONFIG_LABEL = '~/.pappardelle/.pappardelle.yml';
 export const PROJECT_CONFIG_LABEL = '.pappardelle.yml';
-const LOCAL_CONFIG_LABEL = '.pappardelle.local.yml';
+export const LOCAL_CONFIG_LABEL = '.pappardelle.local.yml';
 
 /** The three config files, lowest priority first; `path` is unset for a missing file. */
 export async function configLayerFiles({
@@ -856,36 +739,72 @@ function unshareAliases(value: unknown): unknown {
  * configLayerFiles lists them). The layers are modified in place.
  */
 export function buildConfigFromLayers(
-	layers: Array<{label: string; layer: Record<string, unknown> | null}>,
+	layers: ParsedLayer[],
 ): PappardelleConfig {
-	// The two initialization_command spellings are only ambiguous within one
-	// file. Across layers, whichever spelling a file uses, the more specific
-	// layer must win, so each layer is rewritten to the new spelling before the
-	// merge and ordinary layer precedence applies. The conflict check therefore
-	// runs per layer too: a home config still on the deprecated spelling must
-	// not brick a project that has migrated.
-	const conflictErrors = layers.flatMap(({layer, label}) =>
-		layer ? initializationCommandConflictErrors(layer, label) : [],
-	);
+	const conflictErrors = commandSpellingConflicts(layers);
 	if (conflictErrors.length > 0) {
 		throw new ConfigValidationError(conflictErrors);
 	}
 
 	const agentProfiles = mergedAgentProfiles(layers.map(({layer}) => layer));
 	for (const {layer, label} of layers) {
-		if (layer) {
-			warnDeprecatedClaudeFields(layer, label, agentProfiles);
-			renameDeprecatedInitializationCommand(layer);
-		}
+		if (layer) warnDeprecatedClaudeFields(layer, label, agentProfiles);
 	}
 
-	const merged = mergeConfigLayers(layers.map(({layer}) => layer));
-	const errors = configErrors(merged);
-	if (errors.length > 0) {
-		throw new ConfigValidationError(labelErrorsByLayer(errors, layers));
-	}
-
+	const {merged, errors} = checkedMerge(layers, WHOLE_CONFIG);
+	if (errors.length > 0) throw new ConfigValidationError(errors);
 	return merged as unknown as PappardelleConfig;
+}
+
+/**
+ * What is wrong with the files that could be read, when one that can't be or
+ * wasn't read keeps the config from being built. Each error names its file
+ * where one file explains it.
+ */
+export function partialConfigErrors(
+	files: ConfigLayerFile[],
+	checks: ConfigChecks,
+): string[] {
+	const layers = structuredClone(parsedLayers(files)).filter(
+		({layer}) => layer,
+	);
+	const conflictErrors = commandSpellingConflicts(layers);
+	if (conflictErrors.length > 0) return conflictErrors;
+	const {errors} = checkedMerge(layers, checks);
+	return layers.length === 1
+		? errors.map(error => `${layers[0]!.label}: ${error}`)
+		: errors;
+}
+
+type ParsedLayer = {label: string; layer: Record<string, unknown> | null};
+
+/**
+ * The two initialization_command spellings are only ambiguous within one
+ * file. Across layers, whichever spelling a file uses, the more specific
+ * layer must win, so each layer is rewritten to the new spelling before the
+ * merge and ordinary layer precedence applies. The conflict check therefore
+ * runs per layer too: a home config still on the deprecated spelling must
+ * not brick a project that has migrated.
+ */
+function commandSpellingConflicts(layers: ParsedLayer[]): string[] {
+	return layers.flatMap(({layer, label}) =>
+		layer ? initializationCommandConflictErrors(layer, label) : [],
+	);
+}
+
+function checkedMerge(
+	layers: ParsedLayer[],
+	checks: ConfigChecks,
+): {merged: Record<string, unknown>; errors: string[]} {
+	for (const {layer} of layers)
+		if (layer) renameDeprecatedInitializationCommand(layer);
+	const merged = mergeConfigLayers(layers.map(({layer}) => layer));
+	const errors = configErrors(merged, checks);
+	return {
+		merged,
+		errors:
+			errors.length > 0 ? labelErrorsByLayer(errors, layers, checks) : errors,
+	};
 }
 
 /**
@@ -901,7 +820,8 @@ export function buildConfigFromLayers(
  */
 function labelErrorsByLayer(
 	errors: string[],
-	layers: Array<{label: string; layer: Record<string, unknown> | null}>,
+	layers: ParsedLayer[],
+	checks: ConfigChecks,
 ): string[] {
 	const files = layers.filter(({layer}) => layer);
 	if (files.length < 2) return errors;
@@ -917,7 +837,7 @@ function labelErrorsByLayer(
 	const merged = mergeCopies();
 	const errorsWithout = files.map(({label}) => ({
 		label,
-		errors: new Set(configErrors(mergeCopies(label))),
+		errors: new Set(configErrors(mergeCopies(label), checks)),
 	}));
 	return errors.map(error => {
 		const sources = errorsWithout.filter(({errors}) => !errors.has(error));
@@ -991,41 +911,10 @@ export function mergedAgentProfiles(
 	return merged;
 }
 
-/**
- * Load the .pappardelle.yml config from the repository root.
- * Supports 3-layer merge: home (~/.pappardelle/.pappardelle.yml) →
- * project (.pappardelle.yml) → local (.pappardelle.local.yml).
- */
-export async function loadConfig(): Promise<PappardelleConfig> {
-	return loadConfigFromPaths(defaultConfigPaths());
-}
-
 export type ConfigLoad =
 	| {kind: 'missing'}
 	| {kind: 'valid'; config: PappardelleConfig}
 	| {kind: 'invalid'; errors: string[]};
-
-/**
- * The config, or why there is none. Only a missing config falls back to the
- * built-in defaults: an invalid one would replace the settings the user wrote.
- */
-export async function readConfig(paths?: ConfigPaths): Promise<ConfigLoad> {
-	try {
-		return {
-			kind: 'valid',
-			config: await loadConfigFromPaths(paths ?? defaultConfigPaths()),
-		};
-	} catch (error) {
-		if (error instanceof ConfigNotFoundError) return {kind: 'missing'};
-		if (error instanceof NotInGitRepoError) return {kind: 'missing'};
-		if (error instanceof ConfigValidationError)
-			return {kind: 'invalid', errors: error.errors};
-		return {
-			kind: 'invalid',
-			errors: [error instanceof Error ? error.message : String(error)],
-		};
-	}
-}
 
 export type ConfigPaths = {
 	homeConfigDir?: string;
@@ -1033,11 +922,14 @@ export type ConfigPaths = {
 	fallbackProjectDir?: () => string | undefined;
 };
 
-export function defaultConfigPaths(): ConfigPaths {
+/** Where a checkout's config files are: none of the project's outside a checkout. */
+export function configPathsOf(lookup: CheckoutLookup): ConfigPaths | undefined {
+	if (lookup.kind !== 'checkout') return undefined;
+	const {repoRoot, mainRoot} = lookup.checkout;
 	return {
 		homeConfigDir: getDefaultHomeConfigDir(),
-		projectDir: getRepoRoot(),
-		fallbackProjectDir: getMainRepoRoot,
+		projectDir: repoRoot,
+		fallbackProjectDir: () => mainRoot,
 	};
 }
 
@@ -1119,109 +1011,8 @@ export function layerErrors(files: ConfigLayerFile[]): string[] {
 	return files.flatMap(file => (file.kind === 'invalid' ? file.errors : []));
 }
 
-export function parsedLayers(
-	files: ConfigLayerFile[],
-): Array<{label: string; layer: Record<string, unknown> | null}> {
+export function parsedLayers(files: ConfigLayerFile[]): ParsedLayer[] {
 	return files.map(file => ({label: file.label, layer: layerOf(file)}));
-}
-
-/**
- * Load just the provider configs (issue_tracker, vcs_host) from the merged
- * home -> project -> local layers, without validating the rest of the config
- * so providers can be initialized even when unrelated sections (e.g.
- * profiles) have errors. A layer that fails to parse is skipped for the same
- * reason. Reads the same files as loadConfigFromPaths(); the defaults are
- * what loadConfig() uses.
- */
-export async function loadProviderConfigs(opts?: ConfigPaths): Promise<{
-	issue_tracker?: IssueTrackerConfig;
-	vcs_host?: VcsHostConfig;
-	/** Why a layer that exists was skipped; its providers are missing from the result. */
-	layerErrors: string[];
-}> {
-	const files = await readConfigLayers(opts ?? defaultConfigPaths());
-	const merged = mergeConfigLayers(files.map(file => layerOf(file)));
-	return {
-		issue_tracker: merged['issue_tracker'] as IssueTrackerConfig | undefined,
-		vcs_host: merged['vcs_host'] as VcsHostConfig | undefined,
-		layerErrors: layerErrors(files),
-	};
-}
-
-/**
- * The config files that define each agent profile, highest priority first so
- * the picker's truncated source column keeps the file whose values win. A
- * profile can be spread over several layers, e.g. a command in the home config
- * with a model overridden in `.pappardelle.local.yml`.
- */
-export async function loadAgentProfileSources(
-	opts?: ConfigPaths,
-): Promise<Record<string, string[]>> {
-	const sources: Record<string, string[]> = {};
-	for (const file of await readConfigLayers(opts ?? defaultConfigPaths())) {
-		const agentProfiles = layerOf(file)?.['agent_profiles'];
-		if (!agentProfiles || typeof agentProfiles !== 'object') continue;
-		for (const name of Object.keys(agentProfiles)) {
-			(sources[name] ??= []).unshift(file.label);
-		}
-	}
-
-	return sources;
-}
-
-/**
- * The `backend:` the config layers name, merged as the config merges them
- * but without validating the rest: an unrelated mistake (a missing
- * `profiles:`, say) must not lose the backend and start a layout the user
- * never asked for. A file that could not be read or parsed may be the one
- * naming it, so with none named it makes the backend unknown. Outside a git
- * repo only the home layer counts.
- */
-export async function loadBackendSetting(
-	paths?: ConfigPaths,
-): Promise<BackendSetting> {
-	const files = await readConfigLayers(paths ?? backendConfigPaths());
-	const value = mergeConfigLayers(files.map(file => layerOf(file)))['backend'];
-	if (value !== undefined) return {kind: 'named', value: String(value)};
-	const unreadable = files.find(file => file.kind === 'invalid');
-	return unreadable?.kind === 'invalid'
-		? {kind: 'unreadable', path: unreadable.path, errors: unreadable.errors}
-		: {kind: 'unnamed'};
-}
-
-function backendConfigPaths(): ConfigPaths {
-	try {
-		return defaultConfigPaths();
-	} catch (error) {
-		if (error instanceof NotInGitRepoError)
-			return {homeConfigDir: getDefaultHomeConfigDir()};
-		throw error;
-	}
-}
-
-/** The backend this process runs: the environment's, else the config's, else tmux. */
-export async function resolveBackend(
-	env: NodeJS.ProcessEnv,
-	paths?: ConfigPaths,
-): Promise<BackendChoice> {
-	return selectBackend({env, configured: await loadBackendSetting(paths)});
-}
-
-/**
- * Whether a config exists for this repo in any layer: its own files (working
- * tree or main checkout), or the machine-wide home layer, which every repo
- * inherits.
- *
- * The home layer counting is what lets a repo with no `.pappardelle.yml` run
- * on machine-wide defaults instead of refusing to start.
- */
-export async function configExists(paths?: ConfigPaths): Promise<boolean> {
-	try {
-		const files = await configLayerFiles(paths ?? defaultConfigPaths());
-		return files.some(({path: filePath}) => filePath !== undefined);
-	} catch {
-		return false;
-	}
 }
 
 // ============================================================================
@@ -1484,32 +1275,18 @@ export function getProfileDefaultProject(profile: Profile): string | undefined {
 const beadsIssuePrefixCache = new Map<string, string | undefined>();
 const beadsIssuePrefixLoads = new Map<string, Promise<string | undefined>>();
 
-/** The repo whose prefix is asked for; undefined outside a git repo. */
-function beadsRoot(repoRoot?: string): string | undefined {
-	// getMainRepoRoot throws outside a git repo, and the readers answer
-	// undefined there rather than throw.
-	try {
-		return repoRoot ?? getMainRepoRoot();
-	} catch {
-		return undefined;
-	}
-}
-
 /**
  * The prefix `loadBeadsIssuePrefix` found for the repo, unknown until a load
  * has finished, so the rail never waits on a file or on `bd`.
  */
-export function readBeadsIssuePrefix(repoRoot?: string): string | undefined {
-	const root = beadsRoot(repoRoot);
-	return root === undefined ? undefined : beadsIssuePrefixCache.get(root);
+export function readBeadsIssuePrefix(root: string): string | undefined {
+	return beadsIssuePrefixCache.get(root);
 }
 
 /** The repo's beads issue prefix, read once and kept for `readBeadsIssuePrefix`. */
 export async function loadBeadsIssuePrefix(
-	repoRoot?: string,
+	root: string,
 ): Promise<string | undefined> {
-	const root = beadsRoot(repoRoot);
-	if (root === undefined) return undefined;
 	if (beadsIssuePrefixCache.has(root)) return beadsIssuePrefixCache.get(root);
 	const pending = beadsIssuePrefixLoads.get(root);
 	if (pending) return pending;
@@ -1594,14 +1371,17 @@ function bdIssuePrefix(
 
 /**
  * Issue keys the new-session prompt offers as examples. Beads ids carry a hash
- * rather than a number, so a `TEAM-123` example would mislead there.
+ * rather than a number, so a `TEAM-123` example would mislead there. Without a
+ * config that ever loaded, only the tracker the TUI started with says which
+ * kind the repo uses.
  */
 export function exampleIssueKeys(
-	config: PappardelleConfig,
-	readPrefix: () => string | undefined = readBeadsIssuePrefix,
+	config: PappardelleConfig | null,
+	trackerInUse: TrackerProviderName,
+	beadsPrefix: string | undefined,
 ): string[] {
-	if (config.issue_tracker?.provider === 'beads') {
-		const [prefix = 'bd'] = getBeadsPrefixes(config, readPrefix());
+	if ((config ? config.issue_tracker?.provider : trackerInUse) === 'beads') {
+		const [prefix = 'bd'] = getBeadsPrefixes(config, beadsPrefix);
 		return [`${prefix}-a1b2`];
 	}
 
@@ -1609,7 +1389,7 @@ export function exampleIssueKeys(
 }
 
 export function getBeadsPrefixes(
-	config: PappardelleConfig,
+	config: PappardelleConfig | null,
 	beadsConfigPrefix?: string,
 ): string[] {
 	const prefixes = new Set<string>();
@@ -1619,8 +1399,8 @@ export function getBeadsPrefixes(
 	};
 
 	add(beadsConfigPrefix);
-	add(config.team_prefix);
-	for (const profile of Object.values(config.profiles ?? {})) {
+	add(config?.team_prefix);
+	for (const profile of Object.values(config?.profiles ?? {})) {
 		add(profile.team_prefix);
 		for (const project of profile.tracker_projects ?? []) add(project);
 	}
@@ -1670,20 +1450,25 @@ export function matchProfilesByKeyPrefix(
 function beadsInputKeyPrefix(
 	config: PappardelleConfig,
 	input: string,
+	beadsPrefix: string | undefined,
 ): string | null {
 	if (config.issue_tracker?.provider !== 'beads') return null;
 
 	const trimmed = input.trim();
-	const prefixes = getBeadsPrefixes(config, readBeadsIssuePrefix());
+	const prefixes = getBeadsPrefixes(config, beadsPrefix);
 	if (!isBeadsIssueKey(trimmed, prefixes)) return null;
 	return issueKeyPrefix(trimmed);
 }
 
+/** `beadsPrefix` is the repo's beads issue prefix once its prefix load has finished. */
 export function inputKeyPrefix(
 	config: PappardelleConfig,
 	input: string,
+	beadsPrefix?: string,
 ): string | null {
-	return issueKeyTeamPrefix(input) ?? beadsInputKeyPrefix(config, input);
+	return (
+		issueKeyTeamPrefix(input) ?? beadsInputKeyPrefix(config, input, beadsPrefix)
+	);
 }
 
 /**
@@ -1693,8 +1478,9 @@ export function inputKeyPrefix(
 export function matchProfilesByInputKeyPrefix(
 	config: PappardelleConfig,
 	input: string,
+	beadsPrefix?: string,
 ): ProfilePrefixMatch[] {
-	const prefix = inputKeyPrefix(config, input);
+	const prefix = inputKeyPrefix(config, input, beadsPrefix);
 	if (!prefix) return [];
 	return matchProfilesByKeyPrefix(config, prefix);
 }
@@ -1756,11 +1542,12 @@ export type ProfileSelection =
 export function determineProfileForInput(
 	config: PappardelleConfig,
 	input: string,
+	beadsPrefix?: string,
 ): ProfileSelection | null {
 	const trimmed = input.trim();
 	if (!trimmed) return null;
 
-	const isBeadsKey = beadsInputKeyPrefix(config, trimmed) !== null;
+	const isBeadsKey = beadsInputKeyPrefix(config, trimmed, beadsPrefix) !== null;
 
 	if (
 		DETERMINE_PROFILE_ISSUE_KEY.test(trimmed) ||
@@ -1772,7 +1559,8 @@ export function determineProfileForInput(
 			kind: 'deferred',
 			displayName: DEFERRED_PROFILE_DISPLAY_NAME,
 			canPick:
-				isBeadsKey || matchProfilesByInputKeyPrefix(config, trimmed).length > 0,
+				isBeadsKey ||
+				matchProfilesByInputKeyPrefix(config, trimmed, beadsPrefix).length > 0,
 		};
 	}
 
@@ -1827,8 +1615,8 @@ export const DEFAULT_TEAM_PREFIX = 'STA';
  * Get the team prefix for issue identifiers (e.g., 'STA' for 'STA-123')
  * Defaults to DEFAULT_TEAM_PREFIX if not configured
  */
-export function getTeamPrefix(config: PappardelleConfig): string {
-	const prefix = config.team_prefix ?? DEFAULT_TEAM_PREFIX;
+export function getTeamPrefix(config: PappardelleConfig | null): string {
+	const prefix = config?.team_prefix ?? DEFAULT_TEAM_PREFIX;
 	return prefix.toUpperCase();
 }
 
@@ -1937,6 +1725,8 @@ export const SOUS_CHEF_NAME = 'sous-chef';
 /** The user's own instructions for the sous-chef, at the main checkout's root. */
 export const SOUS_CHEF_FILE = 'SOUS-CHEF.md';
 
+const STATION_CHEF_SKILL = 'station-chef';
+
 export type SousChefLaunch = {sousChef: true; prompt?: string};
 
 /**
@@ -1952,6 +1742,10 @@ export function mainSessionName(repo: string, sousChef: boolean): string {
 export type AgentLaunch = Partial<SousChefLaunch> & {
 	/** Pass the companion rules to the agents that take them at launch. */
 	rules: boolean;
+	/** What the rules tell the agent it is; a worker when absent. */
+	role?: SpaceRole;
+	/** The space a child reports to. */
+	parent?: string;
 	/**
 	 * The space's last-run agent profile when config no longer defines it, so a
 	 * new session says its conversation can't resume.
@@ -1965,6 +1759,20 @@ export function workspaceAwareAgents(
 	return config?.workspace_aware_agents === true;
 }
 
+type SkillAgent = Pick<
+	ResolvedAgentProfile,
+	'command' | 'isClaude' | 'promptArgs' | 'skillPrefix'
+>;
+
+/** The first prompt that invokes `skill`, for the CLIs that accept one. */
+function skillPrompt(
+	skill: string,
+	agentProfile?: SkillAgent,
+): {prompt?: string} {
+	if (agentProfile && !supportsSousChefPrompt(agentProfile)) return {};
+	return {prompt: `${agentProfile?.skillPrefix ?? '/'}${skill}`};
+}
+
 /**
  * How the main checkout's agent launches in sous-chef mode: under the
  * coordinator's session name, which Claude agents address with SendMessage,
@@ -1973,17 +1781,30 @@ export function workspaceAwareAgents(
  */
 export function sousChefLaunch(
 	config: PappardelleConfig | null,
-	agentProfile?: Pick<
-		ResolvedAgentProfile,
-		'command' | 'isClaude' | 'promptArgs' | 'skillPrefix'
-	>,
+	agentProfile?: SkillAgent,
 ): SousChefLaunch | undefined {
 	if (config?.sous_chef?.enabled !== true) return undefined;
-	if (agentProfile && !supportsSousChefPrompt(agentProfile)) {
-		return {sousChef: true};
-	}
-	const prefix = agentProfile?.skillPrefix ?? '/';
-	return {sousChef: true, prompt: `${prefix}${SOUS_CHEF_NAME}`};
+	return {sousChef: true, ...skillPrompt(SOUS_CHEF_NAME, agentProfile)};
+}
+
+/**
+ * How a station chef's agent launches: with the skill as its first prompt, so
+ * every launch picks its epic up from the brief. Its session keeps the space
+ * key as its name, which its children address it by.
+ */
+export function stationChefLaunch(agentProfile: SkillAgent): {prompt?: string} {
+	return skillPrompt(STATION_CHEF_SKILL, agentProfile);
+}
+
+/** What a space's role adds to its agent's launch. */
+export function roleLaunch(
+	role: SpaceRole,
+	config: PappardelleConfig | null,
+	agentProfile: SkillAgent,
+): Partial<SousChefLaunch> {
+	if (role === 'sous-chef') return sousChefLaunch(config, agentProfile) ?? {};
+	if (role === 'station-chef') return stationChefLaunch(agentProfile);
+	return {};
 }
 
 /**
@@ -2194,7 +2015,7 @@ export const DEFAULT_RESOLVED_AGENT_PROFILE: ResolvedAgentProfile =
 
 /**
  * Resolve which agent profile a workspace profile's spaces run, the main
- * space aside (see spaceAgentProfileName).
+ * space and station chefs aside (see spaceAgentProfileName).
  *
  * Name resolution follows the launch-field convention: the matched profile's
  * `agent_profile` → top-level `agent_profile` → `'claude'`, where the profile layer wins on
@@ -2254,6 +2075,13 @@ export function getNamedAgentProfile(
 	};
 }
 
+/** What is stored of a space that decides the agent profile config gives it. */
+type ConfiguredInputs = {
+	issueTitle?: string;
+	profile?: string;
+	stationChef?: boolean;
+};
+
 /**
  * The agent profile a space is running: the one last launched in it (if still
  * defined in config), else the one it launches with (spaceAgentProfileName).
@@ -2261,16 +2089,13 @@ export function getNamedAgentProfile(
 export function getSpaceAgentProfile(
 	config: PappardelleConfig,
 	key: string,
-	state?: {
-		agentProfile?: {name: string};
-		issueTitle?: string;
-		profile?: string;
-	} | null,
+	state?: (ConfiguredInputs & {agentProfile?: {name: string}}) | null,
 ): ResolvedAgentProfile {
 	return lastRunOrConfigured(config, key, {
 		lastRun: state?.agentProfile?.name,
 		issueTitle: state?.issueTitle,
 		profile: state?.profile,
+		stationChef: state?.stationChef,
 	}).profile;
 }
 
@@ -2284,11 +2109,7 @@ export type ResumeAgentProfile =
 			profile: ResolvedAgentProfile;
 	  };
 
-type ResumeInputs = {
-	lastRun?: string;
-	issueTitle?: string;
-	profile?: string;
-};
+type ResumeInputs = ConfiguredInputs & {lastRun?: string};
 
 /**
  * The agent profile a relaunch of a space starts: its last-run one, so a
@@ -2309,11 +2130,11 @@ export function resumeAgentProfile(
 function lastRunOrConfigured(
 	config: PappardelleConfig,
 	key: string,
-	{lastRun, issueTitle, profile}: ResumeInputs,
+	{lastRun, ...space}: ResumeInputs,
 ): ResumeAgentProfile {
-	const configured = spaceAgentProfileName(config, key, issueTitle, profile);
+	const configured = spaceAgentProfileName(config, key, space);
 	const resolve = (name: string) =>
-		getNamedAgentProfile(config, name, issueTitle, profile);
+		getNamedAgentProfile(config, name, space.issueTitle, space.profile);
 	if (lastRun === undefined)
 		return {kind: 'configured', profile: resolve(configured)};
 	if (checkAgentProfile(config, lastRun).kind === 'unknown')
@@ -2336,14 +2157,14 @@ export function resolveAgentProfileName(
 
 /**
  * The agent profile a space launches with: the main space runs the
- * sous-chef's own while sous-chef mode is on and names one, and every other
- * space the one its workspace profile resolves to.
+ * sous-chef's own while sous-chef mode is on and names one, a station chef the
+ * station chefs' own when config names one, and every other space the one its
+ * workspace profile resolves to.
  */
 export function spaceAgentProfileName(
 	config: PappardelleConfig,
 	key: string,
-	issueTitle?: string,
-	profileName?: string,
+	{issueTitle, profile, stationChef}: ConfiguredInputs = {},
 ): string {
 	const sousChef = config.sous_chef;
 	if (
@@ -2353,12 +2174,15 @@ export function spaceAgentProfileName(
 	) {
 		return sousChef.agent_profile;
 	}
-	return resolveAgentProfileName(config, issueTitle, profileName);
+	if (stationChef && config.station_chef?.agent_profile) {
+		return config.station_chef.agent_profile;
+	}
+	return resolveAgentProfileName(config, issueTitle, profile);
 }
 
 /**
  * Every agent profile a session can launch with, labeled with the config files
- * that define it (see loadAgentProfileSources). The built-in claude is
+ * that define it (see agentProfileSources). The built-in claude is
  * selectable even in configs that never define `agent_profiles:`.
  */
 export function listAgentProfiles(
@@ -2496,6 +2320,29 @@ export function getAutoRemoveWhenDone(config: PappardelleConfig): boolean {
 
 export const DEFAULT_SOUS_CHEF_KEY = 'M-s';
 
+export const DEFAULT_SOUS_CHEF_EMOJI = '👨‍🍳';
+
+/** The sous-chef's emoji, or undefined outside sous-chef mode. */
+export function getSousChefEmoji(
+	config: PappardelleConfig | null,
+): string | undefined {
+	if (config?.sous_chef?.enabled !== true) return undefined;
+	return (
+		config.sous_chef.emoji ?? config.default_emoji ?? DEFAULT_SOUS_CHEF_EMOJI
+	);
+}
+
+/**
+ * The emoji left of main's row: the sous-chef's in sous-chef mode, otherwise
+ * what a row with no profile gets.
+ */
+export function getMainEmoji(
+	config: PappardelleConfig | null,
+): string | undefined {
+	if (!config) return undefined;
+	return getSousChefEmoji(config) ?? getProfileEmoji(undefined, config);
+}
+
 /**
  * The sous-chef jump key, or null when it is turned off. A config that failed
  * to load still gets the default.
@@ -2539,6 +2386,12 @@ export function getListLayout(config: PappardelleConfig | null): ListLayout {
 	return config?.issue_tracker?.provider === 'beads'
 		? 'two_line'
 		: 'single_line';
+}
+
+export function getListPrimary(config: PappardelleConfig | null): ListPrimary {
+	return getListLayout(config) === 'two_line'
+		? (config?.list_view?.primary ?? 'key')
+		: 'key';
 }
 
 /**
@@ -2625,15 +2478,16 @@ export function buildWorkspaceTemplateVars(
 	issueKey: string,
 	worktreePath: string,
 	config: PappardelleConfig | null,
+	checkout: Checkout,
 	issueTitle?: string,
 	profileName?: string,
 ): TemplateVars {
 	const vars: TemplateVars = {
 		ISSUE_KEY: issueKey,
 		WORKTREE_PATH: worktreePath,
-		REPO_ROOT: getRepoRoot(),
-		MAIN_REPO_ROOT: getMainRepoRoot(),
-		REPO_NAME: getRepoName(),
+		REPO_ROOT: checkout.repoRoot,
+		MAIN_REPO_ROOT: checkout.mainRoot,
+		REPO_NAME: checkout.repoName,
 		SCRIPT_DIR: scriptsDir,
 	};
 	if (!config) return vars;

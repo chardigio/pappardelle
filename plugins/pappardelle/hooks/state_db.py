@@ -31,7 +31,7 @@ def state_dir() -> Path:
 
 
 def state_db_path(environ: Mapping[str, str] = os.environ) -> str:
-    """The database, where stateDbPath (source/state-db.ts) puts it."""
+    """The database, where readStateSettings (source/state-env.ts) puts it."""
     return environ.get("PAPPARDELLE_STATE_DB") or str(state_dir() / "state.db")
 
 
@@ -44,7 +44,7 @@ def status_socket_path(environ: Mapping[str, str] = os.environ) -> str:
 
     It is beside the database unless PAPPARDELLE_STATUS_SOCKET names another
     place, so whatever moves the database moves the daemon with it, as in
-    statusSocketPath (source/state-db.ts).
+    readStateSettings (source/state-env.ts).
     """
     return environ.get("PAPPARDELLE_STATUS_SOCKET") or os.path.join(
         os.path.dirname(state_db_path(environ)), STATUS_SOCKET_NAME

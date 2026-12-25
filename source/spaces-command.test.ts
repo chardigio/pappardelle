@@ -10,6 +10,7 @@ import type {PappardelleConfig} from './config.ts';
 import type {AgentFacts} from './backend-port.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import {newSpaceIdentity} from './space-identity.ts';
+import {processStarted} from './process-tree.ts';
 import {stateDbPath} from './state-db.ts';
 import {claudeProjectDir} from './space-state.ts';
 import {
@@ -508,6 +509,68 @@ test('the git summary counts commits ahead of main and the diff since the branch
 	});
 });
 
+test('a child names its open parent and is compared against the branch it started from', async () => {
+	const home = await tempHome();
+	await openSpaces(home, ['EPIC-1', 'KID-1']);
+	await stores(home).spaceParents.record({
+		key: 'KID-1',
+		parent: 'EPIC-1',
+		kind: 'space',
+		baseBranch: 'epic',
+	});
+	const worktree = path.join(home, '.worktrees', REPO, 'KID-1');
+	fs.mkdirSync(worktree, {recursive: true});
+	git(worktree, 'init', '-q', '-b', 'main');
+	const commit = (file: string) => {
+		fs.writeFileSync(path.join(worktree, file), 'line\n');
+		git(worktree, 'add', '.');
+		git(worktree, 'commit', '-qm', file);
+	};
+
+	commit('base.txt');
+	git(worktree, 'checkout', '-qb', 'epic');
+	commit('epic.txt');
+	git(worktree, 'checkout', '-qb', 'kid');
+	commit('kid.txt');
+
+	const space = async (name: string) => {
+		const spaces = await gather(home, {gitSummary: worktreeGitSummary});
+		return spaces.find(space => space.name === name)!;
+	};
+
+	const underParent = await space('KID-1');
+	expect(underParent.parent).toBe('EPIC-1');
+	// Against main the parent's commit would count as the child's.
+	expect(underParent.git).toStrictEqual({
+		base: 'epic',
+		ahead: 1,
+		filesChanged: 1,
+		insertions: 1,
+		deletions: 0,
+		untracked: 0,
+	});
+	const parent = await space('EPIC-1');
+	expect(parent.parent).toBe(null);
+
+	await stores(home).registry.remove('EPIC-1');
+	const orphaned = await space('KID-1');
+	expect(orphaned.parent).toBe(null);
+	expect(orphaned.git?.base).toBe('epic');
+
+	// The parent merged and its branch was deleted: the child's work is what
+	// the default branch lacks.
+	git(worktree, 'branch', '-qD', 'epic');
+	const merged = await space('KID-1');
+	expect(merged.git).toStrictEqual({
+		base: 'main',
+		ahead: 2,
+		filesChanged: 2,
+		insertions: 2,
+		deletions: 0,
+		untracked: 0,
+	});
+});
+
 test('parseShortstat reads each count, singular or plural, and missing ones as 0', () => {
 	expect(
 		parseShortstat(' 3 files changed, 120 insertions(+), 45 deletions(-)'),
@@ -534,6 +597,7 @@ test('text output puts one space per line with its flags', () => {
 				status: 'waiting_for_input',
 				minutesAgo: 12,
 				tmuxSession: 'claude-r-STA-1',
+				parent: null,
 				title: 'Fix auth',
 				prUrl: null,
 				git: {
@@ -961,6 +1025,118 @@ test('the board lists partner agents beside the spaces: their kind, hook status,
 	);
 	expect(formatSpaces(report)).toContain(
 		'reviewer  partner (launched)  not running',
+	);
+});
+
+test('a partner whose agent is back at its shell is not running', async () => {
+	const home = await tempHome();
+	const report = await gatherSpaces({
+		repoName: REPO,
+		...spacesDeps(home),
+		runtime: {
+			agents: async () => ({
+				kind: 'agents' as const,
+				facts: new Map<string, AgentFacts>([
+					[
+						'reviewer',
+						{
+							reported: {
+								info: {status: 'idle'},
+								authoritative: true,
+								exited: false,
+								atShell: true,
+								generation: 'g',
+								updatedAt: 0,
+							},
+							cwd: home,
+							currentCommand: 'zsh',
+							exited: false,
+							startedAtMs: null,
+							pid: 1,
+						},
+					],
+				]),
+			}),
+		},
+		config: testConfig({agents: {reviewer: {}}}),
+		home,
+		now: Date.now(),
+		fetchTitles: async () => new Map(),
+		gitSummary: async () => null,
+	});
+	if ('error' in report) throw new Error(report.error);
+	expect(report.partners?.[0]?.running).toBe(false);
+});
+
+test("a partner's automations are listed with their schedule, when a scheduled one last started, whether a long-lived one runs, and why one is failing", async () => {
+	const home = await tempHome();
+	const now = Date.now();
+	const record = (name: string, content: unknown) => {
+		writeJson(
+			path.join(home, '.pappardelle', 'repos', REPO, name),
+			JSON.stringify(content),
+		);
+	};
+
+	record('automations.json', {
+		'reviewer/new-prs': now - 3 * 60_000,
+		'other/digest': now,
+	});
+	record('automation-failures.json', {
+		'reviewer/new-prs': 'exit 2: glab: 401',
+		'reviewer/feed': 'exit 1',
+		'other/digest': 'exit 1',
+	});
+	record('automation-groups.json', {
+		[process.pid]: {
+			key: 'reviewer/inbox',
+			started: await processStarted(process.pid),
+		},
+		// Left by a child that was killed, its pid since given to another process.
+		[process.ppid]: {key: 'reviewer/feed', started: 'before a reboot'},
+	});
+	const report = await gatherSpaces({
+		repoName: REPO,
+		...spacesDeps(home),
+		config: testConfig({
+			agents: {
+				reviewer: {
+					automations: [
+						{
+							name: 'new-prs',
+							run: 'a',
+							every: '5m',
+							when: 'weekdays 09:00-18:00',
+						},
+						{name: 'digest', run: 'b', every: '1h'},
+						{name: 'inbox', run: 'c'},
+						{name: 'feed', run: 'd'},
+					],
+				},
+			},
+		}),
+		home,
+		now,
+		fetchTitles: async () => new Map(),
+		gitSummary: async () => null,
+	});
+	if ('error' in report) throw new Error(report.error);
+	expect(report.partners?.[0]?.automations).toEqual([
+		{
+			name: 'new-prs',
+			kind: 'scheduled',
+			every: '5m',
+			when: 'weekdays 09:00-18:00',
+			lastRun: now - 3 * 60_000,
+			minutesAgo: 3,
+			failure: 'exit 2: glab: 401',
+		},
+		{name: 'digest', kind: 'scheduled', every: '1h'},
+		{name: 'inbox', kind: 'long-lived', running: true},
+		{name: 'feed', kind: 'long-lived', running: false, failure: 'exit 1'},
+	]);
+	expect(formatSpaces(report)).toContain(
+		'automations: new-prs (every 5m, weekdays 09:00-18:00, ran 3m ago, failing: exit 2: glab: 401), digest (every 1h, not run yet), inbox (long-lived, running), feed (long-lived, not running, failing: exit 1)',
 	);
 });
 

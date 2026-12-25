@@ -69,6 +69,13 @@ team_prefix: ENG
 #     description: Reviews every open PR    # One line: its role
 #     agent_profile: codex                  # Default: the top-level agent_profile
 #     initialization_command: review-queue  # First launch only
+#     instructions_file: agents/reviewer.md # Read at every launch
+#     automations:                          # Scripts whose output is sent to it
+#       - name: new-prs
+#         run: scripts/new-prs.sh           # sh -c, from the repo root
+#         every: 5m                         # No every: long-lived, started again when it ends
+#         when: weekdays 09:00-18:00        # Optional
+#         ignore: ['^bot: ']                # Optional: regular expressions for lines not to send
 #   chatbot:
 #     emoji: "🤖"
 #     description: Answers the team chat
@@ -134,6 +141,13 @@ team_prefix: ENG
 #   enabled: true
 #   agent_profile: claude   # Default: the top-level agent_profile
 #   key: M-s                # Jumps to the sous-chef. false or '' turns it off
+#   emoji: 👨‍🍳               # Left of main's row. Default: default_emoji, then 👨‍🍳
+
+# The agent profile a station chef (a space whose agent coordinates an epic
+# through child spaces) launches with. An agent profile picked for one open
+# wins over it, and a space that already ran keeps the one it last ran.
+# station_chef:
+#   agent_profile: claude   # Default: the space's usual agent profile
 
 # How spaces show in the terminal Pappardelle runs in (OSC 7501 program
 # status, e.g. Rex's tab and session picker), and which can make it notify.
@@ -154,8 +168,11 @@ team_prefix: ENG
 # Defaults per tracker: two_line for beads (whose keys are wide enough to crowd
 # the title off a shared row), single_line for Linear/Jira. Set it explicitly to
 # override that either way.
+# `primary: title` flips the two-line rows: the title leads in the status color
+# and the key sits dim under it.
 # list_view:
 #   layout: two_line        # 'single_line' | 'two_line'
+#   primary: title          # 'key' (default) | 'title'; two_line only
 
 # Group the rail by issue status, under status headers. Agent spaces
 # (no issue, like main) stay on top above a divider. `groups` is optional;

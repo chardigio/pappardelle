@@ -1,4 +1,11 @@
 import fs from 'node:fs';
+import {configAt} from '../test/helpers/config-at.ts';
+import {
+	agentProfileSources,
+	backendSetting,
+	configExists,
+	resolveBackend,
+} from './config-repository.ts';
 import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
@@ -26,6 +33,7 @@ import {
 	getResolvedWatchlists,
 	getAutoRemoveWhenDone,
 	getListLayout,
+	getListPrimary,
 	getRailGroups,
 	isRailGroupedByStatus,
 	getPaneWidths,
@@ -34,13 +42,11 @@ import {
 	getIdeCommand,
 	getStateColors,
 	getSousChefKey,
+	getMainEmoji,
+	getSousChefEmoji,
 	getStatusNotifications,
 	DEFAULT_COMPANION_COMMAND,
 	DEFAULT_IDE_COMMAND,
-	repoNameFromGitCommonDir,
-	configExists,
-	loadBackendSetting,
-	resolveBackend,
 	buildWorkspaceTemplateVars,
 	parseConfigLayer,
 	mergeKeybindings,
@@ -61,7 +67,6 @@ import {
 	spaceAgentProfileName,
 	listAgentProfiles,
 	checkAgentProfile,
-	loadAgentProfileSources,
 } from './config.ts';
 import {ConfigValidationError} from './config-errors.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -470,16 +475,23 @@ const templateVarsTestConfig = createConfig(
 	'STA',
 );
 
+const templateVarsCheckout = {
+	repoName: 'stardust-labs',
+	repoRoot: '/repos/stardust-labs-wt',
+	mainRoot: '/repos/stardust-labs',
+};
+
 test('buildWorkspaceTemplateVars sets base variables', () => {
 	const vars = buildWorkspaceTemplateVars(
 		'STA-999',
 		'/tmp/worktree',
 		templateVarsTestConfig,
+		templateVarsCheckout,
 	);
 	expect(vars.ISSUE_KEY).toBe('STA-999');
 	expect(vars.WORKTREE_PATH).toBe('/tmp/worktree');
-	expect(vars.REPO_ROOT).toBeTruthy();
-	expect(vars.REPO_NAME).toBeTruthy();
+	expect(vars.REPO_ROOT).toBe('/repos/stardust-labs-wt');
+	expect(vars.REPO_NAME).toBe('stardust-labs');
 	expect(vars.SCRIPT_DIR).toBeTruthy();
 });
 
@@ -491,6 +503,7 @@ test('buildWorkspaceTemplateVars prefers an explicit profileName over the title 
 		'STA-999',
 		'/tmp/worktree',
 		templateVarsTestConfig,
+		templateVarsCheckout,
 		'fix stardust jams bug', // matches stardust-jams
 		'pappardelle', // but this is the profile the space was created with
 	);
@@ -503,6 +516,7 @@ test('buildWorkspaceTemplateVars uses the named profile vars even when the title
 		'STA-999',
 		'/tmp/worktree',
 		templateVarsTestConfig,
+		templateVarsCheckout,
 		'unrelated title',
 		'stardust-jams',
 	);
@@ -516,6 +530,7 @@ test('buildWorkspaceTemplateVars falls back to the title match for an unknown pr
 		'STA-999',
 		'/tmp/worktree',
 		templateVarsTestConfig,
+		templateVarsCheckout,
 		'fix stardust jams bug',
 		'deleted_profile',
 	);
@@ -527,6 +542,7 @@ test('buildWorkspaceTemplateVars merges profile vars when title matches', () => 
 		'STA-999',
 		'/tmp/worktree',
 		templateVarsTestConfig,
+		templateVarsCheckout,
 		'fix stardust jams bug',
 	);
 	// Profile vars from stardust-jams profile should be merged
@@ -540,6 +556,7 @@ test('buildWorkspaceTemplateVars sets VCS label from matched profile', () => {
 		'STA-999',
 		'/tmp/worktree',
 		templateVarsTestConfig,
+		templateVarsCheckout,
 		'fix stardust jams bug',
 	);
 	expect(vars.VCS_LABEL).toBe('stardust_jams');
@@ -551,6 +568,7 @@ test('buildWorkspaceTemplateVars falls back to default profile when no title mat
 		'STA-999',
 		'/tmp/worktree',
 		templateVarsTestConfig,
+		templateVarsCheckout,
 		'zzz nonexistent topic',
 	);
 	// Default profile is "pappardelle" which has no vars, so custom vars should be absent
@@ -563,6 +581,7 @@ test('buildWorkspaceTemplateVars falls back to default profile when no title pro
 		'STA-999',
 		'/tmp/worktree',
 		templateVarsTestConfig,
+		templateVarsCheckout,
 	);
 	// No title = no match = falls back to default profile (pappardelle, no vars)
 	expect(vars['IOS_APP_DIR']).toBe(undefined);
@@ -573,6 +592,7 @@ test('buildWorkspaceTemplateVars does not overwrite base vars with profile vars'
 		'STA-999',
 		'/tmp/worktree',
 		templateVarsTestConfig,
+		templateVarsCheckout,
 		'fix stardust jams bug',
 	);
 	// Base vars should remain even though profile vars were merged
@@ -1568,34 +1588,6 @@ test('real-world: enforce pappardelle over stardust-jams', () => {
 	expect(matches.length).toBe(1);
 	expect(matches[0]!.name).toBe('pappardelle');
 	expect(matches[0]!.enforced).toBe(true);
-});
-
-// ============================================================================
-// Repo Name from Git Common Dir Tests
-// ============================================================================
-
-test('repoNameFromGitCommonDir extracts repo name from main repo .git path', () => {
-	expect(repoNameFromGitCommonDir('/Users/charlie/cs/stardust-labs/.git')).toBe(
-		'stardust-labs',
-	);
-});
-
-test('repoNameFromGitCommonDir extracts repo name from worktree .git path', () => {
-	// git common dir is always the main repo's .git, even from a worktree
-	expect(repoNameFromGitCommonDir('/Users/charlie/cs/my-project/.git')).toBe(
-		'my-project',
-	);
-});
-
-test('repoNameFromGitCommonDir handles trailing slash', () => {
-	expect(
-		repoNameFromGitCommonDir('/Users/charlie/cs/stardust-labs/.git/'),
-	).toBe('stardust-labs');
-});
-
-test('repoNameFromGitCommonDir handles relative .git path', () => {
-	// Edge case: relative path — dirname of ".git" is "."
-	expect(repoNameFromGitCommonDir('.git')).toBe('.');
 });
 
 // ============================================================================
@@ -2817,7 +2809,10 @@ test('exampleIssueKeys uses the team prefix for numbered trackers', () => {
 		team_prefix: 'qa',
 		profiles: {},
 	};
-	expect(exampleIssueKeys(config)).toStrictEqual(['QA-123', '123']);
+	expect(exampleIssueKeys(config, 'linear', undefined)).toStrictEqual([
+		'QA-123',
+		'123',
+	]);
 });
 
 test('exampleIssueKeys shows a beads id with the beads prefix', () => {
@@ -2827,7 +2822,35 @@ test('exampleIssueKeys shows a beads id with the beads prefix', () => {
 		issue_tracker: {provider: 'beads'},
 		profiles: {},
 	};
-	expect(exampleIssueKeys(config, () => 'pap')).toStrictEqual(['pap-a1b2']);
+	expect(exampleIssueKeys(config, 'beads', 'pap')).toStrictEqual(['pap-a1b2']);
+});
+
+test('exampleIssueKeys follows a loaded config over the tracker in use', () => {
+	const beads: PappardelleConfig = {
+		version: 1,
+		issue_tracker: {provider: 'beads'},
+		profiles: {},
+	};
+	const linear: PappardelleConfig = {
+		version: 1,
+		team_prefix: 'qa',
+		profiles: {},
+	};
+	expect(exampleIssueKeys(beads, 'linear', 'pap')).toStrictEqual(['pap-a1b2']);
+	expect(exampleIssueKeys(linear, 'beads', 'pap')).toStrictEqual([
+		'QA-123',
+		'123',
+	]);
+});
+
+test('exampleIssueKeys follows the tracker in use without a config', () => {
+	expect(exampleIssueKeys(null, 'beads', 'pap')).toStrictEqual(['pap-a1b2']);
+	expect(exampleIssueKeys(null, 'beads', 'PAP')).toStrictEqual(['pap-a1b2']);
+	expect(exampleIssueKeys(null, 'beads', undefined)).toStrictEqual(['bd-a1b2']);
+	expect(exampleIssueKeys(null, 'jira', 'pap')).toStrictEqual([
+		'STA-123',
+		'123',
+	]);
 });
 
 // ============================================================================
@@ -3301,6 +3324,22 @@ test('an explicit list_view.layout overrides the tracker default either way', ()
 	);
 });
 
+test('the key leads a row unless list_view.primary says the title does', () => {
+	const config = listLayoutConfig('beads');
+	expect(getListPrimary(config)).toBe('key');
+	expect(getListPrimary(null)).toBe('key');
+	config.list_view = {primary: 'title'};
+	expect(getListPrimary(config)).toBe('title');
+});
+
+test('list_view.primary only applies to the two-line layout', () => {
+	const config = listLayoutConfig('jira');
+	config.list_view = {primary: 'title'};
+	expect(getListPrimary(config)).toBe('key');
+	config.list_view = {layout: 'two_line', primary: 'title'};
+	expect(getListPrimary(config)).toBe('title');
+});
+
 test('an empty list_view block leaves the tracker default standing', () => {
 	const config = createConfig({test: createProfile(['test'], 'Test')});
 	config.issue_tracker = {provider: 'beads'};
@@ -3474,10 +3513,12 @@ test('loadAgentProfileSources names every layer that defines an agent profile, t
 	);
 	try {
 		expect(
-			await loadAgentProfileSources({
-				homeConfigDir: path.join(dir, 'home'),
-				projectDir: path.join(dir, 'project'),
-			}),
+			agentProfileSources(
+				await configAt({
+					homeConfigDir: path.join(dir, 'home'),
+					projectDir: path.join(dir, 'project'),
+				}),
+			),
 		).toStrictEqual({
 			codex: ['.pappardelle.local.yml', '~/.pappardelle/.pappardelle.yml'],
 			opus: ['.pappardelle.yml'],
@@ -3509,7 +3550,7 @@ const layerPaths = (dir: string) => ({
 
 test('configExists is true when the repo has its own .pappardelle.yml', async () => {
 	const dir = existsDir({'repo/.pappardelle.yml': 'version: 1\n'});
-	expect(await configExists(layerPaths(dir))).toBe(true);
+	expect(configExists(await configAt(layerPaths(dir)))).toBe(true);
 });
 
 // The bug this covers: a repo with no config of its own refused to start even
@@ -3518,17 +3559,17 @@ test('configExists is true from the home layer alone', async () => {
 	const dir = existsDir({
 		'home/.pappardelle.yml': 'version: 1\nbackend: tmux\n',
 	});
-	expect(await configExists(layerPaths(dir))).toBe(true);
+	expect(configExists(await configAt(layerPaths(dir)))).toBe(true);
 });
 
 test('configExists counts a `.pappardelle.local.yml` alone', async () => {
 	const dir = existsDir({'repo/.pappardelle.local.yml': 'version: 1\n'});
-	expect(await configExists(layerPaths(dir))).toBe(true);
+	expect(configExists(await configAt(layerPaths(dir)))).toBe(true);
 });
 
 test('configExists is false when neither layer has a config', async () => {
 	const dir = existsDir({'home/.keep': '', 'repo/.keep': ''});
-	expect(await configExists(layerPaths(dir))).toBe(false);
+	expect(configExists(await configAt(layerPaths(dir)))).toBe(false);
 });
 
 // ============================================================================
@@ -3546,7 +3587,7 @@ test("loadBackendSetting keeps the home layer's backend when the repo layer is i
 			'home/.pappardelle.yml': 'version: 1\nbackend: herdr-app\n',
 			'repo/.pappardelle.yml': repoConfig,
 		});
-		expect(await loadBackendSetting(layerPaths(dir))).toEqual({
+		expect(backendSetting(await configAt(layerPaths(dir)))).toEqual({
 			kind: 'named',
 			value: 'herdr-app',
 		});
@@ -3559,7 +3600,7 @@ test("a local layer overrides the project layer's backend", async () => {
 		'repo/.pappardelle.yml': 'version: 1\nbackend: herdr\n',
 		'repo/.pappardelle.local.yml': 'version: 1\nbackend: tmux\n',
 	});
-	expect(await loadBackendSetting(layerPaths(dir))).toEqual({
+	expect(backendSetting(await configAt(layerPaths(dir)))).toEqual({
 		kind: 'named',
 		value: 'tmux',
 	});
@@ -3573,7 +3614,7 @@ test('the backend is unknown, not tmux, when a layer cannot be parsed and none n
 		'repo/.pappardelle.yml': 'version: 1\nbackend: [\n',
 	});
 
-	const choice = await resolveBackend({}, layerPaths(dir));
+	const choice = resolveBackend({}, await configAt(layerPaths(dir)));
 	expect(choice.kind).toBe('unreadable-config');
 	expect(choice.kind === 'unreadable-config' && choice.path).toBe(
 		path.join(dir, 'repo/.pappardelle.yml'),
@@ -3583,7 +3624,10 @@ test('the backend is unknown, not tmux, when a layer cannot be parsed and none n
 test('the environment still picks the backend when a layer cannot be parsed', async () => {
 	const dir = existsDir({'repo/.pappardelle.yml': 'version: 1\nbackend: [\n'});
 	expect(
-		await resolveBackend({PAPPARDELLE_BACKEND: 'herdr'}, layerPaths(dir)),
+		resolveBackend(
+			{PAPPARDELLE_BACKEND: 'herdr'},
+			await configAt(layerPaths(dir)),
+		),
 	).toEqual({kind: 'chosen', name: 'herdr'});
 });
 
@@ -3927,6 +3971,38 @@ test('getSousChefKey returns the configured key, and null when turned off', () =
 	expect(getSousChefKey({...base, sous_chef: {enabled: true}})).toBe('M-s');
 });
 
+test('main shows the sous-chef emoji in sous-chef mode, from sous_chef.emoji, then default_emoji, then 👨‍🍳', () => {
+	const base = testConfig();
+	expect(getMainEmoji({...base, sous_chef: {enabled: true}})).toBe('👨‍🍳');
+	expect(
+		getMainEmoji({...base, default_emoji: '🍕', sous_chef: {enabled: true}}),
+	).toBe('🍕');
+	expect(
+		getMainEmoji({
+			...base,
+			default_emoji: '🍕',
+			sous_chef: {enabled: true, emoji: '🧑‍🍳'},
+		}),
+	).toBe('🧑‍🍳');
+	expect(getMainEmoji({...base, sous_chef: {enabled: true, emoji: ''}})).toBe(
+		'',
+	);
+});
+
+test('main keeps the profile emoji rules outside sous-chef mode', () => {
+	const base = testConfig();
+	expect(getMainEmoji(null)).toBe(undefined);
+	expect(getMainEmoji({...base, sous_chef: {emoji: '🧑‍🍳'}})).toBe(undefined);
+	expect(getMainEmoji({...base, default_emoji: '🍕'})).toBe('🍕');
+	expect(getSousChefEmoji({...base, default_emoji: '🍕'})).toBe(undefined);
+	expect(
+		getMainEmoji({
+			...base,
+			profiles: {fixture: {display_name: 'Fixture', emoji: '🎸'}},
+		}),
+	).toBe('');
+});
+
 function sousChefTestConfig(
 	sousChef: PappardelleConfig['sous_chef'],
 ): PappardelleConfig {
@@ -3959,7 +4035,7 @@ test('the main space launches on sous_chef.agent_profile while sous-chef mode is
 
 test('worker spaces keep their own agent profile when the sous-chef names one', () => {
 	const config = sousChefTestConfig({enabled: true, agent_profile: 'neon'});
-	expect(spaceAgentProfileName(config, 'STA-1', undefined, 'plain')).toBe(
+	expect(spaceAgentProfileName(config, 'STA-1', {profile: 'plain'})).toBe(
 		'claude',
 	);
 	expect(spaceAgentProfileName(config, 'STA-2')).toBe('codex');
@@ -4007,6 +4083,77 @@ test('a relaunch resumes the last-run agent profile, and says when config names 
 	expect(resume('main', 'codex')).toStrictEqual({
 		kind: 'configured',
 		profile: 'neon',
+	});
+});
+
+function stationChefTestConfig(
+	stationChef: PappardelleConfig['station_chef'],
+): PappardelleConfig {
+	const config = sousChefTestConfig({enabled: true, agent_profile: 'neon'});
+	return {
+		...config,
+		agent_profiles: {
+			...config.agent_profiles,
+			sol: {command: 'codex', model: 'gpt-6.2-sol'},
+		},
+		station_chef: stationChef,
+	};
+}
+
+test('a station chef launches on station_chef.agent_profile, and every other space on its own', () => {
+	const config = stationChefTestConfig({agent_profile: 'sol'});
+	expect(
+		spaceAgentProfileName(config, 'STA-1', {
+			profile: 'plain',
+			stationChef: true,
+		}),
+	).toBe('sol');
+	expect(
+		getSpaceAgentProfile(config, 'STA-1', {stationChef: true}),
+	).toMatchObject({name: 'sol', command: 'codex', model: 'gpt-6.2-sol'});
+	expect(spaceAgentProfileName(config, 'STA-2', {profile: 'plain'})).toBe(
+		'claude',
+	);
+	expect(spaceAgentProfileName(config, 'STA-3')).toBe('codex');
+	expect(spaceAgentProfileName(config, 'main')).toBe('neon');
+});
+
+test("a station chef launches on its workspace profile's agent profile when station_chef names none", () => {
+	for (const stationChef of [undefined, {}, {agent_profile: ''}]) {
+		const config = stationChefTestConfig(stationChef);
+		expect(
+			spaceAgentProfileName(config, 'STA-1', {
+				profile: 'plain',
+				stationChef: true,
+			}),
+		).toBe('claude');
+		expect(spaceAgentProfileName(config, 'STA-2', {stationChef: true})).toBe(
+			'codex',
+		);
+	}
+});
+
+// A space marked a station chef after it ran keeps its conversation.
+test('a station chef relaunches on its last-run agent profile, with station_chef.agent_profile as the configured one', () => {
+	const config = stationChefTestConfig({agent_profile: 'sol'});
+	const resume = (lastRun?: string) => {
+		const result = resumeAgentProfile(config, 'STA-1', {
+			lastRun,
+			stationChef: true,
+		});
+		return {...result, profile: result.profile.name};
+	};
+
+	expect(resume()).toStrictEqual({kind: 'configured', profile: 'sol'});
+	expect(resume('codex')).toStrictEqual({
+		kind: 'last-run',
+		profile: 'codex',
+		configured: 'sol',
+	});
+	expect(resume('opus')).toStrictEqual({
+		kind: 'last-run-undefined',
+		lastRun: 'opus',
+		profile: 'sol',
 	});
 });
 

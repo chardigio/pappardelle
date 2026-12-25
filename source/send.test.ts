@@ -19,23 +19,19 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxCommands} from '../test/helpers/tmux-command-list.ts';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
-import {testTmuxSpaces, type TestState} from '../test/helpers/state.ts';
+import {testTmuxSpaces, type TestTmuxState} from '../test/helpers/state.ts';
 import {terminalLabels, terminalName} from './herdr/terminals.ts';
 import {resolveSpaceKey} from './issue-utils.ts';
 import {sessionNamesFor} from './space-identity.ts';
-import {
-	sendKeysToSpaceAgent,
-	sendToSpaceAgent,
-} from '../test/helpers/send-via-tmux.ts';
+import {sendViaTmux} from '../test/helpers/send-via-tmux.ts';
 import {
 	CLEAR_COMPOSER_ROUNDS,
 	CLEAR_COMPOSER_ROUNDS_PER_CALL,
 } from './agent-send.ts';
 import type {SendTmuxRunner} from './tmux.ts';
 
-// tmux.ts names a space's sessions from the stores, as idow recorded them.
 const stateTeardowns: Array<() => unknown> = [];
-let state: TestState;
+let state: TestTmuxState;
 beforeAll(async () => {
 	state = await testTmuxSpaces('r', ['agc.17', 'STA-1'], fn =>
 		stateTeardowns.push(fn),
@@ -44,6 +40,10 @@ beforeAll(async () => {
 afterAll(async () => {
 	for (const step of stateTeardowns.reverse()) await step();
 });
+
+const {sendToSpaceAgent, sendKeysToSpaceAgent} = sendViaTmux(
+	() => state.spaces,
+);
 
 const lockDir = mkdtempSync(path.join(tmpdir(), 'pappa-send-test-'));
 afterAll(() => {
@@ -736,6 +736,17 @@ test('resolveSpaceKey reads @KEY, the way messages name a space, as the key', ()
 	expect(resolveSpaceKey('@696', 'STA', 'linear', [])).toBe('STA-696');
 	expect(resolveSpaceKey('@main', 'STA', 'linear', [])).toBe('main');
 	expect(resolveSpaceKey('@sous-chef', 'STA', 'linear', [])).toBe('main');
+});
+
+test('resolveSpaceKey reads a Linear issue URL as its key', () => {
+	expect(
+		resolveSpaceKey(
+			'https://linear.app/acme/issue/STA-696/slug',
+			'STA',
+			'linear',
+			[],
+		),
+	).toBe('STA-696');
 });
 
 test('resolveSpaceKey keeps a key outside the tracker grammar as typed', () => {

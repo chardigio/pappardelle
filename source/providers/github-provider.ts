@@ -466,6 +466,7 @@ export class GitHubProvider implements VcsHostProvider {
 				const discovered = await this.discover(
 					workspacePaths.get(issueKey)!,
 					host,
+					issueKey,
 				);
 				const keys = new Set<string>();
 				for (const repository of discovered) {

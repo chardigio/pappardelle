@@ -1,6 +1,4 @@
 // Per-space companion widths in a relayout, on an isolated tmux server.
-// tmux.ts keeps its overrides in module state, so the steps run in order in
-// one test.
 import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -10,11 +8,13 @@ import {expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {
+	dropDraggedWidths,
 	rebuildLayout,
 	reconcilePaneLayout,
 	setSpaceCompanionDragHandler,
 	setSpaceCompanionWidth,
 	type AsyncTmuxRunner,
+	tmuxViewer,
 } from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {answering} from '../test/helpers/process-outcome.ts';
@@ -43,10 +43,9 @@ tmuxTest(
 			);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
-		await testTmuxState();
+		const {spaces} = await testTmuxState();
+		const viewer = tmuxViewer(spaces);
 		teardown(async () => {
-			setSpaceCompanionDragHandler(null);
-			setSpaceCompanionWidth(null);
 			try {
 				await exec('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
@@ -69,7 +68,7 @@ tmuxTest(
 		await run(['set-option', '-g', 'status', 'off']);
 		const paneOutput = await run(['display-message', '-p', '#{pane_id}']);
 		const pane = paneOutput.trim();
-		const rebuilt = await rebuildLayout(pane, '', '', tmuxRun);
+		const rebuilt = await rebuildLayout(viewer, pane, '', '', tmuxRun);
 		const layout = rebuilt?.layout;
 		if (!layout) {
 			expect.unreachable('layout');
@@ -79,45 +78,52 @@ tmuxTest(
 		const companion = layout.companionViewerPaneId;
 		const width = async () => paneWidth(companion, run);
 		const drags: Array<[string, number]> = [];
-		setSpaceCompanionDragHandler((key, columns) => drags.push([key, columns]));
+		setSpaceCompanionDragHandler(viewer, (key, columns) =>
+			drags.push([key, columns]),
+		);
 
-		await reconcilePaneLayout(layout, false, tmuxRun);
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
 		const derived = await width();
 
-		setSpaceCompanionWidth({key: 'A', width: 50});
-		await reconcilePaneLayout(layout, false, tmuxRun);
+		setSpaceCompanionWidth(viewer, {key: 'A', width: 50});
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
 		expect(await width()).toBe(50);
 
-		setSpaceCompanionWidth(null);
-		await reconcilePaneLayout(layout, false, tmuxRun);
+		setSpaceCompanionWidth(viewer, null);
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
 		expect(await width()).toBe(derived);
 
 		// A drag on A is A's even when the selection moves to B before the
 		// relayout that notices it finishes.
-		setSpaceCompanionWidth({key: 'A', width: 50});
-		await reconcilePaneLayout(layout, false, tmuxRun);
+		setSpaceCompanionWidth(viewer, {key: 'A', width: 50});
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
 		await run(['resize-pane', '-t', companion, '-x', '70']);
 		let switched = false;
 		const switching = async (args: string[]) => {
 			if (!switched) {
 				switched = true;
-				setSpaceCompanionWidth({key: 'B', width: 40});
+				setSpaceCompanionWidth(viewer, {key: 'B', width: 40});
 			}
 
 			return run(args);
 		};
 
-		await reconcilePaneLayout(layout, false, answering(switching));
+		await reconcilePaneLayout(viewer, layout, false, answering(switching));
 		expect(drags).toStrictEqual([['A', 70]]);
 		expect(await width()).toBe(40);
 
 		// With no space width, a drag is the session-wide override, as before.
-		setSpaceCompanionWidth(null);
-		await reconcilePaneLayout(layout, false, tmuxRun);
+		setSpaceCompanionWidth(viewer, null);
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
 		await run(['resize-pane', '-t', companion, '-x', '64']);
-		await reconcilePaneLayout(layout, false, tmuxRun);
-		await reconcilePaneLayout(layout, false, tmuxRun);
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
 		expect(await width()).toBe(64);
 		expect(drags).toStrictEqual([['A', 70]]);
+
+		// A pane_widths edit replaces the drag.
+		dropDraggedWidths(viewer);
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
+		expect(await width()).toBe(derived);
 	},
 );

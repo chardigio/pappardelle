@@ -5,6 +5,18 @@ export type TrackerProviderName = 'linear' | 'jira' | 'beads';
 
 export type VcsProviderName = 'github' | 'gitlab';
 
+export interface IssueTrackerConfig {
+	provider: TrackerProviderName;
+	base_url?: string; // Required for jira
+	/** The type of an issue idow creates. Read by scripts/provider-helpers.sh. */
+	default_issue_type?: string;
+}
+
+export interface VcsHostConfig {
+	provider: VcsProviderName;
+	host?: string; // For self-hosted GitLab
+}
+
 /**
  * Provider-agnostic issue representation.
  * Maps to LinearIssue shape for backwards compatibility.
@@ -86,6 +98,40 @@ export interface RailStatus {
 	hasConflict?: boolean;
 }
 
+export type IssueKind = 'epic' | 'issue';
+
+/** An issue's kind and tracker parent, as its provider reports them. */
+export type IssueLineage = {kind: IssueKind; parent: string | null};
+
+/**
+ * `not-found`: the tracker answered that it has no such issue.
+ * `unavailable`: the tracker could not be asked, or answered with something
+ * unusable. It says nothing about the issue, so it is never read as "not an
+ * epic" or "no parent".
+ */
+export type IssueLineageLookup =
+	| {kind: 'lineage'; lineage: IssueLineage}
+	| {kind: 'not-found'}
+	| {kind: 'unavailable'};
+
+/**
+ * What a read does once the tracker's CLI has timed out. An open waits for the
+ * lineage read, so that one gives up: a CLI that hung is likely to hang again.
+ */
+export type OnTimeout = 'retry' | 'give-up';
+
+/**
+ * How a write to the tracker went. `unsupported`: this tracker has no way to
+ * make it, and `how` says what the user can do instead.
+ */
+export type TrackerWrite =
+	| {kind: 'written'}
+	| {kind: 'unsupported'; how: string}
+	| {kind: 'failed'; detail: string};
+
+/** The command that shows an issue, and its popup's title. */
+export type IssuePopup = {argv: string[]; title: string};
+
 /**
  * Issue tracker provider interface (Linear, Jira, etc.)
  */
@@ -101,6 +147,19 @@ export interface IssueTrackerProvider {
 	/** Get a cached issue (no fetch) */
 	getIssueCached(issueKey: string): TrackerIssue | null;
 
+	/**
+	 * Asked of the tracker every time and kept apart from `TrackerIssue`: the
+	 * batch queries don't fetch these fields, so a cached issue from one of
+	 * them would answer without them.
+	 */
+	getIssueLineage(issueKey: string): Promise<IssueLineageLookup>;
+
+	/** Make `parentKey`'s issue the tracker parent of `issueKey`'s. */
+	setIssueParent(issueKey: string, parentKey: string): Promise<TrackerWrite>;
+
+	/** Make the issue an epic. Making an epic one again is no failure. */
+	makeIssueEpic(issueKey: string): Promise<TrackerWrite>;
+
 	/** Look up a workflow state color by state name */
 	getWorkflowStateColor(stateName: string): string | null;
 
@@ -110,8 +169,8 @@ export interface IssueTrackerProvider {
 	/** Build the web URL for an issue */
 	buildIssueUrl(issueKey: string): string;
 
-	/** Show the issue to the user in place, in a popup over the rail. */
-	openIssue?(issueKey: string): void;
+	/** Set when the issue is shown in place, in a popup over the rail. */
+	issuePopup?(issueKey: string): IssuePopup;
 
 	/** Post a comment on an issue */
 	createComment(issueKey: string, body: string): Promise<boolean>;

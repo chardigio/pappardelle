@@ -1,16 +1,26 @@
+import {isSuperviseVerb} from './supervise-args.ts';
+
 export const CLI_HELP = `
   Usage
     $ pappardelle [--profile <name>] [--yes] [prompt]
     $ pappardelle --resume <prompt or issue-key>
+    $ pappardelle --parent <space-key> <issue-key>
     $ pappardelle highlight <issue-key> [--focus]
     $ pappardelle send <issue-key> [text]
     $ pappardelle close <issue-key> [--yes]
+    $ pappardelle station-chef [issue-key]
+    $ pappardelle promote [issue-key]
+    $ pappardelle reparent <issue-key>... (--parent <key> | --detach)
     $ pappardelle send <issue-key> --keys <key>...
     $ pappardelle spaces [--json]
-    $ pappardelle space get [issue-key] [--json] [--field <name>]...
+    $ pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
     $ pappardelle space list [--json]
     $ pappardelle agent-profile list [--json]
     $ pappardelle agent-profile flags <partner>
+    $ pappardelle config check [--json]
+    $ pappardelle partner add <name> --layer local|project --description=<text> ...
+    $ pappardelle partner remove <name>
+    $ pappardelle partner dry-run <name> <automation>
     $ pappardelle read <issue-key> [--turns N] [--json]
     $ pappardelle companion <command...>
     $ pappardelle update [--restart-tuis | --no-restart-tuis]
@@ -36,6 +46,13 @@ export const CLI_HELP = `
                      Everything after the key is sent as is, flags
                      included. Reads stdin when no text is given
     close <key>      Close a space, same as x in the TUI
+    station-chef [key]  Mark a space a station chef; with no key, the space this
+                     runs in. See pappardelle station-chef --help
+    promote [key]    Make a space's issue an epic in the tracker and the space
+                     a station chef. See pappardelle promote --help
+    reparent <key>... (--parent <key> | --detach)
+                     Move spaces under another parent, adopt spaces under
+                     one, or detach them. See pappardelle reparent --help
     send <key> --keys <key>
                      Press keys (tmux key names such as Escape, S-Tab, C-c,
                      M-Enter, C-Left, F5, PageUp, or one character) in the
@@ -50,6 +67,12 @@ export const CLI_HELP = `
     agent-profile list
                      The agent profiles a space can be opened on with
                      --agent-profile (--json with the files defining each)
+    config check     Whether the config loads, and each config file's state
+                     (--json). Exits 1 when it is invalid
+    partner add|remove|dry-run
+                     Add, replace or remove a partner agent under agents:,
+                     or run one of its automations without sending what it
+                     prints. See pappardelle partner --help
     read <key>       Print the last turns of a space's conversation
                      (--turns N, default 5; --json)
     screen|state|wait|answer <key>
@@ -90,6 +113,15 @@ export const CLI_HELP = `
                         Launch the space's agent on this agent profile,
                         which the space keeps. Not applied to an agent
                         already running
+    --parent <key>      Open the issue as a child space of this space: its
+                        branch starts from the parent's, and the parent alone
+                        answers its prompts. The issue must be a child of the
+                        parent's issue in the tracker. A space names only
+                        itself. Under a partner agent, any issue key or a
+                        description opens, from the default branch
+    --station-chef         Mark the space a station chef, whose agent coordinates
+                        its issue through child spaces. An epic first opened
+                        in sous-chef mode is one without it
     --resume            Skip the initialization prompt when opening a space
     --no-resume         Enable the initialization prompt for an existing space
     --wait              After opening a space, wait up to 60s for its agent to
@@ -113,6 +145,7 @@ export const CLI_HELP = `
     $ pappardelle --agent-profile codex STA-313  # Open STA-313 on codex from now on
     $ pappardelle --resume --wait STA-313  # Reopen, then wait for its agent
     $ pappardelle --select STA-313  # Open STA-313 and select it in the running TUI
+    $ pappardelle --parent STA-313 STA-314  # Open STA-314 as a child space of STA-313
     $ pappardelle highlight STA-313  # Highlight row in running TUI
     $ pappardelle highlight main --focus  # Jump to the sous-chef's agent pane
     $ pappardelle send 313 "fix the failing tests"  # Prompt STA-313's agent
@@ -124,17 +157,18 @@ export const CLI_HELP = `
     $ pappardelle restart --hard  # End agent sessions, restart every TUI
 `;
 
-export const SPACE_USAGE = `Usage: pappardelle space get [issue-key] [--json] [--field <name>]...
+export const SPACE_USAGE = `Usage: pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
        pappardelle space list [--json]`;
 
 export const SPACE_HELP = `
 	Usage
-	  $ pappardelle space get [issue-key] [--json] [--field <name>]...
+	  $ pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
 	  $ pappardelle space list [--json]
 
 	space get prints what Pappardelle knows about a space, from its stores:
-	repo, key, phase (starting, open, closing or closed), title, worktreePath,
-	branch, profile, agentSessions, tmux (socket, socketFlag, agentSession,
+	repo, key, phase (starting, open, closing or closed), parent, role (sous-chef,
+	station-chef, child or worker), launchPrompt, title, worktreePath, branch,
+	profile, agentSessions, tmux (socket, socketFlag, agentSession,
 	companionSession, agentTarget, companionTarget), panes (agent, companion),
 	prNumber, prLinks, pipeline, unresolvedCommentCount, status and
 	runtimeUnavailable (why the runtime could not be asked, else null). With no
@@ -148,6 +182,9 @@ export const SPACE_HELP = `
 	  --field <name>  Print one field, such as profile or tmux.agentTarget: a
 	                  string bare, an object as JSON, nothing for null. Repeat
 	                  for several, printed as one JSON object keyed by name
+	  --agent-profile <name>
+	                  Write launchPrompt for this agent profile, the one an
+	                  open is about to launch, instead of the space's own
 
 	Exit codes
 	  0  Printed
@@ -160,6 +197,68 @@ export const SPACE_HELP = `
 	     last record and runtimeUnavailable saying why; for a key the
 	     registry lacks, nothing is printed, since only the runtime can tell
 	     whether that space is starting
+`;
+
+export const CONFIG_USAGE = 'Usage: pappardelle config check [--json]';
+
+export const CONFIG_HELP = `
+	Usage
+	  $ pappardelle config check [--json]
+
+	check: whether the config loads. Prints each config file (home, project,
+	local) as present, missing or unreadable, then the config's validation
+	errors, or that it is valid, then the keys Pappardelle doesn't know and
+	ignores: fix those, they are usually misspelled. Exits 1 when the config is
+	invalid; an unknown key doesn't make it so. Outside a repo it checks what
+	the home file alone can get wrong.
+
+	Options
+	  --json  {config: valid|missing|invalid, errors,
+	           layers: [{label, path, state, unknownKeys}]}
+`;
+
+export const PARTNER_USAGE =
+	'Usage: pappardelle partner add <name> --layer local|project --description=<text> [--agent-profile=<name>] [--emoji=<e>] [--initialization-command=<text> | --attach-socket=<s> --attach-session=<s> [--attach-tmux=<path>] [--attach-resize]]\n       pappardelle partner remove <name>\n       pappardelle partner dry-run <name> <automation> [--for=<duration>]';
+
+/** How long `partner dry-run` runs a long-lived automation without `--for`: an agent can't press Ctrl-C. */
+export const DRY_RUN_SECONDS = 30;
+
+export const PARTNER_HELP = `
+	Usage
+	  $ pappardelle partner add <name> --layer local|project --description=<text> [options]
+	  $ pappardelle partner remove <name>
+	  $ pappardelle partner dry-run <name> <automation> [--for=<duration>]
+
+	add: writes the partner's whole entry under agents: in the main checkout's
+	.pappardelle.local.yml (local) or .pappardelle.yml (project), replacing one
+	of that name there, whose automations stay, as does its instructions_file
+	unless it becomes an attach partner. Refused when another config file
+	defines the name, or when the config would not load; nothing is written
+	then. A running TUI starts a new launched partner at once, and starts one
+	fresh when its initialization_command changes.
+
+	remove: takes the partner out of the main checkout's config files. A
+	running TUI closes it, or keeps it until its last child space closes.
+
+	dry-run: runs one of the partner's automations once, from the main
+	checkout, and prints what would be sent to the partner; nothing is sent.
+	The script really runs, so what it does elsewhere happens; its state
+	folder is a copy, and its variables come from this shell, not the TUI's.
+	A long-lived one is stopped after ${DRY_RUN_SECONDS}s, or --for. Exits 1 when the script
+	fails.
+
+	Options (add)
+	  --layer                   local or project
+	  --description             its role, one line, at most 120 characters
+	  --agent-profile           the agent profile it launches on
+	  --emoji                   shown left of its status icon
+	  --initialization-command  its first prompt, run on its first launch only
+	  --attach-socket           an attach partner's tmux -L name, or -S path
+	  --attach-session          an attach partner's tmux session
+	  --attach-tmux             the tmux binary that runs that server
+	  --attach-resize           let the viewer size the session's window
+
+	Pass text as --flag=value so a value starting with - stays a value.
 `;
 
 export const AGENT_PROFILE_USAGE =
@@ -194,6 +293,8 @@ export const AGENT_PROFILE_HELP = `
 const flagTypes = {
 	profile: 'string',
 	'agent-profile': 'string',
+	parent: 'string',
+	'station-chef': 'boolean',
 	resume: 'boolean',
 	wait: 'boolean',
 	select: 'boolean',
@@ -281,6 +382,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	const input: string[] = [];
 	const flags: Record<string, unknown> = {};
 	const repeated = new Set<Flag>();
+	const negated = new Set<Flag>();
 
 	const set = (flag: Flag, value: unknown) => {
 		const key = camelCase(flag);
@@ -292,8 +394,8 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			return;
 		}
 
-		if (flagTypes[flag] !== 'boolean' && previous !== undefined)
-			repeated.add(flag);
+		// `--help` twice can only ask for help.
+		if (previous !== undefined && flag !== 'help') repeated.add(flag);
 		flags[key] = value;
 	};
 
@@ -304,8 +406,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			break;
 		}
 
-		// A word with whitespace in it was quoted as text.
-		if (!arg.startsWith('-') || arg === '-' || /\s/.test(arg)) {
+		if (!arg.startsWith('-') || arg === '-') {
 			input.push(arg);
 			continue;
 		}
@@ -316,6 +417,15 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			arg.startsWith('--') || spelling === arg
 				? flagSpelled(spelling)
 				: undefined;
+		const takesText =
+			spelled !== undefined && flagTypes[spelled.flag] === 'string';
+		// A word with whitespace in it was quoted as text, unless the whitespace
+		// is in a string flag's value: `--profile="Mobile App"`.
+		if (/\s/.test(arg) && !takesText) {
+			input.push(arg);
+			continue;
+		}
+
 		if (!spelled) {
 			if (input.length === 0)
 				throw new CliUsageError(
@@ -329,6 +439,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			spelling === arg ? undefined : arg.slice(spelling.length + 1);
 		const type = flagTypes[spelled.flag];
 		if (type === 'boolean') {
+			if (spelled.negated) negated.add(spelled.flag);
 			set(
 				spelled.flag,
 				!spelled.negated && (inline === undefined || inline === 'true'),
@@ -370,8 +481,11 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 		repeated.has(flag),
 	);
 	if (once !== undefined) {
+		const no = negated.has(once);
 		throw new CliUsageError(
-			`The flag --${camelCase(once)} can only be set once.`,
+			no && args.includes(`--${once}`)
+				? `--${once} and --no-${once} can't be combined.`
+				: `The flag --${no ? 'no-' : ''}${once} can only be set once.`,
 		);
 	}
 
@@ -386,6 +500,9 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 		},
 	};
 }
+
+export const STATION_CHEF_USAGE = 'pappardelle station-chef [issue-key]';
+export const PROMOTE_USAGE = 'pappardelle promote [issue-key]';
 
 const subcommands = {
 	close: {
@@ -404,6 +521,35 @@ const subcommands = {
 
 	Options
 	  --yes  Skip the confirmation. Required when not run from a terminal
+`,
+	},
+	'station-chef': {
+		usage: STATION_CHEF_USAGE,
+		flags: [],
+		help: `
+	Usage
+	  $ ${STATION_CHEF_USAGE}
+
+	Marks a space a station chef, whose agent coordinates its issue through child
+	spaces: from then on its agent opens on the station-chef skill at every
+	launch. With no key it marks the space it runs in. A space marks only
+	itself; the chef and the sous-chef mark any. The main checkout and a child
+	space can't be one.
+`,
+	},
+	promote: {
+		usage: PROMOTE_USAGE,
+		flags: [],
+		help: `
+	Usage
+	  $ ${PROMOTE_USAGE}
+
+	Makes a space's issue an epic in the tracker, then marks the space a
+	station chef, as pappardelle station-chef does. With no key it promotes
+	the space it runs in. Jira takes the Epic type through acli; Linear has
+	no epic type, so there only the space is marked. A space promotes only
+	itself; the chef and the sous-chef promote any. The main checkout and a
+	child space can't be one: detach a child first with pappardelle reparent.
 `,
 	},
 	restart: {
@@ -525,6 +671,35 @@ export function unexpectedSubcommandArgs(
 	}
 
 	return `Unknown command pappardelle ${input.join(' ')}\nUsage: ${subcommands[name].usage}`;
+}
+
+const FIRST_WORD_COMMANDS: ReadonlySet<string> = new Set([
+	...Object.keys(subcommands).map(name => name.split(' ', 1)[0]!),
+	'space',
+	'agent-profile',
+	'config',
+	'partner',
+	'companion',
+]);
+
+/**
+ * Why a command line with a flag before its command is refused. These commands
+ * are found, and their flags checked, by the first word, so with a flag there
+ * they would run unchecked or open a space on the words as a prompt. Input that
+ * all follows `--` is let through: `space_open` sends `--yes -- <description>`.
+ */
+export function flagsBeforeCommand(
+	argv: readonly string[],
+	input: readonly string[],
+): string | null {
+	const command = input[0];
+	if (command === undefined || command === argv[0]) return null;
+	if (!FIRST_WORD_COMMANDS.has(command) && !isSuperviseVerb(command))
+		return null;
+	const separator = argv.indexOf('--');
+	if (separator !== -1 && input.length === argv.length - separator - 1)
+		return null;
+	return `Flags go after ${command}: pappardelle ${command} ...\nTo open a space on a prompt that starts with ${command}, quote the whole prompt.`;
 }
 
 export type SubcommandGate =

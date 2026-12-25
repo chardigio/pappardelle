@@ -1616,33 +1616,45 @@ const withSousChef = (
 	...extra,
 });
 
-function sousChefError(raw: Record<string, unknown>): string | undefined {
+function validationError(raw: Record<string, unknown>): string | undefined {
 	return thrownBy(() => validateConfig(raw), ConfigValidationError)?.message;
 }
 
 test('validateConfig accepts the sous_chef map', () => {
 	expect(() =>
 		validateConfig(
-			withSousChef({enabled: true, agent_profile: 'neon', key: 'M-j'}),
+			withSousChef({
+				enabled: true,
+				agent_profile: 'neon',
+				key: 'M-j',
+				emoji: '🧑‍🍳',
+			}),
 		),
 	).not.toThrow();
 	expect(() => validateConfig(withSousChef({}))).not.toThrow();
 	expect(() =>
 		validateConfig(withSousChef({enabled: true, agent_profile: ''})),
 	).not.toThrow();
+	expect(() => validateConfig(withSousChef({emoji: ''}))).not.toThrow();
+});
+
+test('validateConfig rejects a sous_chef.emoji that is not a string', () => {
+	expect(validationError(withSousChef({emoji: 1}))).toContain(
+		'sous_chef.emoji: must be a string when specified',
+	);
 });
 
 for (const value of [true, false, 'on', ['enabled']]) {
 	test(`validateConfig rejects sous_chef ${JSON.stringify(value)}`, () => {
-		expect(sousChefError(withSousChef(value))).toContain(
-			'sous_chef: must be a map (enabled, agent_profile, key)',
+		expect(validationError(withSousChef(value))).toContain(
+			'sous_chef: must be a map (enabled, agent_profile, key, emoji)',
 		);
 	});
 }
 
 test('validateConfig rejects sous_chef.enabled without workspace_aware_agents', () => {
 	expect(
-		sousChefError(
+		validationError(
 			withSousChef({enabled: true}, {workspace_aware_agents: false}),
 		),
 	).toContain('sous_chef.enabled: needs workspace_aware_agents: true');
@@ -1659,15 +1671,49 @@ test('validateConfig accepts each status_notifications mode and rejects anything
 			validateConfig(withSousChef({}, {status_notifications: mode})),
 		).not.toThrow();
 	expect(
-		sousChefError(withSousChef({}, {status_notifications: 'main'})),
+		validationError(withSousChef({}, {status_notifications: 'main'})),
 	).toContain('status_notifications: must be one of sous_chef, all, off');
 });
 
 test('validateConfig rejects a non-boolean sous_chef.enabled', () => {
-	expect(sousChefError(withSousChef({enabled: 'yes'}))).toContain(
+	expect(validationError(withSousChef({enabled: 'yes'}))).toContain(
 		'sous_chef.enabled: must be a boolean',
 	);
 });
+
+const withStationChef = (stationChef: unknown) => ({
+	version: 1,
+	profiles: {test: {display_name: 'Test'}},
+	agent_profiles: {neon: {command: 'agy'}},
+	station_chef: stationChef,
+});
+
+test('validateConfig accepts a station_chef.agent_profile that names an agent profile, claude or none', () => {
+	for (const stationChef of [
+		{agent_profile: 'neon'},
+		{agent_profile: 'claude'},
+		{agent_profile: ''},
+		{},
+	])
+		expect(() => validateConfig(withStationChef(stationChef))).not.toThrow();
+});
+
+test('validateConfig rejects a station_chef.agent_profile that agent_profiles does not define', () => {
+	expect(validationError(withStationChef({agent_profile: 'opus'}))).toContain(
+		'station_chef.agent_profile: agent profile "opus" not found in agent_profiles',
+	);
+	expect(validationError(withStationChef({agent_profile: 7}))).toContain(
+		'station_chef.agent_profile: must be a string',
+	);
+});
+
+for (const value of [true, 'neon', ['neon']]) {
+	test(`validateConfig rejects station_chef ${JSON.stringify(value)}`, () => {
+		expect(validationError(withStationChef(value))).toContain(
+			'station_chef: must be a map (agent_profile)',
+		);
+	});
+}
 
 // ============================================================================
 // backend
@@ -1709,10 +1755,10 @@ for (const value of [
 }
 
 test('validateConfig rejects a sous_chef.agent_profile that names no agent profile', () => {
-	expect(sousChefError(withSousChef({agent_profile: 'nope'}))).toContain(
+	expect(validationError(withSousChef({agent_profile: 'nope'}))).toContain(
 		'sous_chef.agent_profile: agent profile "nope" not found in agent_profiles',
 	);
-	expect(sousChefError(withSousChef({agent_profile: 3}))).toContain(
+	expect(validationError(withSousChef({agent_profile: 3}))).toContain(
 		'sous_chef.agent_profile: must be a string',
 	);
 });
@@ -2176,6 +2222,20 @@ test('validateConfig rejects an unknown list_view layout', () => {
 			'list_view.layout: must be "single_line" or "two_line"',
 		),
 	).toBeTruthy();
+});
+
+test('validateConfig accepts key or title for list_view.primary and nothing else', () => {
+	const withPrimary = (primary: string) => () =>
+		validateConfig({
+			version: 1,
+			profiles: {test: {display_name: 'Test'}},
+			list_view: {primary},
+		});
+	expect(withPrimary('key')).not.toThrow();
+	expect(withPrimary('title')).not.toThrow();
+	expect(
+		thrownBy(withPrimary('emoji'), ConfigValidationError)?.message,
+	).toContain('list_view.primary: must be "key" or "title"');
 });
 
 test('validateConfig rejects a non-object list_view', () => {
@@ -2796,7 +2856,7 @@ test("validateConfig accepts a sous_chef.key name, false or ''", () => {
 
 for (const key of ['  ', true, 3]) {
 	test(`validateConfig rejects sous_chef.key ${JSON.stringify(key)}`, () => {
-		expect(sousChefError(withSousChef({key}))).toContain(
+		expect(validationError(withSousChef({key}))).toContain(
 			"sous_chef.key: must be a tmux key name, or false or '' to turn it off",
 		);
 	});

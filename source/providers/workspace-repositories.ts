@@ -2,8 +2,7 @@ import {readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {readRemoteUrls, remoteProjects} from '../git-remotes.ts';
 import {readCurrentBranch} from '../git-status.ts';
-import {workspaceIdentity} from '../link-pr.ts';
-import type {SpaceStateDao} from '../space-state.ts';
+import type {SpacePrLink} from '../space-state.ts';
 import {exitCode, runProcess, stdoutOf} from '../subprocess.ts';
 
 export interface WorkspaceRepository {
@@ -13,11 +12,10 @@ export interface WorkspaceRepository {
 export type RepositoryDiscovery = (
 	directory: string,
 	host: string,
+	spaceKey: string,
 ) => Promise<WorkspaceRepository[]>;
-/** The space-state store of the repo a workspace turns out to belong to. */
-export type SpaceStateLookup = (
-	repoName: string,
-) => Pick<SpaceStateDao, 'read'>;
+/** The PR links recorded under a space key, or under a branch's name. */
+export type PrLinksLookup = (key: string) => readonly SpacePrLink[];
 
 const EXCLUDED = new Set([
 	'node_modules',
@@ -31,19 +29,26 @@ const EXCLUDED = new Set([
 
 /**
  * The repositories checked out in a workspace, each with the branch the rail
- * should follow. With `spaceStateFor`, a checkout that `link-pr` recorded a
- * PR for follows that PR's published branch instead of its local one.
+ * should follow. A checkout that `link-pr` recorded a PR for follows that PR's
+ * published branch instead of its local one.
  */
 export async function discoverWorkspaceRepositories(
 	directory: string,
 	host: string,
-	spaceStateFor?: SpaceStateLookup,
+	spaceKey: string,
+	linksOf: PrLinksLookup = () => [],
 ): Promise<WorkspaceRepository[]> {
 	const repositories: Array<WorkspaceRepository & {remotes: Set<string>}> = [];
 	let visited = 0;
 	const gitArgs = (cwd: string, args: string[]) => ['-C', cwd, ...args];
 	const git = async (cwd: string, args: string[]) =>
 		runProcess('git', gitArgs(cwd, args), {timeoutMs: 5000});
+	const branchAt = async (cwd: string) =>
+		readCurrentBranch(async args => {
+			const outcome = await git(cwd, args);
+			if (exitCode(outcome) === 1) return '';
+			return stdoutOf('git', gitArgs(cwd, args), outcome).trim();
+		});
 	async function visit(current: string, depth: number): Promise<void> {
 		if (++visited > 4096)
 			throw new Error(
@@ -59,11 +64,7 @@ export async function discoverWorkspaceRepositories(
 			);
 			const project = remotes.get('origin');
 			if (project) {
-				const branch = await readCurrentBranch(async args => {
-					const outcome = await git(current, args);
-					if (exitCode(outcome) === 1) return '';
-					return stdoutOf('git', gitArgs(current, args), outcome).trim();
-				});
+				const branch = await branchAt(current);
 				if (branch)
 					repositories.push({
 						project,
@@ -86,13 +87,11 @@ export async function discoverWorkspaceRepositories(
 		}
 	}
 	await visit(directory, 0);
-	const identity = spaceStateFor
-		? await workspaceIdentity(directory).catch(() => null)
-		: null;
-	const links =
-		(identity &&
-			spaceStateFor?.(identity.repoName).read(identity.issueKey)?.prLinks) ??
-		[];
+	// link-pr files under the branch where no open space holds the worktree.
+	const links = [
+		...linksOf(spaceKey),
+		...linksOf(await branchAt(directory).catch(() => '')),
+	];
 	return repositories.map(({remotes, ...repository}) => {
 		const link = links.find(
 			item =>

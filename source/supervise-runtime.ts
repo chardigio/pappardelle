@@ -14,13 +14,17 @@ import {readPipedStdin} from './piped-stdin.ts';
 import {newRelayGroupId} from './question-relays.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
-	getMainRepoRoot,
-	getRepoName,
 	getSpaceAgentProfile,
-	readConfig,
+	mainSessionName,
 	SOUS_CHEF_NAME,
 	type PappardelleConfig,
 } from './config.ts';
+import {reportToRules, sousChefContact} from './companion-rules.ts';
+import {runGit} from './open-space-command.ts';
+import type {IssueTrackerProvider} from './providers/types.ts';
+import {resolveBase} from './spaces-command.ts';
+import type {Checkout} from './space-target.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import {isAgyCommand} from './config-launch-flags.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import {agentEndpoint} from './agent-endpoint.ts';
@@ -48,6 +52,7 @@ import {
 	type TimerBackend,
 	type TimerContext,
 } from './schedule-timers.ts';
+import {readStations} from './space-parents-sqlite.ts';
 import {findSpaceTranscript, type SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
 import {BACKEND_ENV_VAR, type TerminalBackendName} from './backend.ts';
@@ -59,7 +64,7 @@ import {
 	typeAnswerText,
 } from './agent-send.ts';
 import type {SpaceRef, TerminalBackend} from './backend-port.ts';
-import {createBackend, processBackendDeps} from './backends.ts';
+import {createBackend, processBackendDeps, type Settings} from './backends.ts';
 import {
 	SEND_LOCK_TIMEOUT_MS,
 	SendLockTimeout,
@@ -67,6 +72,12 @@ import {
 } from './send-lock.ts';
 import type {AgyQuotaResult, SuperviseDeps} from './supervise-command.ts';
 import {callerFromEnv, recordSupervision} from './supervise-log.ts';
+import {
+	DEFAULT_REPO_STATE_ROOT,
+	pidLockHeld,
+	tryPidLock,
+	wakeLoopLockPath,
+} from './tui-marker.ts';
 import {createLogger} from './logger.ts';
 import {firstChange} from './status-client.ts';
 import {getWorktreePath} from './tmux.ts';
@@ -135,6 +146,7 @@ async function agyQuotaTargetForSpace(
 	key: string,
 	report: AgentStateReport,
 	spaceState: Pick<SpaceStateDao, 'read'>,
+	config: PappardelleConfig | null,
 ): Promise<{
 	command: string;
 	env: Record<string, string>;
@@ -142,13 +154,8 @@ async function agyQuotaTargetForSpace(
 	model: string | undefined;
 } | null> {
 	if (report.app && report.app !== 'antigravity') return null;
-	const load = await readConfig();
-	if (load.kind === 'valid') {
-		const profile = getSpaceAgentProfile(
-			load.config,
-			key,
-			spaceState.read(key),
-		);
+	if (config) {
+		const profile = getSpaceAgentProfile(config, key, spaceState.read(key));
 		const target = profileSideCommand(profile);
 		if (target && isAgyCommand(profile.command)) {
 			return {...target, model: profile.model || inferAgyModel(report.screen)};
@@ -193,11 +200,14 @@ export function timerEnv(
 	};
 }
 
-function timerBackend(backend: TerminalBackend): TimerBackend {
+function timerBackend(
+	backend: TerminalBackend,
+	checkout: Pick<Checkout, 'repoName' | 'mainRoot'>,
+): TimerBackend {
 	const env = timerEnv(backend);
 	const context: TimerContext = {
-		repo: getRepoName(),
-		cwd: getMainRepoRoot(),
+		repo: checkout.repoName,
+		cwd: checkout.mainRoot,
 		launch: [process.execPath, ...selfLaunchArgs()],
 		env,
 		run: runProcess,
@@ -229,12 +239,11 @@ function defaultBranch(worktree: string): string | null {
 		: null;
 }
 
-const worktreeOf = async (key: string) =>
-	key === MAIN_WORKTREE_KEY ? null : getWorktreePath(key);
-
 /** What is inside a space on this machine. */
-async function approvalPolicy(key: string): Promise<ApprovalPolicy> {
-	const worktree = await worktreeOf(key);
+async function approvalPolicy(
+	worktree: string | null,
+	mainRoot: string,
+): Promise<ApprovalPolicy> {
 	const claude = `claude-${userInfo().uid}`;
 	const tmuxTmpdir = process.env['TMUX_TMPDIR'];
 	return {
@@ -256,7 +265,7 @@ async function approvalPolicy(key: string): Promise<ApprovalPolicy> {
 			`/private/tmp/${claude}`,
 			path.join(tmpdir(), claude),
 		]),
-		scratchpad: (worktree ?? getMainRepoRoot()).replaceAll(/[^\w-]/g, '-'),
+		scratchpad: (worktree ?? mainRoot).replaceAll(/[^\w-]/g, '-'),
 		defaultBranch: worktree ? defaultBranch(worktree) : null,
 		realpath: async target => realpath(target),
 	};
@@ -266,16 +275,17 @@ async function approvalPolicy(key: string): Promise<ApprovalPolicy> {
 export async function rearmSchedules(
 	schedules: ScheduleDao,
 	backend: TerminalBackend,
+	checkout: Pick<Checkout, 'repoName' | 'mainRoot'>,
 ): Promise<void> {
 	try {
 		const rearmed = await rearmMissingTimers(
 			schedules,
-			timerBackend(backend),
+			timerBackend(backend, checkout),
 			new Date(),
 		);
 		for (const job of rearmed) {
 			await recordSupervision(
-				getRepoName(),
+				checkout.repoName,
 				'tui',
 				{
 					action: 'schedule',
@@ -330,6 +340,8 @@ export async function defaultSuperviseDeps(
 		programStatus,
 		spaceIdentities,
 		spaceState,
+		registry,
+		spaceParents,
 		tuiMarker,
 		resumeRecords,
 		stateDir,
@@ -344,17 +356,30 @@ export async function defaultSuperviseDeps(
 		| 'programStatus'
 		| 'spaceIdentities'
 		| 'spaceState'
+		| 'registry'
+		| 'spaceParents'
 		| 'tuiMarker'
 		| 'resumeRecords'
 		| 'stateDir'
 		| 'dbPath'
 	>,
+	repository: Pick<ConfigRepository, 'current' | 'observe' | 'watch' | 'close'>,
+	checkout: Pick<Checkout, 'repoName' | 'mainRoot'>,
+	tracker: Pick<IssueTrackerProvider, 'getIssueLineage' | 'setIssueParent'>,
+	settings: Settings,
 ): Promise<SuperviseDeps> {
+	const {repoName, mainRoot} = checkout;
+	// Last good, so an invalid edit leaves the classifier and channels as they were.
+	const lastGood = () => repository.current().config;
+	const worktreeOf = async (key: string) =>
+		key === MAIN_WORKTREE_KEY ? null : getWorktreePath(spaceIdentities, key);
 	const now = () => new Date();
 	const backend = createBackend(
 		backendName,
 		await processBackendDeps(
 			{
+				registry,
+				spaceState,
 				spaceIdentities,
 				tuiMarker,
 				programStatus,
@@ -362,27 +387,25 @@ export async function defaultSuperviseDeps(
 				stateDir,
 				dbPath,
 			},
-			{supervised: true},
+			{supervised: true, settings, config: repository, checkout},
 		),
 	);
 	const {runtime} = backend;
-	const space = (key: string) => ({repo: getRepoName(), key});
+	const space = (key: string) => ({repo: repoName, key});
 	const agentCwd = async (key: string) => {
 		const lookup = await runtime.agentFacts(space(key));
 		return lookup.kind === 'agent' ? lookup.facts.cwd : null;
 	};
 	const inbox = sessionInboxFromEnv(process.env);
 	const partnerOf = async (key: string) => {
-		const load = await readConfig();
-		return load.kind === 'valid'
-			? findPartnerAgent(load.config, key)
-			: undefined;
+		const config = lastGood();
+		return config ? findPartnerAgent(config, key) : undefined;
 	};
 	// Partners and the sous-chef share the main checkout's transcript folder,
 	// so a partner's is found by the session its hook recorded.
 	const partnerTranscriptOf = async (key: string) => {
 		const stored = await claudeStatus.readState(
-			await claudeStatus.readableKey(getRepoName(), key),
+			await claudeStatus.readableKey(repoName, key),
 		);
 		const file = await partnerTranscript(
 			stored.kind === 'state' ? stored.state : null,
@@ -390,13 +413,12 @@ export async function defaultSuperviseDeps(
 		return file === null ? null : {file, format: 'claude' as const};
 	};
 	const spaceTranscriptOf = async (key: string) => {
-		const load = await readConfig();
 		return findSpaceTranscript({
 			issueKey: key,
 			worktreePath: await worktreeOf(key),
 			state: spaceState.read(key),
 			agentSessions,
-			config: load.kind === 'valid' ? load.config : null,
+			config: lastGood(),
 		});
 	};
 	const claudeTranscriptOf = async (key: string) => {
@@ -411,39 +433,53 @@ export async function defaultSuperviseDeps(
 			return null;
 		}
 	};
-	const endpointOf = async (config: PappardelleConfig, key: string) => {
+	const profileOf = (config: PappardelleConfig, key: string) => {
 		const partner = findPartnerAgent(config, key);
-		const profile = partner
+		return partner
 			? partnerAgentProfile(config, partner)
 			: getSpaceAgentProfile(config, key, spaceState.read(key));
+	};
+	const sousChefMode = () => lastGood()?.sous_chef?.enabled === true;
+	const endpointOf = async (config: PappardelleConfig, key: string) => {
+		const profile = profileOf(config, key);
 		return agentEndpoint({
 			profile,
 			session: agentSessions.sessionRecord(key, profile.name),
 			processes: () => systemProcesses.processes(),
-			cwd:
-				(await agentCwd(key)) ?? (await worktreeOf(key)) ?? getMainRepoRoot(),
+			cwd: (await agentCwd(key)) ?? (await worktreeOf(key)) ?? mainRoot,
 		});
 	};
 	const pendingCalls = fileCallsDao();
 	return {
-		repo: getRepoName,
+		repo: () => repoName,
+		followConfig() {
+			repository.watch();
+			return () => {
+				repository.close();
+			};
+		},
 		resolveKey,
-		hookKey: async key => claudeStatus.readableKey(getRepoName(), key),
+		hookKey: async key => claudeStatus.readableKey(repoName, key),
 		readHook: async hookKey => claudeStatus.read(hookKey),
 		async prompts(key) {
-			const load = await readConfig();
-			if (load.kind !== 'valid')
+			const config = lastGood();
+			if (!config)
 				return screenOnly(
 					`the config is invalid, so ${key}'s agent isn't known`,
 				);
-			return promptsFor(await endpointOf(load.config, key), {
-				statusKey: await claudeStatus.readableKey(getRepoName(), key),
+			return promptsFor(await endpointOf(config, key), {
+				statusKey: await claudeStatus.readableKey(repoName, key),
 				calls: pendingCalls,
 				claudeTranscript: async () => claudeTranscriptOf(key),
 			});
 		},
 		async readAgyQuota(key, report) {
-			const target = await agyQuotaTargetForSpace(key, report, spaceState);
+			const target = await agyQuotaTargetForSpace(
+				key,
+				report,
+				spaceState,
+				lastGood(),
+			);
 			return target
 				? readAgyQuota(target.command, {
 						env: target.env,
@@ -461,7 +497,7 @@ export async function defaultSuperviseDeps(
 		async waitForStatusChange(ms) {
 			await firstChange(listener => {
 				const stopHooks = claudeStatus.watch(listener);
-				const stopReports = runtime.watchReports(getRepoName(), listener);
+				const stopReports = runtime.watchReports(repoName, listener);
 				return () => {
 					stopHooks();
 					stopReports();
@@ -478,17 +514,12 @@ export async function defaultSuperviseDeps(
 		},
 		isPartnerAgent: async key => (await partnerOf(key)) !== undefined,
 		async messageSender(key) {
-			const load = await readConfig();
-			return key === MAIN_WORKTREE_KEY &&
-				load.kind === 'valid' &&
-				load.config.sous_chef?.enabled === true
-				? SOUS_CHEF_NAME
-				: key;
+			return key === MAIN_WORKTREE_KEY && sousChefMode() ? SOUS_CHEF_NAME : key;
 		},
 		async messageChannel(key, sender) {
-			const load = await readConfig();
-			if (load.kind !== 'valid') return null;
-			return channelFor(await endpointOf(load.config, key), sender);
+			const config = lastGood();
+			if (!config) return null;
+			return channelFor(await endpointOf(config, key), sender);
 		},
 		async sendKeys(key, keys) {
 			const result = await pressAgentKeys(runtime, space(key), keys, {
@@ -508,7 +539,6 @@ export async function defaultSuperviseDeps(
 			return typeAnswerText(runtime, space(key), text);
 		},
 		async classify(key, request) {
-			const load = await readConfig();
 			return classifyWithConfig(
 				{
 					...request,
@@ -517,12 +547,11 @@ export async function defaultSuperviseDeps(
 					tempRoots: tempRoots(),
 				},
 				{
-					config:
-						load.kind === 'valid' ? load.config.approval_classifier : undefined,
+					config: lastGood()?.approval_classifier,
 				},
 			);
 		},
-		policy: approvalPolicy,
+		policy: async key => approvalPolicy(await worktreeOf(key), mainRoot),
 		store: () => schedules,
 		holds: () => holds,
 		newHoldId,
@@ -535,13 +564,60 @@ export async function defaultSuperviseDeps(
 				{env: {...process.env, ...runtime.detachedEnv()}},
 			);
 		},
-		timers: () => timerBackend(backend),
+		timers: () => timerBackend(backend, checkout),
 		withAnswerLock: async (key, task) =>
 			withAnswerLock(space(key), task, {
 				leaseMs: answerLockLeaseMs(runtime.sendLeaseMs),
 			}),
 		caller: callerFromEnv(process.env),
+		moves: () => ({
+			daos: {registry, spaceIdentities, spaceState, spaceParents},
+			tracker,
+			git: runGit,
+			liveSpaces: async () => runtime.liveSpaces(repoName),
+			isPartnerAgent: async key => (await partnerOf(key)) !== undefined,
+			defaultBase: async cwd => resolveBase(cwd),
+		}),
+		sousChefMode,
+		async reportToSousChef(key) {
+			const config = lastGood();
+			const claude = (space: string) =>
+				config !== null && profileOf(config, space).isClaude;
+			const {target, channel} = sousChefContact(
+				claude(key),
+				claude(MAIN_WORKTREE_KEY) ? mainSessionName(repoName, true) : undefined,
+			);
+			return reportToRules(target, channel);
+		},
+		stations: () => readStations({registry, spaceParents}),
+		wakeLoopRuns: async key =>
+			pidLockHeld(wakeLoopLockPath(DEFAULT_REPO_STATE_ROOT, repoName, key)),
+		takeWakeLoopLock: async key =>
+			tryPidLock(wakeLoopLockPath(DEFAULT_REPO_STATE_ROOT, repoName, key)),
+		logger: log,
 		readStdin: readPipedStdin,
+		config: lastGood,
+		observeConfig: listener =>
+			repository.observe(() => {
+				listener();
+			}),
+		onStop(listener) {
+			let stopped = false;
+			const stop = () => {
+				if (stopped) return;
+				stopped = true;
+				listener();
+				// Nothing else holds the process up once its work is done.
+				process.stdin.destroy();
+			};
+
+			createInterface({input: process.stdin}).on('close', stop);
+			// Handled, so the logger doesn't end the process before the scripts.
+			for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const)
+				process.on(signal, stop);
+		},
+		mainRoot: () => mainRoot,
+		scriptBaseEnv: () => ({...process.env, ...runtime.detachedEnv()}),
 		postToSession: inbox ? async text => postToSession(inbox, text) : null,
 		followStdin(onLine, closed) {
 			createInterface({input: process.stdin})

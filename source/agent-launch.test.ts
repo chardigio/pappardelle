@@ -1,8 +1,9 @@
+import {execFileSync} from 'node:child_process';
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {startFakeCore} from '../test/helpers/fake-hc.ts';
-import {testTmuxSpaces} from '../test/helpers/state.ts';
+import {testState, testTmuxSpaces, TEST_REPO} from '../test/helpers/state.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
@@ -12,13 +13,14 @@ import {
 	prepareCompanionLaunch,
 	resolveSpaceLaunch,
 	spaceStartPolicies,
+	storedLaunchOf,
 	type AgentLaunchDeps,
+	type AgentLaunchInputs,
 	type StoredLaunch,
 } from './agent-launch.ts';
 import type {PreparedLaunch, SpaceRef, StartPolicy} from './backend-port.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
-	getRepoName,
 	type ResolvedAgentProfile,
 } from './config.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
@@ -85,6 +87,7 @@ function launchDeps(overrides: Partial<AgentLaunchDeps> = {}) {
 		backend: 'herdr',
 		mainRepoRoot: () => undefined,
 		worktreePath: async () => null,
+		stateDb: '/state.db',
 		states: {
 			async write(key, patch) {
 				recorded.set(key, patch.agentProfile);
@@ -171,13 +174,22 @@ test('a held-back space starts no herdr terminal', async () => {
 	expect(runs).toStrictEqual([]);
 });
 
+/** A space that never ran an agent, opened under no parent and not marked. */
+const NEVER_RAN: StoredLaunch = {
+	profile: undefined,
+	lastRun: {kind: 'none'},
+	sessionId: () => undefined,
+	stationChef: false,
+	parent: null,
+};
+
 test('an invalid config holds a space back', () => {
 	expect(
 		resolveSpaceLaunch(
 			'K-1',
 			undefined,
 			{kind: 'invalid', errors: ['bad']},
-			{profile: undefined, lastRun: {kind: 'none'}, sessionId: () => undefined},
+			NEVER_RAN,
 		).kind,
 	).toBe('held-back');
 });
@@ -195,7 +207,7 @@ const SWITCHED_TO_PI = {
 
 function lastRan(lastRun: StoredLaunch['lastRun']): StoredLaunch {
 	return {
-		profile: undefined,
+		...NEVER_RAN,
 		lastRun,
 		sessionId: profile => ({codex: 'thread-9', pi: 'conversation-1'})[profile],
 	};
@@ -261,6 +273,170 @@ test('an agent started on config says its last-run agent profile is gone', async
 	expect(getRecentErrors().map(error => error.message)).toStrictEqual([
 		'K-1 last ran agent profile "zeta", which is no longer in agent_profiles; relaunching pi, so its conversation won\'t resume',
 	]);
+});
+
+/** How `key` launches beyond its agent profile, under `config`. */
+function launchOf(
+	key: string,
+	stored: Partial<StoredLaunch>,
+	config: Parameters<typeof testConfig>[0] = {},
+) {
+	const launch = resolveSpaceLaunch(
+		key,
+		undefined,
+		{kind: 'valid', config: testConfig(config)},
+		{...NEVER_RAN, ...stored},
+	);
+	if (launch.kind !== 'launch') throw new Error(launch.kind);
+	return launch.agent.launch;
+}
+
+test('a launch says what its space is: the sous-chef, a station chef, a child of its parent, or a worker', () => {
+	const sousChefMode = {sous_chef: {enabled: true}};
+	expect(launchOf(MAIN_WORKTREE_KEY, {}, sousChefMode)).toStrictEqual({
+		rules: false,
+		role: 'sous-chef',
+		sousChef: true,
+		prompt: '/sous-chef',
+	});
+	expect(launchOf('K-1', {stationChef: true}, sousChefMode)).toStrictEqual({
+		rules: false,
+		role: 'station-chef',
+		prompt: '/station-chef K-1',
+	});
+	expect(launchOf('K-2', {parent: 'K-1'}, sousChefMode)).toStrictEqual({
+		rules: false,
+		role: 'child',
+		parent: 'K-1',
+	});
+	expect(launchOf('K-3', {}, sousChefMode)).toStrictEqual({
+		rules: false,
+		role: 'worker',
+	});
+});
+
+test("a station chef's prompt takes its agent's skill prefix, and an agent that takes no first prompt gets none", () => {
+	const on = (command: string) =>
+		launchOf(
+			'K-1',
+			{stationChef: true},
+			{agent_profile: 'a', agent_profiles: {a: {command}}},
+		)?.prompt;
+	expect(on('codex')).toBe('$station-chef K-1');
+	expect(on('pi')).toBe(undefined);
+});
+
+test('a station chef that never ran launches on station_chef.agent_profile, and one that ran keeps its own', () => {
+	const load = {
+		kind: 'valid',
+		config: testConfig({
+			agent_profiles: {codex: {command: 'codex'}, pi: {command: 'pi'}},
+			station_chef: {agent_profile: 'codex'},
+		}),
+	} as const;
+	const agentOf = (stored: Partial<StoredLaunch>) => {
+		const launch = resolveSpaceLaunch('K-1', undefined, load, {
+			...NEVER_RAN,
+			...stored,
+		});
+		if (launch.kind !== 'launch') throw new Error(launch.kind);
+		return {profile: launch.agent.profile.name, ...launch.agent.launch};
+	};
+
+	expect(agentOf({stationChef: true})).toMatchObject({
+		profile: 'codex',
+		prompt: '$station-chef K-1',
+	});
+	expect(agentOf({}).profile).toBe('claude');
+	expect(
+		agentOf({stationChef: true, lastRun: {kind: 'last-run', name: 'pi'}})
+			.profile,
+	).toBe('pi');
+});
+
+// Claude's --name is what SendMessage addresses, so a station chef keeps its key
+// for its children to report to. Its prompt names its issue as idow's launch
+// does (start-agent-session.sh).
+test('a station chef launches on its skill and its key, under its own key, a resumed launch too', async () => {
+	setTestEnv(
+		'PAPPARDELLE_CLAUDE_CONFIG_PATH',
+		path.join(tempDir('claude-'), 'claude.json'),
+	);
+	const {deps} = launchDeps();
+	const launch = resolveSpaceLaunch(
+		'K-1',
+		undefined,
+		{kind: 'valid', config: testConfig()},
+		{...NEVER_RAN, sessionId: () => 'sess-1', stationChef: true},
+	);
+	const {agent} = spaceStartPolicies(SPACE, launch, tempDir('wt-'), deps);
+
+	const prepared = agent.kind === 'start' ? await agent.prepare() : undefined;
+
+	expect(prepared?.kind === 'prepared' && prepared.launch.command).toBe(
+		"claude --name K-1 --resume sess-1 '/station-chef K-1' || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --name K-1 '/station-chef K-1'",
+	);
+});
+
+test('what the stores remember of a launch includes the station-chef mark and the parent, while that parent is open', async () => {
+	const state = await testState({spaces: ['K-1', 'K-2']});
+	await state.daos.spaceState.write('K-1', {stationChef: true});
+	await state.daos.spaceParents.record({
+		key: 'K-2',
+		parent: 'K-1',
+		kind: 'space',
+		baseBranch: 'sd-epic',
+	});
+
+	expect(storedLaunchOf('K-1', state.daos)).toMatchObject({
+		stationChef: true,
+		parent: null,
+	});
+	expect(storedLaunchOf('K-2', state.daos)).toMatchObject({
+		stationChef: false,
+		parent: 'K-1',
+	});
+
+	await state.daos.registry.remove('K-1');
+	expect(storedLaunchOf('K-2', state.daos).parent).toBe(null);
+});
+
+/** The rule file agy reads, as a launch with `launch` leaves it in a new checkout. */
+async function agyRules(launch: AgentLaunchInputs['launch']): Promise<string> {
+	setTestEnv(
+		'PAPPARDELLE_AGY_SETTINGS_PATH',
+		path.join(tempDir('agy-'), 'settings.json'),
+	);
+	const worktree = tempDir('wt-');
+	execFileSync('git', ['init', '--quiet', worktree]);
+	await prepareAgentLaunch(
+		SPACE,
+		{
+			worktreePath: worktree,
+			skipPermissions: false,
+			profile: {...CODEX, name: 'agy', command: 'agy'},
+			launch,
+		},
+		launchDeps().deps,
+	);
+	return readFileSync(
+		path.join(worktree, '.agents', 'rules', 'pappardelle.md'),
+		'utf8',
+	);
+}
+
+test("a child's agy rules send its reports to its parent, never the sous-chef", async () => {
+	const rules = await agyRules({rules: true, role: 'child', parent: 'K-0'});
+	expect(rules).toContain(
+		'Update `K-0` when blocked, done, opening a PR or changing plan.',
+	);
+	expect(rules).not.toContain('sous-chef');
+});
+
+test("a station chef's agy rules point it at its skill, and to the sous-chef only when sous-chef mode is on", async () => {
+	expect(await agyRules({rules: true, role: 'station-chef'})).toContain(
+		'You are a station chef: follow /station-chef. When sous-chef mode is on: Update `sous-chef` with `space_message` when blocked, done, opening a PR or changing plan.',
+	);
 });
 
 test("every space program's env names the backend that runs it", async () => {
@@ -352,8 +528,8 @@ function tmuxStart(args: readonly string[]) {
 }
 
 test('tmux and herdr start the same prepared launch, and only tmux hands it a resume token', async () => {
-	const repo = getRepoName();
-	await testTmuxSpaces(repo, ['K-1']);
+	const repo = TEST_REPO;
+	const {spaces} = await testTmuxSpaces(repo, ['K-1']);
 	const launch: PreparedLaunch = {
 		command: 'codex',
 		reportExit: true,
@@ -371,7 +547,7 @@ test('tmux and herdr start the same prepared launch, and only tmux hands it a re
 		if (args.includes('has-session')) return tmuxRefused('no session');
 		return '';
 	});
-	expect(await ensureAgentSession('K-1', policy, run)).toEqual({
+	expect(await ensureAgentSession(spaces, 'K-1', policy, run)).toEqual({
 		kind: 'started',
 	});
 	const {runs, core} = await recordingCore();
@@ -469,18 +645,13 @@ const WITH_PARTNERS = {
 		},
 	}),
 } as const;
-const NOTHING_STORED: StoredLaunch = {
-	profile: undefined,
-	lastRun: {kind: 'none'},
-	sessionId: () => undefined,
-};
 
 test("an attach partner's pane runs only the attach loop: no agent of its own, no trust, no recorded profile", async () => {
 	const launch = resolveSpaceLaunch(
 		'bot',
 		undefined,
 		WITH_PARTNERS,
-		NOTHING_STORED,
+		NEVER_RAN,
 		'r',
 	);
 	if (launch.kind !== 'launch') throw new Error(launch.kind);
@@ -508,7 +679,7 @@ test('a launched partner starts fresh under its own name, as its own space, on a
 		'reviewer',
 		undefined,
 		WITH_PARTNERS,
-		NOTHING_STORED,
+		NEVER_RAN,
 		'r',
 	);
 	if (launch.kind !== 'launch') throw new Error(launch.kind);
@@ -536,7 +707,7 @@ test('a launched partner resumes the session recorded under its own key', () => 
 		'reviewer',
 		undefined,
 		WITH_PARTNERS,
-		{...NOTHING_STORED, sessionId: () => 'abc-123'},
+		{...NEVER_RAN, sessionId: () => 'abc-123'},
 		'r',
 	);
 	if (launch.kind !== 'launch') throw new Error(launch.kind);
@@ -555,7 +726,7 @@ test('a launched Codex partner attaches to its daemon, as a Codex space does', a
 				agents: {reviewer: {agent_profile: 'codex'}},
 			}),
 		},
-		NOTHING_STORED,
+		NEVER_RAN,
 		'r',
 	);
 	if (launch.kind !== 'launch') throw new Error(launch.kind);

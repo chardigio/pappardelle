@@ -6,10 +6,10 @@ import {homedir} from 'node:os';
 import {
 	attachOuterSession,
 	currentDefaultServerSession,
-	defaultInnerTmuxRunner,
 	defaultServerTmuxEnv,
 	defaultServerTmuxRunner,
 	innerTmuxArgs,
+	innerTmuxRunner,
 	isInTmux,
 	isOnInnerServer,
 	type OuterTmuxRunner,
@@ -30,6 +30,7 @@ import {
 import type {RestoredSpacesDao} from './restored-spaces.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
 import {stateDaosByRepo} from './state-daos.ts';
+import type {StateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {liveSpaceKeys} from './tmux-runtime.ts';
 import {DEFAULT_REPO_STATE_ROOT, type TuiMarkerDao} from './tui-marker.ts';
@@ -56,6 +57,7 @@ export type RestartCommandDeps = {
 	timing?: Partial<RestartTiming>;
 	currentSession: () => Promise<string | null>;
 	onInnerServer: boolean;
+	innerSocket: string;
 	inTmux: boolean;
 	attach: (sessionName: string) => number;
 	runDetached: (steps: string[][]) => void;
@@ -167,7 +169,10 @@ export async function hardRestart(
 				'TUI',
 			)}...`,
 		);
-		deps.runDetached([innerTmuxArgs(['kill-server']), ...restarts]);
+		deps.runDetached([
+			innerTmuxArgs(['kill-server'], deps.innerSocket),
+			...restarts,
+		]);
 		return restarts.length === running.length ? 0 : 1;
 	}
 
@@ -199,16 +204,19 @@ async function markTakenDown(
 	}
 }
 
-export async function defaultRestartCommandDeps(): Promise<RestartCommandDeps> {
+export async function defaultRestartCommandDeps(
+	settings: StateSettings,
+): Promise<RestartCommandDeps> {
 	const cliPath = cliFilePath();
 	// A hard restart reaches every repo's TUI, from any directory.
-	await prepareStateDb();
-	const daosFor = stateDaosByRepo();
+	await prepareStateDb({settings});
+	const daosFor = stateDaosByRepo({settings});
 	return {
 		tmux: defaultServerTmuxRunner,
-		innerTmux: defaultInnerTmuxRunner,
+		innerTmux: innerTmuxRunner(settings.innerSocket),
+		innerSocket: settings.innerSocket,
 		repoStateRoot: DEFAULT_REPO_STATE_ROOT,
-		knownRepos: async () => listKnownRepos(),
+		knownRepos: async () => listKnownRepos(settings.dbPath),
 		tuiMarker: repo => daosFor(repo).tuiMarker,
 		identities: repo => daosFor(repo).spaceIdentities,
 		restoredSpaces: repo => daosFor(repo).restoredSpaces,
@@ -220,7 +228,7 @@ export async function defaultRestartCommandDeps(): Promise<RestartCommandDeps> {
 		}),
 		cliPath,
 		currentSession: async () => currentDefaultServerSession(process.env),
-		onInnerServer: await isOnInnerServer(process.env),
+		onInnerServer: await isOnInnerServer(process.env, settings.innerSocket),
 		inTmux: isInTmux(),
 		attach(sessionName) {
 			return exitCode(attachOuterSession(sessionName)) ?? 1;

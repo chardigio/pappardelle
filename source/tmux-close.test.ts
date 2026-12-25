@@ -2,7 +2,7 @@ import {test, expect, beforeAll, afterAll} from 'bun:test';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {tearDownSpace} from './space-utils.ts';
 import {innerKillSession, killSpaceSessions, innerTmuxArgs} from './tmux.ts';
-import {testTmuxSpaces} from '../test/helpers/state.ts';
+import {testTmuxSpaces, type TestTmuxState} from '../test/helpers/state.ts';
 import {tmuxResult} from './tmux-result.ts';
 import {
 	answering,
@@ -10,10 +10,10 @@ import {
 	tmuxRefused,
 } from '../test/helpers/process-outcome.ts';
 
-// tmux.ts names a space's sessions from the stores.
 const stateTeardowns: Array<() => unknown> = [];
+let state: TestTmuxState;
 beforeAll(async () => {
-	await testTmuxSpaces('fixture', ['A'], fn => stateTeardowns.push(fn));
+	state = await testTmuxSpaces('fixture', ['A'], fn => stateTeardowns.push(fn));
 });
 afterAll(async () => {
 	for (const step of stateTeardowns.reverse()) await step();
@@ -24,6 +24,7 @@ test('kill targets exact inner sessions without probing first', async () => {
 	expect(
 		await innerKillSession(
 			'claude-repo-A',
+			'pappardelle_inner',
 			answering(async args => {
 				calls.push(args);
 				return '';
@@ -31,7 +32,10 @@ test('kill targets exact inner sessions without probing first', async () => {
 		),
 	).toEqual({kind: 'killed'});
 	expect(calls).toStrictEqual([
-		innerTmuxArgs(['kill-session', '-t', '=claude-repo-A:']),
+		innerTmuxArgs(
+			['kill-session', '-t', '=claude-repo-A:'],
+			'pappardelle_inner',
+		),
 	]);
 });
 
@@ -44,7 +48,9 @@ for (const stderr of [
 ]) {
 	test(`already absent sessions close successfully: ${stderr}`, async () => {
 		expect(
-			await innerKillSession('claude-repo-A', async () => tmuxRefused(stderr)),
+			await innerKillSession('claude-repo-A', 'pappardelle_inner', async () =>
+				tmuxRefused(stderr),
+			),
 		).toEqual({kind: 'killed'});
 	});
 }
@@ -68,7 +74,11 @@ for (const [name, result, kind] of [
 	],
 ] as const) {
 	test(`real kill failures are reported: ${name}`, async () => {
-		const killed = await innerKillSession('claude-repo-A', async () => result);
+		const killed = await innerKillSession(
+			'claude-repo-A',
+			'pappardelle_inner',
+			async () => result,
+		);
 		expect(killed.kind).toBe(kind);
 	});
 }
@@ -79,7 +89,7 @@ test('a failed session kill does not schedule simulator cleanup', async () => {
 		async markClosing() {},
 		async reopen() {},
 		async killSpaceSessions(key) {
-			return killSpaceSessions(key, {
+			return killSpaceSessions(state.spaces, key, {
 				run: answering(async args => {
 					calls.push(args);
 					if (args.includes('=companion-fixture-A:'))

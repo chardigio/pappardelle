@@ -141,6 +141,161 @@ test.each(['herdr', 'herdr-app'])(
 	},
 );
 
+test('--base reaches the new worktree and --station-chef marks the space', async () => {
+	const fixture = setup();
+
+	await fixture.run({base: 'sd-epic', stationChef: true});
+
+	const worktreeArgs = fs
+		.readFileSync(fixture.worktreeArgs, 'utf8')
+		.split('\n');
+	expect(worktreeArgs[worktreeArgs.indexOf('--base') + 1]).toBe('sd-epic');
+	const {daos} = await idowState(fixture);
+	expect(daos.spaceState.read('test-abc')?.stationChef).toBe(true);
+});
+
+// Claude's --name is what SendMessage addresses, so a station chef keeps its key
+// for its children to report to. It picks its epic up from the brief at every
+// launch, so a reopened one is prompted too.
+test('idow launches a station chef on its skill under its own key, a reopened one too', async () => {
+	const fixture = setup(false, {realStartAgentSession: true});
+	const tmuxCalls = path.join(fixture.home, 'tmux-calls');
+	recordingTmux(fixture.bin, tmuxCalls);
+	const launched = () => {
+		const command = fs
+			.readFileSync(tmuxCalls, 'utf8')
+			.split('\n')
+			.find(arg => arg.startsWith('claude '));
+		fs.rmSync(tmuxCalls);
+		return command;
+	};
+
+	const onItsSkill = String.raw`claude --model main-model --name test-abc --continue /station-chef\ test-abc || { printf '\033[A\033[2K'; [ ! -t 0 ]; } || claude --model main-model --name test-abc /station-chef\ test-abc`;
+
+	await fixture.run({stationChef: true});
+	expect(launched()).toBe(onItsSkill);
+
+	await fixture.run({open: true});
+	expect(launched()).toBe(onItsSkill);
+});
+
+// The prompt is written for the agent the space's config names, which a real
+// worktree's checkout is what resolves.
+test("idow writes the skill prefix of a station chef's own agent, and leaves an unmarked space on its configured prompt", async () => {
+	const fixture = setup(true);
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			agent_profile: 'codex',
+			agent_profiles: {codex: {command: 'codex'}},
+			profiles: {dev: {vcs: {}, initialization_command: 'plan'}},
+		}),
+	);
+	const initCommand = () => {
+		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
+		return args[args.indexOf('--init-cmd') + 1];
+	};
+
+	await fixture.run();
+	expect(initCommand()).toBe('$plan');
+
+	await fixture.run({stationChef: true});
+	expect(initCommand()).toBe('$station-chef');
+});
+
+// The open picks the agent before the space records it, so the prompt is
+// written for the one idow launches.
+test('--agent-profile on a station chef writes the skill prefix of the agent profile it launches', async () => {
+	const launchedOn = async (
+		config: Record<string, unknown>,
+		agentProfile: string,
+	) => {
+		const fixture = setup(true);
+		fs.writeFileSync(
+			path.join(fixture.main, '.pappardelle.local.yml'),
+			stringify({agent_profiles: {codex: {command: 'codex'}}, ...config}),
+		);
+		await fixture.run({stationChef: true, agentProfile});
+		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
+		return [
+			args[args.indexOf('--agent-command') + 1],
+			args[args.indexOf('--init-cmd') + 1],
+		];
+	};
+
+	expect(
+		await launchedOn({station_chef: {agent_profile: 'codex'}}, 'claude'),
+	).toStrictEqual(['claude', '/station-chef']);
+	expect(await launchedOn({}, 'codex')).toStrictEqual([
+		'codex',
+		'$station-chef',
+	]);
+});
+
+test("idow writes agy's rules for what the space is: a station chef its skill, a child its parent", async () => {
+	const fixture = setup();
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			workspace_aware_agents: true,
+			agent_profile: 'agy',
+			agent_profiles: {agy: {command: 'agy'}},
+		}),
+	);
+	const worktree = path.join(fixture.home, '.worktrees/main checkout/test-abc');
+	fs.mkdirSync(worktree, {recursive: true});
+	const rules = () =>
+		fs.readFileSync(
+			path.join(worktree, '.agents/rules/pappardelle.md'),
+			'utf8',
+		);
+	const {daos} = await idowState(fixture);
+	await daos.registry.add('test-par');
+	await daos.spaceParents.record({
+		key: 'test-abc',
+		parent: 'test-par',
+		kind: 'space',
+		baseBranch: 'test-par',
+	});
+
+	await fixture.run();
+	expect(rules()).toContain('Update `test-par` when blocked');
+	expect(rules()).not.toContain('sous-chef');
+
+	await fixture.run({stationChef: true});
+	expect(rules()).toContain('follow /station-chef');
+});
+
+// The issue a description files has no key until idow creates it, so idow
+// records the link, before the agent that reports to the partner launches.
+test("a description opened under a partner agent is the partner's child from its first launch", async () => {
+	const fixture = setup();
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			workspace_aware_agents: true,
+			agent_profile: 'agy',
+			agent_profiles: {agy: {command: 'agy'}},
+		}),
+	);
+	const worktree = path.join(fixture.home, '.worktrees/main checkout/test-abc');
+	fs.mkdirSync(worktree, {recursive: true});
+
+	await fixture.run({partnerParent: 'ops', input: 'Build the billing export'});
+
+	const {daos} = await idowState(fixture);
+	expect(daos.spaceParents.list()).toStrictEqual({
+		kind: 'parents',
+		parents: [{key: 'test-abc', parent: 'ops', kind: 'partner'}],
+	});
+	expect(
+		fs.readFileSync(
+			path.join(worktree, '.agents/rules/pappardelle.md'),
+			'utf8',
+		),
+	).toContain('Update `ops` when blocked');
+});
+
 // codex's `resume --last` is not scoped to the cwd, so resuming in a brand new
 // worktree would reopen another workspace's conversation.
 test('a recreated worktree launches the agent without resume args not tied to it', async () => {
@@ -240,6 +395,70 @@ test('--agent-profile launches another agent profile, and the space keeps it', a
 	expect(launched()).toStrictEqual({name: 'codex', isClaude: false});
 });
 
+/** An idow fixture whose station chefs launch on codex, with the agent command its last run launched. */
+function stationChefOnCodex() {
+	const fixture = setup();
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			agent_profiles: {codex: {command: 'codex'}, pi: {command: 'pi'}},
+			station_chef: {agent_profile: 'codex'},
+		}),
+	);
+	return {
+		fixture,
+		agentCommand() {
+			const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
+			return args[args.indexOf('--agent-command') + 1];
+		},
+	};
+}
+
+test('a station chef first opens on station_chef.agent_profile and keeps it, and an unmarked space opens on its own', async () => {
+	const stationChef = stationChefOnCodex();
+	await stationChef.fixture.run({stationChef: true});
+	expect(stationChef.agentCommand()).toBe('codex');
+	const {daos} = await idowState(stationChef.fixture);
+	expect(daos.spaceState.read('test-abc')?.agentProfile).toStrictEqual({
+		name: 'codex',
+		isClaude: false,
+	});
+	await stationChef.fixture.run({open: true});
+	expect(stationChef.agentCommand()).toBe('codex');
+
+	const worker = stationChefOnCodex();
+	await worker.fixture.run();
+	expect(worker.agentCommand()).toBe('claude');
+});
+
+test('--agent-profile beats station_chef.agent_profile, and so does the agent profile a space last ran', async () => {
+	const forced = stationChefOnCodex();
+	await forced.fixture.run({stationChef: true, agentProfile: 'pi'});
+	expect(forced.agentCommand()).toBe('pi');
+
+	const converted = stationChefOnCodex();
+	await converted.fixture.run();
+	const stdout = await converted.fixture.run({stationChef: true});
+	expect(converted.agentCommand()).toBe('claude');
+	expect(stdout).toContain(
+		"Agent profile: claude (the space's last run; config has codex)",
+	);
+});
+
+// The key of a description's issue can't own a conversation yet, so what an
+// earlier issue with the same key ran is not the station chef's to keep.
+test('a description opened as a station chef launches on station_chef.agent_profile', async () => {
+	const {fixture, agentCommand} = stationChefOnCodex();
+	const {daos} = await idowState(fixture);
+	await daos.spaceState.write('test-abc', {
+		agentProfile: {name: 'pi', isClaude: false},
+	});
+
+	await fixture.run({stationChef: true, input: 'Build the billing export'});
+
+	expect(agentCommand()).toBe('codex');
+});
+
 test("the agent profile's env reaches start-agent-session.sh, one --agent-env per variable", async () => {
 	const fixture = setup();
 	fs.writeFileSync(
@@ -273,7 +492,9 @@ test('--agent-profile on a space whose agent is running says it was not applied'
 	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
 
 	const stdout = await fixture.run({agentProfile: 'codex'});
-	expect(stdout).toMatch(/Agent session already running/);
+	expect(stdout).toContain(
+		'Agent session already running, so the agent profile override was not applied',
+	);
 	expect(idowSkippedAgentOverride(stdout)).toBe(true);
 	const {daos} = await idowState(fixture);
 	expect(daos.spaceState.read('test-abc')).not.toBe(null);
@@ -316,6 +537,100 @@ test('idow on tmux relaunches an agent back at its shell, and only that', async 
 	});
 	expect(relaunched()).toBe(null);
 	expect(idowSkippedAgentOverride(running)).toBe(true);
+});
+
+// A running agent is left alone, so it was never handed the station-chef prompt.
+test('--station-chef on a space whose agent is running says when that agent takes up the flow', async () => {
+	const fixture = setup();
+	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
+
+	const stdout = await fixture.run({stationChef: true});
+	expect(stdout).not.toMatch(/Agent session ready with/);
+	expect(stdout).toContain(
+		'test-abc is a station chef. Its running agent takes up the flow at its next launch, or when /station-chef is run in it.',
+	);
+	const {daos} = await idowState(fixture);
+	expect(daos.spaceState.read('test-abc')?.stationChef).toBe(true);
+});
+
+// An agent profile that takes no first prompt is handed no skill to name.
+test('--station-chef on a running agent whose agent profile takes no launch prompt names nothing to run in it', async () => {
+	const fixture = setup(true);
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({agent_profiles: {pi: {command: 'pi'}}, agent_profile: 'pi'}),
+	);
+	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
+
+	expect(await fixture.run({stationChef: true})).toContain(
+		'test-abc is a station chef. Its running agent takes up the flow at its next launch.\n',
+	);
+});
+
+// Nothing launches, so the prompt named is the one the running agent takes.
+test("--agent-profile not applied to a running station chef leaves the messages on its own agent's prompt", async () => {
+	const running = (config: Record<string, unknown> = {}) => {
+		const fixture = setup(true);
+		fs.writeFileSync(
+			path.join(fixture.main, '.pappardelle.local.yml'),
+			stringify({agent_profiles: {codex: {command: 'codex'}}, ...config}),
+		);
+		writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
+		return fixture;
+	};
+
+	const onClaude = running();
+	expect(
+		await onClaude.run({stationChef: true, agentProfile: 'codex'}),
+	).toContain(
+		'test-abc is a station chef. Its running agent takes up the flow at its next launch, or when /station-chef is run in it.',
+	);
+
+	const onCodex = running({agent_profile: 'codex'});
+	expect(
+		await onCodex.run({stationChef: true, agentProfile: 'claude'}),
+	).toContain(
+		'test-abc is a station chef. Its running agent takes up the flow at its next launch, or when $station-chef is run in it.',
+	);
+});
+
+// It was started on an earlier open and handed nothing by this one.
+test('a reopen whose agent is running says so, and names no command', async () => {
+	const fixture = setup();
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			initialization_command: 'address-issue',
+			agent_profiles: {codex: {command: 'codex'}},
+		}),
+	);
+	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
+
+	for (const agentProfile of [undefined, 'codex']) {
+		const stdout = await fixture.run({agentProfile});
+		expect(stdout).toMatch(/^Agent session already running: agent-/m);
+		expect(stdout).not.toContain('address-issue');
+	}
+
+	expect(await fixture.run({open: true})).toContain(
+		'opened with the agent (already running)',
+	);
+});
+
+test('--station-chef on a space whose agent this open starts says it is ready with the prompt', async () => {
+	const fixture = setup();
+	const started = path.join(fixture.home, 'agent-started');
+	writeScript(
+		path.join(fixture.bin, 'tmux'),
+		`[[ " $* " == *" has-session "* ]] || exit 0
+[[ ! -e ${JSON.stringify(started)} ]] || exit 0
+touch ${JSON.stringify(started)}
+exit 1`,
+	);
+
+	const stdout = await fixture.run({stationChef: true});
+	expect(stdout).toContain('Agent session ready with /station-chef.');
+	expect(stdout).not.toMatch(/is a station chef/);
 });
 
 test('an unknown --agent-profile stops idow before any setup', async () => {

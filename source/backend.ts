@@ -39,7 +39,7 @@ export type BackendChoice =
 	| {kind: 'invalid-config'; value: string}
 	| {kind: 'unreadable-config'; path: string; errors: string[]};
 
-/** What the config layers say of `backend:`, as `loadBackendSetting` reads them. */
+/** What the config layers say of `backend:`, as `backendSetting` reads them. */
 export type BackendSetting =
 	| {kind: 'named'; value: string}
 	| {kind: 'unnamed'}

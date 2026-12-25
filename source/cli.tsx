@@ -16,49 +16,56 @@ import {
 	type KeyPressResult,
 } from './agent-send.ts';
 import {keyName, parseAgentKeys} from './agent-keys.ts';
+import {agentRuns} from './agent-state.ts';
 import type {
 	LayoutSession,
 	SetupOutcome,
 	TerminalBackend,
 	TerminalRuntime,
 } from './backend-port.ts';
-import {createBackend, processBackendDeps, railToolsFor} from './backends.ts';
+import {
+	createBackend,
+	processBackendDeps,
+	railToolsFor,
+	readSettings,
+	type Settings,
+} from './backends.ts';
 import {layoutInputs} from './layout-plan.ts';
 import {listOpenSpaces} from './space-registry.ts';
 import {rendererOutput, type RendererOutput} from './renderer-output.ts';
 import {StatusReporter, statusReportWriter} from './status-report.ts';
 import {
-	configExists,
 	getDefaultHomeConfigDir,
-	getRepoRoot,
-	getMainRepoRoot,
-	getRepoName,
-	readConfig,
-	resolveBackend,
-	DEFAULT_TEAM_PREFIX,
+	configPathsOf,
 	checkAgentProfile,
 	unknownAgentProfileMessage,
-	loadProviderConfigs,
 	getBeadsPrefixes,
 	loadBeadsIssuePrefix,
 	getTeamPrefix,
 	getProfileTeamPrefix,
 } from './config.ts';
+import {createStore} from 'jotai/vanilla';
+import {formatConfigErrors} from './config-errors.ts';
 import {
-	formatConfigErrors,
-	ConfigNotFoundError,
-	ConfigValidationError,
-} from './config-errors.ts';
+	currentConfig,
+	configExists,
+	fileConfigSource,
+	openConfig,
+	providerSettings,
+	resolveBackend,
+	trackerName,
+	type ConfigRepository,
+} from './config-repository.ts';
 import {
 	captureStderr,
 	setStderrTerminalPassthrough,
 	createLogger,
+	errorLog,
 } from './logger.ts';
 
 // Capture stderr early so OpenTUI/React rendering errors go to the log file
 captureStderr();
 import {bootstrapRepo} from './repo-bootstrap.ts';
-import {createIssueTracker} from './providers/index.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
 import {isLinearIssueUrl, spaceKeyTyped} from './issue-utils.ts';
 import {cliSpaceKey} from './cli-space-key.ts';
@@ -69,7 +76,6 @@ import {
 	partnerTranscript,
 	recordPartnerIdentities,
 } from './partner-agents.ts';
-import {statusSocket} from './program-status-monitor.ts';
 import {
 	readCommitSha,
 	readInstalledVersion,
@@ -78,6 +84,8 @@ import {
 } from './update-check.ts';
 import {linkPr} from './link-pr.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import {readStateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {
 	defaultCloseCommandDeps,
@@ -87,18 +95,46 @@ import {
 import {
 	CLI_HELP,
 	CliUsageError,
+	PROMOTE_USAGE,
+	STATION_CHEF_USAGE,
+	flagsBeforeCommand,
 	parseCli,
 	parseSendArgs,
 	subcommandGate,
 	unexpectedSubcommandArgs,
 } from './cli-args.ts';
-import {callerFromEnv, recordSupervision} from './supervise-log.ts';
+import {
+	callerFromEnv,
+	callerLabel,
+	recordSupervision,
+} from './supervise-log.ts';
 import {isSuperviseVerb} from './supervise-args.ts';
+import type {NamedParent} from './station.ts';
 import {
 	confirmNewIssue,
+	decideOpen,
 	defaultConfirmNewIssueDeps,
+	idowOpenFlags,
+	markStationChef,
+	promoteSpace,
+	recordChildStart,
+	runGit,
 	runOpenSpaceCommand,
 } from './open-space-command.ts';
+import {
+	describeChildOpened,
+	describePromotion,
+	describePromotionRefusal,
+	describeStationChefMarkRefusal,
+	describeOpenRefusal,
+	describePartnerAsChild,
+	describeOrdinaryOpen,
+} from './supervise-format.ts';
+import {
+	DEFAULT_REPO_STATE_ROOT,
+	pidLockHeld,
+	wakeLockPath,
+} from './tui-marker.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
@@ -112,13 +148,39 @@ import {
 	mainIdentity,
 	spaceWorktreePath,
 } from './space-identity.ts';
-import {resolveTargetSpace} from './space-target.ts';
+import {NotInGitRepoError} from './config-errors.ts';
+import {
+	callerSpace,
+	mainRootOf,
+	readCheckout,
+	repoNameOf,
+	requireCheckout,
+	resolveTargetSpace,
+	type Checkout,
+	type CheckoutLookup,
+} from './space-target.ts';
 
 const SCRIPTS_DIR = scriptsDir;
 const REARM_SCHEDULES_DELAY_MS = 5000;
 
-async function resolveCliSpaceKey(rawKey: string): Promise<string> {
-	const load = await readConfig();
+/** Opens the process's config repository on first use. */
+type OpenConfig = () => Promise<ConfigRepository>;
+
+/** Resolves a space key as typed on the command line. */
+function cliSpaceKeyResolver(
+	repoConfig: OpenConfig,
+	beadsIssuePrefix: () => Promise<string | undefined>,
+): (rawKey: string) => Promise<string> {
+	return async rawKey =>
+		resolveCliSpaceKey(rawKey, repoConfig, beadsIssuePrefix);
+}
+
+async function resolveCliSpaceKey(
+	rawKey: string,
+	repoConfig: OpenConfig,
+	beadsIssuePrefix: () => Promise<string | undefined>,
+): Promise<string> {
+	const {load} = await currentConfig(repoConfig);
 	// A partner agent's name is its session key as typed.
 	const typed = spaceKeyTyped(rawKey);
 	if (load.kind === 'valid' && findPartnerAgent(load.config, typed))
@@ -126,8 +188,8 @@ async function resolveCliSpaceKey(rawKey: string): Promise<string> {
 	const resolved = await cliSpaceKey(
 		rawKey,
 		load,
-		createIssueTracker().name,
-		loadBeadsIssuePrefix,
+		trackerName(await currentConfig(repoConfig)),
+		beadsIssuePrefix,
 	);
 	if (resolved.kind === 'key') return resolved.key;
 	throw new CliExit(
@@ -140,60 +202,47 @@ function unusable(...lines: string[]): CliExit {
 	return new CliExit(lines.join('\n'), 1);
 }
 
+function notInRepo(): CliExit {
+	return unusable(
+		'\x1b[31mError: pappardelle must be run from within a git repository.\x1b[0m',
+		'\x1b[33mPlease navigate to a git repository and try again.\x1b[0m',
+	);
+}
+
 /** Ends the CLI with 1, saying why, unless the repo has a config Pappardelle can run on. */
-async function requireUsableConfig(): Promise<void> {
-	let repoRoot: string;
-	try {
-		repoRoot = getRepoRoot();
-	} catch {
+async function requireUsableConfig(
+	repoConfig: OpenConfig,
+	lookup: CheckoutLookup,
+): Promise<Checkout> {
+	if (lookup.kind !== 'checkout') throw notInRepo();
+
+	if (!configExists(await currentConfig(repoConfig))) {
 		throw unusable(
-			'\x1b[31mError: pappardelle must be run from within a git repository.\x1b[0m',
-			'\x1b[33mPlease navigate to a git repository and try again.\x1b[0m',
+			'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
+			'',
+			'\x1b[33mPappardelle requires a configuration file to operate.\x1b[0m',
+			'',
+			`Create .pappardelle.yml at: ${lookup.checkout.repoRoot}/.pappardelle.yml`,
+			`Or set machine-wide defaults in: ${getDefaultHomeConfigDir()}/.pappardelle.yml`,
+			'',
+			'See https://github.com/chardigio/pappardelle for the configuration schema.',
 		);
 	}
 
-	try {
-		if (!(await configExists())) {
-			throw unusable(
-				'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
-				'',
-				'\x1b[33mPappardelle requires a configuration file to operate.\x1b[0m',
-				'',
-				`Create .pappardelle.yml at: ${repoRoot}/.pappardelle.yml`,
-				`Or set machine-wide defaults in: ${getDefaultHomeConfigDir()}/.pappardelle.yml`,
-				'',
-				'See https://github.com/chardigio/pappardelle for the configuration schema.',
-			);
-		}
-	} catch (error) {
-		if (error instanceof ConfigNotFoundError) {
-			throw unusable(
-				'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
-				'',
-				`Create .pappardelle.yml at: ${error.repoRoot}/.pappardelle.yml`,
-				`Or set machine-wide defaults in: ${getDefaultHomeConfigDir()}/.pappardelle.yml`,
-			);
-		}
-
-		if (error instanceof ConfigValidationError) {
-			throw unusable(
-				`\x1b[31m${formatConfigErrors(error.errors)}\x1b[0m`,
-				'',
-				'Please fix the configuration and try again.',
-			);
-		}
-
-		throw unusable(error instanceof Error ? error.message : String(error));
-	}
+	return lookup.checkout;
 }
 
-async function readOptionalConfig() {
-	const load = await readConfig();
+async function readOptionalConfig(repoConfig: OpenConfig) {
+	const {load} = await currentConfig(repoConfig);
 	if (load.kind === 'invalid') {
 		console.error(formatConfigErrors(load.errors));
 	}
 
 	return load.kind === 'valid' ? load.config : null;
+}
+
+function spacesUnreadable(error: unknown): string {
+	return `Could not read the spaces: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 async function main(): Promise<number> {
@@ -223,26 +272,57 @@ async function main(): Promise<number> {
 
 	// Hooks and config resolve from the repo root the way they do in the TUI,
 	// which runs from the main checkout, not from the worktree being closed.
-	if (process.argv[2] === 'close') {
-		try {
-			process.chdir(getMainRepoRoot());
-		} catch {
-			// Outside a git repo; requireUsableConfig reports it.
-		}
+	let lookup = readCheckout(process.env);
+	// A partner's entry goes in the main checkout's files, the ones the TUI reads.
+	if (
+		(process.argv[2] === 'close' || process.argv[2] === 'partner') &&
+		lookup.kind !== 'not-in-a-repo'
+	) {
+		process.chdir(mainRootOf(lookup));
+		lookup = readCheckout(process.env);
 	}
+
+	const repoNameHere = () => {
+		const name = repoNameOf(lookup);
+		if (name === undefined) throw new NotInGitRepoError();
+		return name;
+	};
+
+	// One per process: the TUI's components read the config snapshot from it.
+	const store = createStore();
+	let openedConfig: Promise<ConfigRepository> | undefined;
+	const repoConfig: OpenConfig = async () => {
+		openedConfig ??= openConfig(
+			fileConfigSource({paths: configPathsOf(lookup)}),
+			store,
+		);
+		return openedConfig;
+	};
+	const beadsIssuePrefix = async () =>
+		lookup.kind === 'not-in-a-repo'
+			? undefined
+			: loadBeadsIssuePrefix(mainRootOf(lookup));
+	const resolveKey = cliSpaceKeyResolver(repoConfig, beadsIssuePrefix);
 
 	// Dispatched before parseCli so that `--field x` and `--field=x` both parse, and
 	// so that a mistyped verb exits instead of being read as a prompt.
 	if (process.argv[2] === 'space') {
 		const {runSpaceCommand, defaultSpaceCommandDeps} =
 			await import('./space-command.ts');
-		await prepareStateDb();
+		const settings = await readSettings(process.env);
+		await prepareStateDb({settings: settings.state});
 		return runSpaceCommand(
 			process.argv.slice(3),
 			defaultSpaceCommandDeps({
-				resolveKey: resolveCliSpaceKey,
+				settings,
+				checkout: lookup,
+				env: process.env,
+				resolveKey,
 				backendName: async () =>
-					chosenBackendName(await resolveBackend(process.env)),
+					chosenBackendName(
+						resolveBackend(process.env, await currentConfig(repoConfig)),
+					),
+				config: repoConfig,
 			}),
 		);
 	}
@@ -253,8 +333,53 @@ async function main(): Promise<number> {
 			await import('./agent-profile-command.ts');
 		return runAgentProfileCommand(
 			process.argv.slice(3),
-			defaultAgentProfileCommandDeps(),
+			defaultAgentProfileCommandDeps(repoConfig),
 		);
+	}
+
+	// Dispatched before parseCli for the same reasons as `space`, and with no
+	// backend: none of them reaches a space.
+	if (process.argv[2] === 'config') {
+		const {runConfigCommand} = await import('./config-check-command.ts');
+		return runConfigCommand(process.argv.slice(3), {
+			snapshot: async () => currentConfig(repoConfig),
+			out: text => console.log(text),
+			err: text => console.error(text),
+		});
+	}
+
+	if (process.argv[2] === 'partner') {
+		if (lookup.kind === 'not-in-a-repo') throw notInRepo();
+		const [{runPartnerCommand}, {writeConfigFilesAtomically}] =
+			await Promise.all([
+				import('./partner-command.ts'),
+				import('./config-write.ts'),
+			]);
+		return runPartnerCommand(process.argv.slice(3), {
+			async read() {
+				const repository = await repoConfig();
+				return repository.refresh();
+			},
+			mainRoot: mainRootOf(lookup),
+			write: writeConfigFilesAtomically,
+			async dryRun(partner, automation, forMs) {
+				const {dryRunAutomation} = await import('./partner-dry-run.ts');
+				return dryRunAutomation(partner, automation, {
+					repoName: repoNameHere(),
+					mainRoot: mainRootOf(lookup),
+					env: process.env,
+					forMs,
+					onStop(listener) {
+						for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const)
+							process.on(signal, listener);
+					},
+					out: text => console.log(text),
+					err: text => console.error(text),
+				});
+			},
+			out: text => console.log(text),
+			err: text => console.error(text),
+		});
 	}
 
 	// Dispatched before parseCli, which would read the wrapped command's flags
@@ -262,50 +387,65 @@ async function main(): Promise<number> {
 	if (process.argv[2] === 'companion') {
 		const companionArgv = process.argv.slice(3);
 		const {runCompanionCommand} = await import('./companion-command.ts');
-		let companionDaos: StateDaos | undefined;
+		let bootstrapped: Awaited<ReturnType<typeof bootstrapRepo>> | undefined;
 		const bootstrap = async () => {
-			if (!companionDaos) {
-				const {daos} = await bootstrapRepo();
-				companionDaos = daos;
-			}
-
-			return companionDaos;
+			bootstrapped ??= await bootstrapRepo(
+				await repoConfig(),
+				requireCheckout(lookup),
+			);
+			return bootstrapped;
 		};
 
 		return runCompanionCommand(companionArgv, {
 			async resolveSpace(flag) {
-				await requireUsableConfig();
+				await requireUsableConfig(repoConfig, lookup);
 				await bootstrap();
 				return resolveTargetSpace({
 					flag,
 					env: process.env,
-					resolve: resolveCliSpaceKey,
+					resolve: resolveKey,
 				});
 			},
 			async runtime() {
-				const name = chosenBackendName(await resolveBackend(process.env));
+				const name = chosenBackendName(
+					resolveBackend(process.env, await currentConfig(repoConfig)),
+				);
+				const {daos, settings} = await bootstrap();
 				const backend = createBackend(
 					name,
-					await processBackendDeps(await bootstrap()),
+					await processBackendDeps(daos, {
+						settings,
+						config: await repoConfig(),
+						checkout: requireCheckout(lookup),
+					}),
 				);
 				return {
-					repo: getRepoName(),
+					repo: requireCheckout(lookup).repoName,
 					backend: name,
 					panes: backend.runtime.companionPanes,
 					companionWidth: backend.layout.companionWidth,
 				};
 			},
-			daos: bootstrap,
+			async daos() {
+				const {daos} = await bootstrap();
+				return daos;
+			},
 		});
 	}
 
-	const backendChoice = await resolveBackend(process.env);
+	const backendChoice = resolveBackend(
+		process.env,
+		await currentConfig(repoConfig),
+	);
 
 	// Dispatched before parseCli for the same reason as `companion`: their flags
 	// (--keys, --message) would otherwise be read as Pappardelle's own.
 	if (isSuperviseVerb(process.argv[2])) {
-		await requireUsableConfig();
-		const {daos} = await bootstrapRepo();
+		const checkout = await requireUsableConfig(repoConfig, lookup);
+		const {settings, daos, providers} = await bootstrapRepo(
+			await repoConfig(),
+			checkout,
+		);
 		const [{runSuperviseCommand}, {defaultSuperviseDeps}] = await Promise.all([
 			import('./supervise-command.ts'),
 			import('./supervise-runtime.ts'),
@@ -313,7 +453,15 @@ async function main(): Promise<number> {
 		const superviseBackend = chosenBackendName(backendChoice);
 		return runSuperviseCommand(
 			process.argv.slice(2),
-			await defaultSuperviseDeps(resolveCliSpaceKey, superviseBackend, daos),
+			await defaultSuperviseDeps(
+				resolveKey,
+				superviseBackend,
+				daos,
+				await repoConfig(),
+				checkout,
+				providers.tracker,
+				settings,
+			),
 		);
 	}
 
@@ -351,6 +499,12 @@ async function main(): Promise<number> {
 		return 2;
 	}
 
+	const misplacedFlags = flagsBeforeCommand(process.argv.slice(2), cli.input);
+	if (misplacedFlags !== null) {
+		console.error(misplacedFlags);
+		return 2;
+	}
+
 	if (
 		cli.flags.profile !== undefined &&
 		(!cli.flags.profile.trim() || cli.input.length === 0)
@@ -371,6 +525,22 @@ async function main(): Promise<number> {
 		return 1;
 	}
 
+	// A child space opens an issue that is already a child of its parent's in the
+	// tracker, so there has to be one to check.
+	const parentNeedsIssueKey =
+		'--parent needs an issue key: pappardelle --parent <space-key> <issue-key>. Only a partner agent takes a description';
+	if (cli.flags.parent?.trim() === '') {
+		console.error(
+			'--parent needs a space key: pappardelle --parent <space-key> <issue-key>',
+		);
+		return 2;
+	}
+
+	if (cli.flags.parent !== undefined && cli.input.length === 0) {
+		console.error(parentNeedsIssueKey);
+		return 2;
+	}
+
 	if (cli.flags.resume && cli.input.length === 0) {
 		console.error('Usage: pappardelle --resume <prompt or issue-key>');
 		return 1;
@@ -383,6 +553,7 @@ async function main(): Promise<number> {
 	// Dispatched before requireUsableConfig so these work from any directory, not just a
 	// repo with a .pappardelle.yml.
 	if (cli.input.length === 1 && cli.input[0] === 'update') {
+		const settings = await readSettings(process.env);
 		return runUpdateCommand(
 			{restartTuis: cli.flags.restartTuis},
 			await defaultUpdateCommandDeps(
@@ -392,10 +563,15 @@ async function main(): Promise<number> {
 							kind: 'chosen',
 							backend: {
 								name: backendChoice.name,
-								railTools: railToolsFor(backendChoice.name),
+								railTools: railToolsFor(
+									backendChoice.name,
+									repoNameHere,
+									settings,
+								),
 							},
 						}
 					: {kind: 'invalid', message: invalidBackendMessage(backendChoice)},
+				settings.state,
 			),
 		);
 	}
@@ -404,21 +580,39 @@ async function main(): Promise<number> {
 
 	/** The backend this process drives, reaching the spaces `daos` stores. */
 	async function terminalBackend(
-		daos: StateDaos,
-		options: Parameters<typeof processBackendDeps>[1] = {},
+		{settings, daos}: {settings: Settings; daos: StateDaos},
+		options: {rail?: boolean} = {},
 	): Promise<TerminalBackend> {
-		return createBackend(backendName, await processBackendDeps(daos, options));
+		return createBackend(
+			backendName,
+			await processBackendDeps(daos, {
+				...options,
+				settings,
+				config: await repoConfig(),
+				checkout: requireCheckout(lookup),
+			}),
+		);
 	}
 
 	// The detached half of a self-close. Its cwd is the main repo root and its key
 	// is already resolved, and the worktree it was asked from may be gone.
 	if (cli.input[0] === 'close' && cli.flags.teardownOnly) {
 		if (cli.input.length !== 2) return 1;
-		const {daos} = await bootstrapRepo();
-		const {runtime} = await terminalBackend(daos);
+		const checkout = requireCheckout(lookup);
+		const {settings, daos, issues} = await bootstrapRepo(
+			await repoConfig(),
+			checkout,
+		);
+		const {runtime} = await terminalBackend({settings, daos});
 		return runCloseTeardown(
 			cli.input[1]!,
-			defaultCloseCommandDeps(daos, runtime),
+			defaultCloseCommandDeps(
+				daos,
+				runtime,
+				await repoConfig(),
+				issues,
+				checkout,
+			),
 		);
 	}
 
@@ -429,13 +623,14 @@ async function main(): Promise<number> {
 	}
 
 	if (isRestart && cli.flags.hard) {
-		const tools = railToolsFor(backendName);
+		const settings = await readSettings(process.env);
+		const tools = railToolsFor(backendName, repoNameHere, settings);
 		if (!tools?.hardRestart) {
 			console.log(railNotSupported('pappardelle restart --hard', backendName));
 			return 1;
 		}
 
-		await prepareStateDb();
+		await prepareStateDb({settings: settings.state});
 		const res = await tools.hardRestart(cli.flags.yes ?? false);
 		if (res.kind === 'failed') {
 			console.error(res.reason);
@@ -451,23 +646,26 @@ async function main(): Promise<number> {
 				throw new Error(
 					'Usage: pappardelle link-pr <url> [--workspace <workspace-root>]',
 				);
-			const providers = await loadProviderConfigs();
+			const providers = providerSettings(await currentConfig(repoConfig));
 			// A GitLab host from a layer that failed to parse would link the wrong MR.
 			if (providers.layerErrors.length > 0)
 				throw new Error(formatConfigErrors(providers.layerErrors));
-			await prepareStateDb();
-			const result = await linkPr(
-				cli.input[1]!,
-				process.cwd(),
-				cli.flags.workspace ? path.resolve(cli.flags.workspace) : getRepoRoot(),
-				{
-					daosFor: repo => createStateDaos({repo}),
-					gitlabHost: providers.vcs_host?.host,
-				},
-			);
+			const settings = readStateSettings(process.env);
+			await prepareStateDb({settings});
+			const workspace = cli.flags.workspace
+				? path.resolve(cli.flags.workspace)
+				: requireCheckout(lookup).repoRoot;
+			const result = await linkPr(cli.input[1]!, process.cwd(), workspace, {
+				daosFor: repo => createStateDaos({settings, repo}),
+				gitlabHost: providers.vcs_host?.host,
+			});
 			console.log(
 				`Linked ${result.link.url} (${result.link.remoteBranch}) to ${result.issueKey}`,
 			);
+			if (!result.inOpenSpace)
+				console.log(
+					`No open space holds ${workspace}, so no row shows this link. From a repository nested in a space, pass --workspace <the space's worktree>`,
+				);
 		} catch (error) {
 			console.error(error instanceof Error ? error.message : String(error));
 			return 1;
@@ -481,11 +679,15 @@ async function main(): Promise<number> {
 		createLogger('cli').info('Pappardelle starting');
 	}
 	const configurationDone = startupTrace.current?.begin('configuration');
-	await requireUsableConfig();
+	const checkout = await requireUsableConfig(repoConfig, lookup);
 	configurationDone?.();
 
 	const bootstrapDone = startupTrace.current?.begin('repo-bootstrap');
-	const {repoName, daos} = await bootstrapRepo();
+	const {settings, daos, providers, issues} = await bootstrapRepo(
+		await repoConfig(),
+		checkout,
+	);
+	const {repoName, repoRoot, mainRoot} = checkout;
 	bootstrapDone?.();
 
 	// Logged once, so a bug report says which pane backend was in play.
@@ -494,7 +696,7 @@ async function main(): Promise<number> {
 	}
 
 	if (isRestart) {
-		return restartRail(await terminalBackend(daos), line => {
+		return restartRail(await terminalBackend({settings, daos}), line => {
 			console.log(line);
 		});
 	}
@@ -545,8 +747,8 @@ async function main(): Promise<number> {
 			return 2;
 		}
 
-		const issueKey = await resolveCliSpaceKey(rawKey);
-		const backend = await terminalBackend(daos);
+		const issueKey = await resolveKey(rawKey);
+		const backend = await terminalBackend({settings, daos});
 		const space = {repo: repoName, key: issueKey};
 		const pressed =
 			keys.length > 0
@@ -555,8 +757,8 @@ async function main(): Promise<number> {
 		const result =
 			pressed ?? (await submitPrompt(backend.runtime, space, text, {force}));
 		await recordSupervision(
-			getRepoName(),
-			callerFromEnv(process.env),
+			repoName,
+			callerLabel(callerFromEnv(process.env)),
 			{
 				action: 'send',
 				key: issueKey,
@@ -577,6 +779,74 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
+	if (cli.input[0] === 'station-chef' || cli.input[0] === 'promote') {
+		const [verb, rawKey] = cli.input;
+		if (cli.input.length > 2) {
+			console.error(
+				`Usage: ${verb === 'promote' ? PROMOTE_USAGE : STATION_CHEF_USAGE}`,
+			);
+			return 2;
+		}
+
+		const own = await callerSpace({
+			env: process.env,
+			cwd: process.cwd(),
+			checkout: lookup,
+			identities: () => daos.spaceIdentities,
+		});
+		const key =
+			rawKey !== undefined
+				? await resolveKey(rawKey)
+				: own.kind === 'none'
+					? undefined
+					: own.key;
+		if (key === undefined) {
+			console.error('Not in a Pappardelle space; pass a KEY');
+			return 2;
+		}
+
+		const caller = callerFromEnv(process.env);
+		if (verb === 'promote') {
+			const promoted = await promoteSpace(caller, key, {
+				daos,
+				tracker: providers.tracker,
+			});
+			if (promoted.kind === 'promoted') {
+				console.log(describePromotion(promoted, key));
+				if (
+					promoted.stationChef === 'marked' &&
+					(caller.kind !== 'space' || caller.key !== key)
+				)
+					console.log(
+						`Message ${key} to run /station-chef, so its agent takes the station on now`,
+					);
+				return 0;
+			}
+
+			console.error(
+				promoted.kind === 'refused'
+					? describePromotionRefusal(promoted.reason, key)
+					: spacesUnreadable(promoted.error),
+			);
+			return 1;
+		}
+
+		const mark = await markStationChef(caller, key, {daos});
+		if (mark.kind === 'marked' || mark.kind === 'already') {
+			console.log(
+				`${key} is ${mark.kind === 'marked' ? 'now' : 'already'} a station chef`,
+			);
+			return 0;
+		}
+
+		console.error(
+			mark.kind === 'refused'
+				? describeStationChefMarkRefusal(mark.reason, key)
+				: spacesUnreadable(mark.error),
+		);
+		return 1;
+	}
+
 	if (cli.input[0] === 'close') {
 		const rawKey = cli.input[1];
 		if (!rawKey || cli.input.length !== 2) {
@@ -584,20 +854,28 @@ async function main(): Promise<number> {
 			return 1;
 		}
 
-		const issueKey = await resolveCliSpaceKey(rawKey);
-		const {runtime} = await terminalBackend(daos);
+		const issueKey = await resolveKey(rawKey);
+		const {runtime} = await terminalBackend({settings, daos});
 		return runCloseCommand(
 			{key: issueKey, yes: cli.flags.yes ?? false},
-			defaultCloseCommandDeps(daos, runtime),
+			defaultCloseCommandDeps(
+				daos,
+				runtime,
+				await repoConfig(),
+				issues,
+				checkout,
+			),
 		);
 	}
 
 	if (cli.input[0] === 'spaces') {
 		const {runSpacesCommand} = await import('./spaces-command.ts');
-		const {runtime, tmuxDetails} = await terminalBackend(daos);
+		const {runtime, tmuxDetails} = await terminalBackend({settings, daos});
 		return runSpacesCommand({
+			issues,
 			repoName,
 			registry: daos.registry,
+			spaceParents: daos.spaceParents,
 			spaceIdentities: daos.spaceIdentities,
 			claudeStatus: daos.claudeStatus,
 			runtime,
@@ -605,7 +883,7 @@ async function main(): Promise<number> {
 			spaceState: daos.spaceState,
 			issueMeta: daos.issueMeta,
 			agentSessions: daos.agentSessions,
-			config: await readOptionalConfig(),
+			config: await readOptionalConfig(repoConfig),
 			home: homedir(),
 			json: cli.flags.json ?? false,
 			out: text => console.log(text),
@@ -619,9 +897,9 @@ async function main(): Promise<number> {
 			return 1;
 		}
 
-		const issueKey = await resolveCliSpaceKey(rawKey);
+		const issueKey = await resolveKey(rawKey);
 		const {runReadCommand} = await import('./read-command.ts');
-		const config = await readOptionalConfig();
+		const config = await readOptionalConfig(repoConfig);
 		const partnerHook = findPartnerAgent(config, issueKey)
 			? await daos.claudeStatus.readState(
 					await daos.claudeStatus.readableKey(repoName, issueKey),
@@ -629,7 +907,7 @@ async function main(): Promise<number> {
 			: undefined;
 		return runReadCommand({
 			issueKey,
-			worktree: await getWorktreePath(issueKey),
+			worktree: await getWorktreePath(daos.spaceIdentities, issueKey),
 			spaceState: daos.spaceState,
 			agentSessions: daos.agentSessions,
 			config,
@@ -653,7 +931,7 @@ async function main(): Promise<number> {
 		const prompt = cli.input.join(' ');
 
 		// Normalize issue identifiers (supports bare numbers like '400')
-		const load = await readConfig();
+		const {load} = await currentConfig(repoConfig);
 		if (load.kind === 'invalid') {
 			console.error(formatConfigErrors(load.errors));
 			return 1;
@@ -683,15 +961,19 @@ async function main(): Promise<number> {
 				? findPartnerAgent(config, spaceKeyTyped(prompt))
 				: undefined;
 		if (partner && load.kind === 'valid') {
+			if (cli.flags.parent !== undefined) {
+				console.error(describePartnerAsChild(partner.name));
+				return 1;
+			}
+
 			const {runOpenPartnerCommand} = await import('./open-partner-command.ts');
 			const {
 				ensuredRunning,
-				mainRepoRootIfKnown,
 				resolveSpaceLaunch,
 				spaceStartPolicies,
 				storedLaunchOf,
 			} = await import('./agent-launch.ts');
-			const {runtime} = await terminalBackend(daos);
+			const {runtime} = await terminalBackend({settings, daos});
 			const space = {repo: repoName, key: partner.name};
 			return runOpenPartnerCommand(
 				partner,
@@ -699,14 +981,13 @@ async function main(): Promise<number> {
 				{
 					async running() {
 						const lookup = await runtime.agentFacts(space);
-						return lookup.kind === 'agent' && !lookup.facts.exited;
+						return lookup.kind === 'agent' && agentRuns(lookup.facts);
 					},
 					async start(fresh) {
-						const mainRoot = getMainRepoRoot();
 						await recordPartnerIdentities(daos.spaceIdentities, load.config, {
 							repo: repoName,
 							mainRoot,
-							socket: statusSocket(process.env),
+							socket: settings.state.innerSocket,
 						});
 						const stored = storedLaunchOf(partner.name, daos);
 						const policies = spaceStartPolicies(
@@ -721,20 +1002,27 @@ async function main(): Promise<number> {
 							mainRoot,
 							{
 								backend: backendName,
-								mainRepoRoot: mainRepoRootIfKnown,
-								worktreePath: getWorktreePath,
+								mainRepoRoot: () => mainRoot,
+								worktreePath: async key =>
+									getWorktreePath(daos.spaceIdentities, key),
+								stateDb: daos.dbPath,
 								states: daos.spaceState,
 							},
 						);
 						return ensuredRunning(
-							await runtime.ensureAgent(space, policies.agent),
+							await runtime.ensureAgent(
+								space,
+								policies.agent.kind === 'start'
+									? {...policies.agent, relaunch: true}
+									: policies.agent,
+							),
 						);
 					},
 					async waitForAgent(since) {
 						return waitForAgentStart({
 							claudeStatus: daos.claudeStatus,
 							statusKey: hookStatusKey(repoName, partner.name),
-							worktree: getMainRepoRoot(),
+							worktree: mainRoot,
 							since,
 							timeoutMs: 60_000,
 							agentFacts: async () => runtime.agentFacts(space),
@@ -747,7 +1035,7 @@ async function main(): Promise<number> {
 			);
 		}
 
-		let teamPrefix = config ? getTeamPrefix(config) : DEFAULT_TEAM_PREFIX;
+		let teamPrefix = getTeamPrefix(config);
 		const profile = cli.flags.profile
 			? config?.profiles[cli.flags.profile]
 			: undefined;
@@ -755,10 +1043,25 @@ async function main(): Promise<number> {
 		const normalizedIssueKey = normalizeIssueIdentifier(
 			prompt,
 			teamPrefix,
-			createIssueTracker().name,
-			config ? getBeadsPrefixes(config, await loadBeadsIssuePrefix()) : [],
+			providers.tracker.name,
+			config ? getBeadsPrefixes(config, await beadsIssuePrefix()) : [],
 		);
 		const finalPrompt = normalizedIssueKey ?? prompt;
+
+		const parentKey =
+			cli.flags.parent === undefined
+				? null
+				: await resolveKey(cli.flags.parent);
+		const partnerParent =
+			parentKey !== null && findPartnerAgent(config, parentKey)
+				? ({key: parentKey, kind: 'partner'} as const)
+				: null;
+		// A partner agent has no issue for the child's to be under, so it alone
+		// takes a description.
+		if (parentKey !== null && !partnerParent && normalizedIssueKey === null) {
+			console.error(parentNeedsIssueKey);
+			return 2;
+		}
 
 		if (normalizedIssueKey === null && !isLinearIssueUrl(prompt)) {
 			const outcome = await confirmNewIssue(
@@ -770,6 +1073,42 @@ async function main(): Promise<number> {
 			if (outcome === 'cancelled') return 0;
 		}
 
+		const caller = callerFromEnv(process.env);
+		const parent: NamedParent | null =
+			partnerParent ??
+			(parentKey === null ? null : {key: parentKey, kind: 'space'});
+		const decision = await decideOpen(
+			{
+				opener: caller,
+				...(normalizedIssueKey === null
+					? {issueKey: null, parent: partnerParent}
+					: {issueKey: normalizedIssueKey, parent}),
+				stationChef: cli.flags.stationChef === true,
+				sousChefEnabled: config?.sous_chef?.enabled === true,
+			},
+			{
+				daos,
+				tracker: {
+					// A slow tracker CLI holds the open up here, before anything
+					// else is printed.
+					async getIssueLineage(key) {
+						console.log(`Reading ${key} from the tracker…`);
+						return providers.tracker.getIssueLineage(key);
+					},
+				},
+				git: runGit,
+			},
+		);
+		if (decision.kind === 'unreadable') {
+			console.error(spacesUnreadable(decision.error));
+			return 1;
+		}
+
+		if (decision.kind === 'refused') {
+			console.error(describeOpenRefusal(decision.reason, normalizedIssueKey));
+			return 1;
+		}
+
 		console.log(`Starting new session with: "${finalPrompt}"`);
 
 		// A space reopened by key resumes its conversation. Its worktree may have
@@ -779,7 +1118,7 @@ async function main(): Promise<number> {
 			const found = spaceWorktreePath(
 				daos.spaceIdentities,
 				homedir(),
-				getRepoName(),
+				repoName,
 				key,
 			);
 			return found.kind === 'path' && pathExists(found.path);
@@ -791,20 +1130,32 @@ async function main(): Promise<number> {
 			issueKey: normalizedIssueKey,
 			profileName: cli.flags.profile,
 			agentProfileName: agentProfile,
+			...idowOpenFlags(decision),
 			resume: cli.flags.resume ?? (await worktreeOnDisk(normalizedIssueKey)),
-			cwd: getRepoRoot(),
-			env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backendName),
+			cwd: repoRoot,
+			env: buildSpawnEnv(repoRoot, mainRoot, backendName),
 			registry: daos.registry,
+			async onStarted(idowPid) {
+				if (normalizedIssueKey === null) return;
+				await recordChildStart(
+					decision,
+					{key: normalizedIssueKey, idowPid},
+					daos.registry,
+				);
+			},
 			highlight: cli.flags.select ? daos.highlight : undefined,
 			waitForAgent: cli.flags.wait
 				? async (issueKey, since) => {
-						const worktree = await getWorktreePath(issueKey);
-						const {runtime} = await terminalBackend(daos);
+						const worktree = await getWorktreePath(
+							daos.spaceIdentities,
+							issueKey,
+						);
+						const {runtime} = await terminalBackend({settings, daos});
 						return (
 							worktree !== null &&
 							waitForAgentStart({
 								claudeStatus: daos.claudeStatus,
-								statusKey: hookStatusKey(getRepoName(), issueKey),
+								statusKey: hookStatusKey(repoName, issueKey),
 								worktree,
 								since,
 								timeoutMs: 60_000,
@@ -818,12 +1169,35 @@ async function main(): Promise<number> {
 					}
 				: undefined,
 		});
+		const notice =
+			status === 0 && decision.kind === 'ordinary'
+				? describeOrdinaryOpen(decision.why, finalPrompt)
+				: null;
+		if (notice) console.log(notice.detail);
+
+		// The opener is told what it took on by naming the parent. A recorded
+		// child opened with none named puts nothing new on anyone.
+		if (
+			status === 0 &&
+			parent !== null &&
+			(decision.kind === 'child' || decision.kind === 'child-to-file')
+		) {
+			console.log(
+				describeChildOpened({
+					parent: parent.key,
+					child: decision.kind === 'child' ? finalPrompt : null,
+					parentWoken: await pidLockHeld(
+						wakeLockPath(DEFAULT_REPO_STATE_ROOT, repoName, parent.key),
+					),
+				}),
+			);
+		}
 
 		return status;
 	}
 
 	// The rail starts the status monitors of the agents it lists.
-	const backend = await terminalBackend(daos, {rail: true});
+	const backend = await terminalBackend({settings, daos}, {rail: true});
 
 	/**
 	 * Asks the terminal Pappardelle runs in (Rex, say) to start it again in this
@@ -882,8 +1256,8 @@ async function main(): Promise<number> {
 			.moveMain(
 				mainIdentity({
 					repo: repoName,
-					mainRoot: getMainRepoRoot(),
-					env: process.env,
+					mainRoot,
+					socket: settings.state.innerSocket,
 				}),
 			)
 			.catch((error: unknown) => {
@@ -893,12 +1267,12 @@ async function main(): Promise<number> {
 				);
 			});
 		// Partner agents have no idow run to record theirs.
-		const partnerLoad = await readConfig();
+		const {load: partnerLoad} = await currentConfig(repoConfig);
 		if (partnerLoad.kind === 'valid') {
 			await recordPartnerIdentities(daos.spaceIdentities, partnerLoad.config, {
 				repo: repoName,
-				mainRoot: getMainRepoRoot(),
-				socket: statusSocket(process.env),
+				mainRoot,
+				socket: settings.state.innerSocket,
 			}).catch((error: unknown) => {
 				log.warn(
 					"Could not record the partner agents' identities",
@@ -964,13 +1338,25 @@ async function main(): Promise<number> {
 			return;
 		}
 
+		const stations = readStations(daos);
+		const named = daos.spaceIdentities.list();
+		if (stations.kind === 'unreadable' || named.kind === 'unreadable') {
+			reapingDone?.();
+			log.warn(
+				'Skipped the reap: the space parents or names could not be read',
+			);
+			return;
+		}
+
 		// Partner agents are not in the registry; a broken config keeps only the
-		// registered spaces.
+		// registered spaces and the partners that still have children.
 		const reaped = await runtime.reap(
 			repoName,
 			keptSessionKeys(
 				owned.keys,
 				partnerLoad.kind === 'valid' ? partnerLoad.config : null,
+				stations.stations,
+				new Set(named.identities.map(identity => identity.key)),
 			),
 		);
 		reapingDone?.();
@@ -995,7 +1381,7 @@ async function main(): Promise<number> {
 	}
 
 	// From here this process renders the TUI. The CLI verbs above exit first.
-	void loadBeadsIssuePrefix();
+	void beadsIssuePrefix();
 	daos.deferCheckpoints();
 	daos.allowStatusDaemonStart();
 	const initialWorkspaces = startWorkspaceReads();
@@ -1004,7 +1390,7 @@ async function main(): Promise<number> {
 	let layoutSetup: Promise<SetupOutcome> | undefined;
 	if (cli.flags.layout) {
 		await maintainSpaces(backend.runtime);
-		const load = await readConfig();
+		const {load} = await currentConfig(repoConfig);
 		layoutSetup = backend.layout.setup(
 			layoutInputs(
 				load.kind === 'valid' ? load.config : null,
@@ -1071,9 +1457,9 @@ async function main(): Promise<number> {
 	// The rail's first frame already shows what the config sets, and an offer to
 	// rewrite it comes before anything the user can open.
 	const {planConfigMigrations} = await import('./config-migration.ts');
-	// One read after the other: a config layer that is a FIFO answers one read.
-	const startupConfig = await readConfig();
-	const startupMigrationPlan = await planConfigMigrations();
+	const tuiConfig = await repoConfig();
+	tuiConfig.watch();
+	const startupMigrationPlan = planConfigMigrations(tuiConfig.current().layers);
 
 	// OpenTUI owns terminal modes and restores them during renderer teardown.
 	setStderrTerminalPassthrough(false);
@@ -1098,7 +1484,7 @@ async function main(): Promise<number> {
 		// workspace attaches would hold that up.
 		setTimeout(() => {
 			void import('./supervise-runtime.ts').then(async ({rearmSchedules}) => {
-				await rearmSchedules(daos.schedules, backend);
+				await rearmSchedules(daos.schedules, backend, checkout);
 			});
 		}, REARM_SCHEDULES_DELAY_MS).unref();
 	}
@@ -1121,27 +1507,36 @@ async function main(): Promise<number> {
 			{...metadata}
 			updateCheckPromise={updateCheckPromise}
 			initialWorkspaces={initialWorkspaces}
-			startupConfig={startupConfig}
 			startupMigrationPlan={startupMigrationPlan}
 			firstRailPaint={firstRailPaint.promise}
 			onFirstRailPaint={firstRailPaint.resolve}
 			statusReporter={statusReporter}
 		/>
 	);
-	const {renderer, rerender} = await renderTui(
-		app(),
-		{exitOnCtrlC: false, exitSignals: rendererExitSignals},
-		renderer => {
+	const {renderer, rerender} = await renderTui(app(), {
+		renderer: {exitOnCtrlC: false, exitSignals: rendererExitSignals},
+		services: {
+			store,
+			config: tuiConfig,
+			checkout,
+			providers,
+			issues,
+			settings,
+			errors: errorLog,
+			popups: {host: layout?.popup ?? null, shown: new Set()},
+		},
+		onFailedViewClose(renderer) {
 			void quitTui(renderer, layout, statusReporter);
 		},
-		firstRailPaint.promise,
-	);
+		ready: firstRailPaint.promise,
+	});
 	statusOutput.current = rendererOutput(renderer);
 	rendererDone?.();
 
 	layout?.routeDrops(renderer);
 
 	await tuiClosed(renderer);
+	tuiConfig.close();
 	return 0;
 }
 

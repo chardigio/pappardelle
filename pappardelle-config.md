@@ -26,6 +26,12 @@ Config is assembled from up to three files, deep-merged lowest → highest prior
 
 Later layers override earlier ones key by key, so a home config setting `initialization_command` still applies in a repo whose `.pappardelle.yml` never mentions it. Only the conflicting keys are replaced — `keybindings` are smart-merged rather than wholesale replaced.
 
+A running TUI picks up an edit to any layer without a restart, and the rail says `Config reloaded`. Some settings are read only when something starts:
+
+- An agent's launch (profile, model, flags, env) applies at its next start
+- An agent's MCP instructions are built when its session starts
+- `backend:` and the tracker and VCS host settings apply when the TUI next starts
+
 ## Configuration Schema
 
 ```yaml
@@ -436,13 +442,15 @@ Please fix the configuration and try again.
 
 When more than one config file exists, an error that comes from a single file names it, as in `.pappardelle.local.yml: agent_profiles.opus.model: must be a string`.
 
+`pappardelle config check` prints these errors without starting anything. When one file can't be read or parsed, it still checks the others, and marks each error `(checked without <file>)`, since that file may settle it. It also lists the keys Pappardelle doesn't know. They don't make the config invalid, since Pappardelle ignores them, but they are usually misspelled: fix them.
+
 A config that fails validation, fails to parse, has a layer whose top level isn't a map or can't be read is invalid, never treated as a missing one, so nothing falls back to the built-in defaults in its place:
 
-- The TUI still starts, and the rail shows `.pappardelle.yml is invalid: …` until the file loads. The exception is a layer that can't be read or parsed, or whose top level isn't a map, when no readable layer names `backend:` and `PAPPARDELLE_BACKEND` is unset: the broken file may be the one naming the backend, so the TUI and the verbs that need a backend exit 2 with `The backend is unknown: …` rather than start spaces on the wrong one. Fix the file, or set `PAPPARDELLE_BACKEND`, to get past it. Settings read once at startup (keybindings, watchlists, `auto_remove_when_done`, rail layout) stay off until Pappardelle restarts, and the rail says so when the file loads
+- The TUI still starts, and the rail shows `.pappardelle.yml is invalid: …` until the file loads. The exception is a layer that can't be read or parsed, or whose top level isn't a map, when no readable layer names `backend:` and `PAPPARDELLE_BACKEND` is unset: the broken file may be the one naming the backend, so the TUI and the verbs that need a backend exit 2 with `The backend is unknown: …` rather than start spaces on the wrong one. Fix the file, or set `PAPPARDELLE_BACKEND`, to get past it. An edit that breaks a file the TUI already loaded keeps the rail on the last config that loaded; one the TUI started on leaves keybindings, watchlists and rail settings off until the file loads. Either way, fixing the file brings everything back with no restart
 - Spaces aren't created or opened: the new-space dialog shows the errors, `idow` and `pappardelle <prompt>` exit with them, and keybinding commands don't run
 - A dead agent or companion session isn't restarted with the wrong command; the rail names the space
 - Closing a space skips its `pre_workspace_deinit` commands and says so; when the config breaks while the TUI runs, `auto_remove_when_done` and watchlists wait until it loads
-- Agents' MCP tools are off, and the server's instructions name the errors
+- Agents' MCP tools are off, and the server's instructions name the errors. An MCP server, the supervisor wake loop, its approval rules and message delivery that started on a good config keep the last config that loaded
 - `pappardelle <verb> <number>` can't expand a bare number without `team_prefix`; a full issue key still works
 
 ### Profile Not Found
@@ -488,6 +496,7 @@ interface PappardelleConfig {
 	};
 	list_view?: {
 		layout?: 'single_line' | 'two_line'; // TUI list row layout. Default: two_line for beads, single_line otherwise.
+		primary?: 'key' | 'title'; // Which leads a two_line row in the status color. Default: key.
 		group_by?: 'status'; // Group the rail by issue status. See "Status Groups".
 		groups?: Array<{
 			name: string;
@@ -900,9 +909,10 @@ profiles:
 
 **Semantics:**
 
-- In the new-session profile picker, `a` on a profile opens a tmux popup to pick a different agent profile for the space (`idow --agent-profile <name>`). The space keeps it: later relaunches use it and resume its conversation until another agent profile is picked. From the command line it is `pappardelle --agent-profile <name> <issue-key or prompt>` (the sous-chef's `space_open` has the same `agent_profile` option), and `pappardelle agent-profile list` prints the names it takes.
+- In the new-session profile picker, `a` on a profile opens a tmux popup to pick a different agent profile for the space (`idow --agent-profile <name>`). The space keeps it: later relaunches use it and resume its conversation until another agent profile is picked. The `profile's agent` row at the top of the popup takes the pick back. From the command line it is `pappardelle --agent-profile <name> <issue-key or prompt>` (the sous-chef's `space_open` has the same `agent_profile` option), and `pappardelle agent-profile list` prints the names it takes.
 - `agent_profile:` is a **string reference** into the `agent_profiles:` map — no inline definitions. A built-in `claude` agent profile (command `claude`) always exists; defining `agent_profiles.claude` shadows it.
 - Resolution: workspace profile `agent_profile` → top-level `agent_profile` → `claude`. An explicit `agent_profile: ''` at the profile level clears an inherited reference back to claude.
+- Two kinds of space resolve another name first when it is set: the main space in sous-chef mode launches on [`sous_chef.agent_profile`](#sous-chef-mode), and a station chef on [`station_chef.agent_profile`](#station-chefs).
 - An existing space relaunches on the agent profile it last ran, not the one config names now, so switching `agent_profile` doesn't strand a space's conversation. Only new spaces, and the main space, follow the config; pick an agent profile explicitly to move an existing space. idow says so when the two differ, and warns when the last-run agent profile is no longer defined, in which case the configured one launches.
 - Referencing an undefined agent profile is a validation error, as is an `agent_profiles` entry without a `command`. `idow` fails the same way on an undefined name.
 - `model`, `effort` and `mode` reach the CLI through their templates, placed after `args` and before the resume args, so codex's `resume` subcommand still follows every flag. Values that aren't a bare token are single-quoted for the shell (`'claude-opus-5[1m]'`). Setting `model`, `effort` or `mode` on a CLI with no template, or a template without its placeholder, is a validation error in the TUI and an error in `idow`.
@@ -1053,7 +1063,7 @@ issue_watchlist:
 3. For Jira: uses JQL `status IN ("To Do", "In Progress") ORDER BY created DESC`, then reverses the page so results run oldest first (adds `assignee = currentUser()` when configured)
 4. If `key_prefixes` is configured, results are filtered client-side to only issues whose key prefix is in the allowlist
 5. If `labels` is configured, results are filtered client-side to only include issues with at least one matching label
-6. New issues (not already in the space list) are auto-spawned as full workspaces via `idow`
+6. New issues (not already in the space list) are auto-spawned as full workspaces via `idow`. In [sous-chef mode](#sous-chef-mode) an epic among them launches as a station chef, as it does when opened by hand
 7. If `max_workspaces` is set, only as many new issues as there are free slots are spawned, oldest first. Slots are recorded in the [state database](#state-database), so the cap holds across restarts and across several Pappardelle instances on the same repo. Workspaces opened before `max_workspaces` was set, or opened by hand, don't count
 8. Each issue is only spawned once per Pappardelle session (tracked in memory)
 
@@ -1123,6 +1133,7 @@ agents:
     description: Reviews every open PR # one line: its role
     agent_profile: codex # default: the top-level agent_profile
     initialization_command: review-queue # first launch only
+    instructions_file: agents/reviewer.md # read at every launch
   trotbot:
     emoji: '🐴'
     description: iMessage bot for the racing group
@@ -1136,12 +1147,20 @@ agents?: Record<string, {
 	description?: string; // one line, at most 120 characters
 	agent_profile?: string;
 	initialization_command?: string;
+	instructions_file?: string; // relative to the main repo root, ~/… or absolute
 	attach?: {
 		socket: string; // a -L name, or a path for -S
 		session: string;
 		tmux?: string; // the tmux binary that runs that server; default: tmux on PATH
 		resize?: boolean; // default false: a person's own client keeps the size
 	};
+	automations?: {
+		name: string;
+		run: string;
+		every?: string; // absent: long-lived
+		when?: string;
+		ignore?: string[]; // regular expressions
+	}[];
 }>;
 ```
 
@@ -1149,26 +1168,62 @@ In the rail:
 
 - The key is the partner's name. It must be lowercase letters, digits, `-` or `_`, start with a letter, and not be `main`, so it can never collide with an issue key
 - Rows show in config order. Absent `agents:` keeps the rail identical to before
-- While a ticket is selected, the top section shows only its first 3 rows and the rail still counts all the agents (`9 agents`), so many partners never crowd the rail on a phone. Select a row in it (`k` from the top ticket, a click, or `PgUp`) and it shows every row again. `PgUp` goes back to the agent selected last there, and `PgDn` to the ticket selected last. The stacked layout (rail on top) lists the agents with the spaces, so it shows every row
-- A **launched** partner (no `attach`) starts when you first select its row, in the main repo root. Its first launch is fresh, never claude's `--continue`, because `--continue` in the main repo root would resume the sous-chef's conversation. Later launches resume its own recorded session
-- An **attach** partner shows a session that runs on its own tmux server: `socket` is a `-L` name, or a path for `-S`. Pappardelle never starts or kills it. When the session is down, the pane says so and attaches again within 5 seconds of its return. `initialization_command` is rejected on an attach partner, since nothing is launched
+- A partner's open child spaces are listed under its row, one line each, and the row shows how many there are (`+2`). With more of them than half the rail's height, the box scrolls with the selection and its border shows the rows on screen (`4-12/23`)
+- While a ticket is selected, the top section shows only its first 3 rows and its border counts the agents (`9 agents`), so many partners never crowd the rail on a phone. Select a row in it (`k` from the top ticket, a click, or `PgUp`) and it shows every row again. `PgUp` goes back to the agent selected last there, and `PgDn` to the ticket selected last. The stacked layout (rail on top) lists the agents with the spaces, so it shows every row
+- A **launched** partner (no `attach`) starts in the main repo root when it is added to a running TUI's config, or when you first select its row after the TUI starts. Its first launch is fresh, never claude's `--continue`, because `--continue` in the main repo root would resume the sous-chef's conversation. Later launches resume its own recorded session. When its agent has exited to the shell, selecting the row leaves that shell be; `Enter` on the row, `pappardelle <name>` and `space_open` start the agent again
+- `instructions_file` holds a launched partner's standing instructions. Every launch, resumed ones included, prompts the partner to read the file and follow it, so a resumed partner takes a turn when it starts. On a fresh start the sentence follows `initialization_command`, so that skill gets it as its arguments. An edit to the file counts from the next launch; a changed path restarts a running partner. When the file is missing, the partner still starts and the log says so. A pane that comes back through [program resume](docs/protocols.md#program-resume) runs the command its agent reported instead, without the prompt
+- An **attach** partner shows a session that runs on its own tmux server: `socket` is a `-L` name, or a path for `-S`. Pappardelle never starts or kills it. When the session is down, the pane says so and attaches again within 5 seconds of its return. `initialization_command` and `instructions_file` are rejected on an attach partner, since nothing is launched
+- Edits to `agents:` apply to a running TUI. An added partner gets its row. A removed one is closed, unless it still has open child spaces: then its row stays, marked `removed`, and it closes after its last child does. A launched partner whose launch changed (its agent profile, that profile's env, its description, its `instructions_file`) is restarted if it is running and resumes its session; an attach partner whose session changed is shown again. A changed `initialization_command` drops the partner's recorded conversation, so its next start is fresh and runs the new first prompt; a running partner is closed and started again at once, and a stopped one waits to be selected. An emoji edit restarts nothing. A config that can't be read, or reads as missing, changes no partner: they keep running and keep their rows until a config loads
 - `agent_profile` on an attach partner only records the model and effort for the program that starts it, and nothing falls back to the top-level `agent_profile`. That program reads the flags with `pappardelle agent-profile flags <name>`, which prints the profile's `args`, model, effort and mode on one line (`--model opus --effort high`), or an empty line when the partner names no profile. In a shell: `eval "flags=($(pappardelle agent-profile flags trotbot))"`, then `claude "${flags[@]}"`
 - `attach.tmux` names the tmux binary that runs the partner's server, with `~` for the home folder. A client from a different tmux build can fail to talk to a server, so name the binary when the partner uses its own copy. When the file is missing, Pappardelle uses the `tmux` on PATH
 - The viewer attaches with tmux's `ignore-size`, so it never takes the window size from a client that a person attached, such as a terminal window on the partner. When the viewer is the only client, the session takes the size of the pane, as it does for any tmux client. Two viewers follow the one used last. `attach.resize: true` makes the viewer an ordinary client, which resizes the session when you use it
 - Under each backend (`tmux`, `herdr`, `herdr-app`, `rex`) the partner's row runs like a space's agent: a launched partner is the backend's own session or block, and an attach partner's is a viewer that attaches to the partner's tmux session
 - A partner's space key is its name. Pappardelle sets `PAPPARDELLE_SPACE=<name>` and `PAPPARDELLE_REPO` for a launched partner, so the status hook files its status under `<repo>-<name>`. An attached process must export both itself, or its dot stays `?` (and, in the main repo root, lands on the main row)
-- `x` refuses to close a partner, and `o` and `i` do nothing. Remove it from `agents:` to remove the row; the startup reaper then ends its sessions
+- `x` refuses to close a partner, and `o` and `i` do nothing. Remove it from `agents:` to remove the row and end its sessions, once its child spaces have closed. Close its child spaces first: they stay its children, so with the partner gone only you can answer their prompts
 - `emoji` falls back to the top-level `default_emoji`
 
 Memory: Claude Code gives every session in a repo one auto memory folder, so a partner would share it with the sous-chef and every space's agent. A launched partner that runs Claude gets its own instead, in `~/.pappardelle/repos/<repo>/agents/<name>/memory`, outside the repo. An attach partner sets its own when it starts: `claude --settings '{"autoMemoryDirectory": "<folder>"}'`.
 
 With `workspace_aware_agents: true`, partners work with the MCP tools:
 
-- `spaces_list` (`pappardelle spaces`) lists the partners under `partners`, apart from the spaces, with each one's role, status, whether it runs and its last exchange
+- `spaces_list` (`pappardelle spaces`) lists the partners under `partners`, apart from the spaces, with each one's role, status, whether it runs, its last exchange and its automations: their schedule, when a scheduled one last started, whether a long-lived one runs, and why one is failing
 - Every space tool takes a partner's name as its key, such as `space_read`, `space_state`, `space_watch`, `space_answer` and `space_send`. For an attach partner they act on its session on its own tmux server under every backend, and never end it. A watch of every space includes the attach partners that run
 - `space_read` finds a partner's conversation by the session id in its status file, since the partners and the sous-chef share the main checkout's transcript folder
 - `space_open` with a partner's name starts a launched partner that isn't running, and files no issue. It never starts an attach partner. `space_close` refuses a partner
-- A partner's MCP instructions give it its name and role, and tell it to open a space with `space_open` for task-level work. In sous-chef mode, the sous-chef shows the partners on its board and relays to them, but never nudges or closes them. A partner wakes the sous-chef only when it waits on a person, such as at a permission prompt: idle is where it waits for its next message
+- A partner can open [child spaces](docs/agents-and-mcp.md#child-spaces-and-station-chefs) with `space_open` and `parent` set to its own name, from any issue key or a description. It alone answers and relays their prompts, and Pappardelle wakes it when one blocks, goes idle or closes. A child starts from the default branch and ships its own PR. `space_reparent` with `parent` set to its name moves an open space under it, such as a review the partner takes over, with no tracker change
+- A partner's MCP instructions give it its name and role, and tell it to open a space with `space_open` for task-level work, as its own child space when it names itself as `parent`. In sous-chef mode, the sous-chef shows the partners on its board and relays to them, but never nudges or closes them. A partner wakes the sous-chef only when it waits on a person, such as at a permission prompt: idle is where it waits for its next message
+
+### Automations
+
+A partner's `automations:` list holds scripts Pappardelle runs for it. What a script prints goes to the partner as a message, so the script holds only its own logic: no target to name and no wake-up call.
+
+```yaml
+agents:
+  reviewer:
+    description: Reviews every open PR
+    automations:
+      - name: new-prs # lowercase letters, digits, - or _
+        run: scripts/new-prs.sh # sh -c, from the main repo root
+        every: 5m # 10s to 24h
+        when: weekdays 09:00-18:00 # optional: [daily|weekdays|weekends|mon,tue,...] [HH:MM-HH:MM]
+        ignore: ['^bot: ', '\bskip-review\b'] # optional: lines not to send
+      - name: inbox
+        run: tail -F ~/inbox.log # no every: long-lived
+```
+
+- **Scheduled** (`every:`): run once per interval, and only inside `when:` when it is set. Its stdout, cut to 16 KiB, is one delivery. A run that prints nothing sends nothing. A run that takes longer than the interval (or a minute, if that is longer) is stopped. The last run of each is kept in `~/.pappardelle/repos/<repo>/automations.json`, so a TUI restart doesn't run them all again at once
+- **Long-lived** (no `every:`): started when the TUI starts and each of its stdout lines is a delivery. When it ends it is started again, after a wait that grows from 1 second to 5 minutes while it keeps ending quickly. Many programs buffer stdout when it isn't a terminal: use `stdbuf -oL`, `grep --line-buffered` or the program's own flag. `PYTHONUNBUFFERED=1` is set for Python
+- A delivery opens with `This is from your automation:`, then `[from <automation>] <output>`. Deliveries that arrive while the partner works wait until it is idle with an empty composer, and go as one message. A queue over 64 KiB drops its oldest deliveries and says how many in the next message. A partner that hasn't taken its output for 10 minutes raises a notice
+- A launched partner that isn't running, or whose agent exited, is started to take its output. One that needs starting again soon after is started at growing waits, from 1 minute to 15. An attach partner is never started: its output waits for its session. Under herdr an exited agent can't be told from an idle one, so its output waits until it is started
+- Output is typed only into an input box Pappardelle can read (Claude, Codex, agy, OpenCode), or handed to the agent's own message channel. A partner running another program never gets it: its output waits, and after 10 minutes raises the notice
+- Delivery is at most once: output that was handed over and may not have arrived is not sent again, and output still queued when the TUI quits is lost
+- Automations run only while the TUI does, one set per repo however many TUIs are open. Quitting the TUI stops them, and their scripts with everything they started
+- Scripts run with `PAPPARDELLE_PARTNER`, `PAPPARDELLE_AUTOMATION` and `PAPPARDELLE_AUTOMATION_STATE_DIR`, a folder kept between runs (`~/.pappardelle/repos/<repo>/agents/<partner>/automations/<name>`) for what a script needs to remember, such as what it reported last. Pappardelle never deletes it
+- `PAPPARDELLE_AUTOMATION_FIRST_RUN=1` is set until a run has done well: a scheduled one that exits 0, a long-lived one that stays up for a minute. A script can take it to record what is there now and print nothing. A long-lived one stopped within its first minute gets it again. Pappardelle remembers it with a `.pappardelle-ran` file in the state folder, so deleting the folder starts over
+- `ignore:` is a list of JavaScript regular expressions. A line of output that matches one is not sent, and a run with no other lines sends nothing. Quote them in single quotes: YAML reads `"\b"` in double quotes as a backspace
+- A failed run, or a long-lived automation that keeps ending, raises a notice (the count in the rail's header, listed under `e`) with its last stderr line, and `spaces_list` says why it is failing; the next good run clears both, and so does editing or removing the automation while the TUI runs. `spaces_list` still says so after a TUI restart. What a failed run printed on stdout is not sent
+- `pappardelle partner dry-run <partner> <automation>` runs one from the config once, outside its `when:` too, and prints what would be sent without sending it. The script really runs, so what it does elsewhere happens, but it gets a copy of its state folder, so what it remembers there is unchanged. It runs with your shell's variables, not the TUI's. A long-lived one is stopped after 30 seconds, or `--for 5m`
+- Edits apply to a running TUI: an added automation starts, a removed one is stopped, a changed one is stopped and started again, and removing the partner stops all of its automations. A later config layer that sets a partner's `automations:` replaces the whole list. `partner_add` keeps the automations of the entry it replaces
 
 ## Terminal backend
 
@@ -1244,19 +1299,20 @@ workspace_aware_agents?: boolean;
 - **On:**
   - the pappardelle MCP server serves its tools (`companion_*`, `space_*`, `spaces_list`, `link_pr` and the rest) in this repo
   - the server's instructions tell each agent which space it's in, to keep the companion showing its work, and how to message other spaces
-  - Codex and Pi get the companion rules at launch, and agy gets a git-excluded rule file (`.agents/rules/pappardelle.md`) in its worktree with its space identity, messaging rules (`space_message`), companion rules and, for `main` with `sous_chef.enabled: true`, the sous-chef routine
+  - Codex and Pi get the companion rules at launch, and agy gets a git-excluded rule file (`.agents/rules/pappardelle.md`) in its worktree with its space identity, messaging rules (`space_message`), companion rules and, for `main` with `sous_chef.enabled: true`, the sous-chef routine. A child space is told to report to its parent, and a station chef to run `/station-chef`
 - **Off:** the server serves nothing in this repo, as if it weren't a Pappardelle repo, and agents launch without the rules. The `pappardelle` CLI verbs work either way
 - The MCP server reads the flag when an agent starts, and the rules go in at launch, so a running agent keeps what it started with
 
 ## Sous-Chef Mode
 
-The top-level `sous_chef` map runs the agent in the main checkout as the coordinator of the repo's spaces, and sets which agent profile it runs and the key that jumps to it.
+The top-level `sous_chef` map runs the agent in the main checkout as the coordinator of the repo's spaces, and sets which agent profile it runs, the key that jumps to it and the emoji its row shows.
 
 ```yaml
 sous_chef:
   enabled: true # default: false
   agent_profile: claude # default: the top-level agent_profile
   key: M-s # default: M-s; false or '' turns it off
+  emoji: 👨‍🍳 # default: default_emoji, then 👨‍🍳
 ```
 
 ```typescript
@@ -1264,14 +1320,16 @@ sous_chef?: {
 	enabled?: boolean;
 	agent_profile?: string;
 	key?: string | false;
+	emoji?: string;
 };
 ```
 
-| Field           | Type              | Default                   | Description                                                                                                                                                                                                                   |
-| --------------- | ----------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`       | `boolean`         | `false`                   | Turns sous-chef mode on. Needs `workspace_aware_agents: true`, since the sous-chef works through the MCP tools; config validation rejects it without.                                                                         |
-| `agent_profile` | `string`          | top-level `agent_profile` | The agent profile the main checkout's agent launches with while `enabled` is true, a name from `agent_profiles:` (or `claude`). `''` or leaving it out uses the top-level `agent_profile`. Workspace profiles keep their own. |
-| `key`           | `string \| false` | `M-s`                     | The tmux key that jumps to the sous-chef. See [Sous-chef key](#sous-chef-key).                                                                                                                                                |
+| Field           | Type              | Default                   | Description                                                                                                                                                                                                                                                                         |
+| --------------- | ----------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`       | `boolean`         | `false`                   | Turns sous-chef mode on. Needs `workspace_aware_agents: true`, since the sous-chef works through the MCP tools; config validation rejects it without.                                                                                                                               |
+| `agent_profile` | `string`          | top-level `agent_profile` | The agent profile the main checkout's agent launches with while `enabled` is true, a name from `agent_profiles:` (or `claude`). `''` or leaving it out uses the top-level `agent_profile`. Workspace profiles keep their own.                                                       |
+| `key`           | `string \| false` | `M-s`                     | The tmux key that jumps to the sous-chef. See [Sous-chef key](#sous-chef-key).                                                                                                                                                                                                      |
+| `emoji`         | `string`          | `default_emoji`, then 👨‍🍳  | Shown left of main's row in the rail, and before `main` in Rex's Switch Space picker, while `enabled` is true. `''` keeps the slot blank. Outside sous-chef mode main's row takes the emoji of a row with no profile: `default_emoji`, or a blank slot when a profile has an emoji. |
 
 - Each field merges on its own across config layers, so `~/.pappardelle/.pappardelle.yml` can name the sous-chef's `agent_profile` for every repo while each repo sets `enabled`
 - The main checkout's agent launches with `<skill_prefix>sous-chef` as its first prompt when it is Claude, Codex (`$sous-chef`), agy (`-i '/sous-chef'`), or a profile that sets `prompt_args`, so it opens on the board. A resumed conversation gets the prompt too. Claude agents also get `--name <repo>-sous-chef`, so sous-chefs of different repos have different names in ListAgents and SendMessage reaches the right one. Outside sous-chef mode a Claude main gets `--name <repo>-main`
@@ -1279,6 +1337,8 @@ sous_chef?: {
 - The pappardelle MCP server tells a session in the repo but outside any space to keep the other spaces moving: watch them with `space_watch`, bring each prompt and question to you, and answer on your word
 - It tells Claude agents inside a space to reach the coordinator with SendMessage to `<repo>-sous-chef` when the sous-chef runs Claude, and with `space_message` to `main` when it runs another agent. Agents other than Claude Code are always told to use `space_message`
 - The launch applies when the TUI next starts the main checkout's agent session. To apply it now, end that session (`/exit`, then `exit` in the shell left behind) and select the main row again
+- While `enabled` is true, a space first opened on an epic launches its agent as a [station chef](docs/agents-and-mcp.md#child-spaces-and-station-chefs), which coordinates the epic through child spaces: `<skill_prefix>station-chef` is its first prompt, on resume too, on the agent profile [`station_chef.agent_profile`](#station-chefs) names or else the space's usual one, and under its own name. An epic is a beads issue of type `epic`, a Jira issue of type Epic, or a Linear issue with sub-issues. `--station-chef`, `pappardelle station-chef` or `/station-chef` marks any other space, with `enabled` on or off
+- The sous-chef deals with a station chef's child spaces only through the station chef: its watch and wake-ups leave them out, and it can't answer or relay their prompts
 - Put your own instructions for the sous-chef in `SOUS-CHEF.md` at the main checkout's root, such as which spaces to prioritize, what it may approve without asking, or how to report. `/sous-chef` reads it first and follows it over its own routine, and the MCP instructions point the sous-chef at it so it still applies after the conversation is compacted. Commit it to share it, or leave it untracked to keep it to yourself
 - A main checkout running Pi or another unregistered CLI without `prompt_args` gets the MCP instructions and the rail label, without a rename or bare `/sous-chef` prompt
 
@@ -1299,6 +1359,30 @@ sous_chef:
 - If Pappardelle is killed without a clean exit while running inside a window of your own tmux session, the key stays bound in that window until Pappardelle runs there again or the window closes
 - `pappardelle highlight main --focus` does the same from a script
 - Bound under the `tmux` and `rex` [backends](#terminal-backend) (in `rex`, managed via a small loader block in Rex's `init.lua` and hot-reloaded with `server.config_reload`, scoped to Pappardelle's session so other Rex sessions keep the key). Under `herdr` and `herdr-app`, select the main row directly
+
+## Station Chefs
+
+The top-level `station_chef` map sets which agent profile a [station chef](docs/agents-and-mcp.md#child-spaces-and-station-chefs) launches with.
+
+```yaml
+station_chef:
+  agent_profile: claude # default: the space's usual agent profile
+```
+
+```typescript
+station_chef?: {
+	agent_profile?: string;
+};
+```
+
+| Field           | Type     | Default                           | Description                                                                                                                                                                         |
+| --------------- | -------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent_profile` | `string` | the space's usual `agent_profile` | The agent profile a station chef's agent launches with, a name from `agent_profiles:` (or `claude`). `''` or leaving it out uses the one the space's workspace profile resolves to. |
+
+- It applies to every station chef, whether its epic marked it or `--station-chef`, `pappardelle station-chef` or `/station-chef` did, with sous-chef mode on or off
+- An agent profile picked for one open wins over it: `pappardelle --agent-profile <name> --station-chef <issue-key>`, `space_open`'s `agent_profile`, or `a` in the new-session profile picker
+- A space that already ran an agent keeps the agent profile it last ran when it is marked a station chef, so its conversation resumes. idow says so when that differs from `station_chef.agent_profile`
+- It merges across config layers like any other field, so `~/.pappardelle/.pappardelle.yml` can name it for every repo
 
 ## Status Notifications
 
@@ -1330,7 +1414,7 @@ Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, s
 - `pappardelle space get` reads a space's stored values. Scripts and hooks should use it rather than reading the database
 - The hooks need a Python whose SQLite is 3.37 or newer. A hook that cannot write to the database records nothing, and logs why to `~/.pappardelle/logs/hook-events.log` at most once a minute. Hook status does not use SQLite and is not affected
 - A database that cannot be opened or read does not stop the TUI. The rail keeps running without the spaces and other state it could not read, reports the failed reads in its error list, and reads the database again once it can, with no restart
-- Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, `supervise.jsonl`, logs and config stay files
+- Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, what a repo's automations record (`automations.json`, `automation-failures.json`, `automation-groups.json`), `supervise.jsonl`, logs and config stay files
 - `PAPPARDELLE_STATE_DB` moves the database and `PAPPARDELLE_STATUS_SOCKET` moves the status daemon's socket. Both exist for tests
 
 ### Upgrading from state kept in files
@@ -1391,11 +1475,13 @@ Agent spaces (spaces with no issue behind them, which today means the main workt
 ```yaml
 list_view:
   layout: two_line # 'single_line' | 'two_line'
+  primary: title # 'key' | 'title'
 ```
 
 ```typescript
 list_view?: {
 	layout?: 'single_line' | 'two_line';
+	primary?: 'key' | 'title';
 };
 ```
 
@@ -1408,6 +1494,21 @@ single_line:
 two_line:
 🍝 ● pappardelle-29r                                                       (2) ✓
      Residual TUI flicker: rapid typing in the new-workspace issue field r…
+
+two_line, primary: title:
+🍝 ● Residual TUI flicker: rapid typing in the new-workspace issue fi…  (2) ✓
+     pappardelle-29r
+```
+
+**`list_view.primary` picks what leads a two-line row.** With `key`, the default, the issue key is bold in its status color and the title is dim under it. With `title` the two swap: the title takes the first line, bold in the status color, and the key sits dim under it. A space whose title has not loaded keeps its key first. The single-line layout ignores the option.
+
+**A station is a tree in either layout.** A parent's row shows how many of its children are open after its key (`+3`), and each child takes one line under it, key then title, whatever the layout. A child's key is cut to what its parent's doesn't say: what it adds (`.1` for `pappardelle-29r.1`), or its number when both issues are in one project (`501` for `RXAI-501` under `RXAI-488`). A child in another project keeps its whole key. With `primary: title` a child's key is dim and its title takes the status color.
+
+```
+ ● pappardelle-29r +2                                                      ✓
+ │ Residual TUI flicker: rapid typing in the new-workspace issue field r…
+ ├─● .1 Stop the redraw on every key
+ └─✻ .2 Batch the issue lookups                                            ◔
 ```
 
 ## Status Groups
@@ -1474,7 +1575,7 @@ list_view:
 
 - Group headers are labels with the group's space count. `j`/`k` and the arrow keys skip them and the divider, moving between spaces in rail order
 - The narrow layout (under 100 columns, rail on top) hides the headers to save rows. Spaces keep the group order
-- Config is read at startup, so a change to `list_view.groups` shows after a restart
+- A change to `list_view.groups` shows as soon as the file is saved
 
 ## Pane Widths
 
@@ -1820,7 +1921,7 @@ The following keys are reserved for built-in shortcuts and cannot be used for cu
 
 These keys have built-in defaults that a custom keybinding **may** override (the custom binding replaces the default action entirely, and `disabled: true` suppresses the default without adding a replacement):
 
-`g`, `i`, `d`, `o`, `e`, `p`, `K`, `s`
+`g`, `i`, `d`, `o`, `e`, `p`, `K`, `s`, `x`
 
 Additionally, `Enter` and `Delete` are reserved but use special key codes (not single characters).
 
@@ -1841,6 +1942,6 @@ Profile-specific variables (like `IOS_APP_DIR`) are resolved by matching the iss
 
 After creating or reusing a PR/MR, run `pappardelle link-pr <url>` from its source repository. For a nested repository, add `--workspace <outer-workspace-root>`. GitHub URLs are verified with `gh`; GitLab URLs with `glab`. The PR/MR must be open and its source repository must match the checkout's origin.
 
-The command saves a PR link for the workspace in the [state database](#state-database), including host, source project, local branch, published branch, URL and number. Rail polling uses the published branch for the matching host, source project and local branch; other repositories keep their discovered branches. Running the command again updates the existing mapping. Switching local branches stops applying the old mapping. Existing status and profile fields are preserved.
+The command saves a PR link in the [state database](#state-database) for the open space whose worktree the workspace is, whatever its branch is called, including host, source project, local branch, published branch, URL and number. Rail polling uses the published branch for the matching host, source project and local branch; other repositories keep their discovered branches. Running the command again updates the existing mapping. Switching local branches stops applying the old mapping. Existing status and profile fields are preserved.
 
 Agent workflow rule: after a successful PR/MR creation or reuse, run `link-pr` before reporting completion. For multi-repository workspaces, link each repository separately. Report a linking failure explicitly; the PR/MR itself remains intact.

@@ -1,52 +1,38 @@
-// Issue tracker facade — thin wrapper over IssueTrackerProvider
-// All exports preserved for backwards compatibility.
-import {createIssueTracker, recordIssueTitles} from './providers/index.ts';
-import type {TrackerIssue} from './providers/types.ts';
+import {recordIssueTitles} from './providers/index.ts';
+import type {IssueTrackerProvider, TrackerIssue} from './providers/types.ts';
+import type {SpaceStateDao} from './space-state.ts';
 
-function tracker() {
-	return createIssueTracker();
-}
+/**
+ * The tracker's issue reads, keeping each space's issue title as they go, so
+ * that `pappardelle space get` answers with it without calling the tracker.
+ */
+export class IssueReads {
+	constructor(
+		readonly tracker: IssueTrackerProvider,
+		private readonly titles: SpaceStateDao,
+	) {}
 
-export async function getIssue(issueKey: string): Promise<TrackerIssue | null> {
-	const issue = await tracker().getIssue(issueKey);
-	await recordIssueTitles([[issueKey, issue]]);
-	return issue;
-}
+	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
+		const issue = await this.tracker.getIssue(issueKey);
+		await recordIssueTitles(this.titles, [[issueKey, issue]]);
+		return issue;
+	}
 
-export function getIssueCached(issueKey: string): TrackerIssue | null {
-	return tracker().getIssueCached(issueKey);
-}
+	async getIssues(
+		issueKeys: string[],
+	): Promise<Map<string, TrackerIssue | null>> {
+		const issues = await this.tracker.getIssues(issueKeys);
+		await recordIssueTitles(this.titles, issues);
+		return issues;
+	}
 
-export function getWorkflowStateColor(stateName: string): string | null {
-	return tracker().getWorkflowStateColor(stateName);
-}
-
-export async function getIssues(
-	issueKeys: string[],
-): Promise<Map<string, TrackerIssue | null>> {
-	const issues = await tracker().getIssues(issueKeys);
-	await recordIssueTitles(issues);
-	return issues;
-}
-
-export async function searchAssignedIssues(
-	assignee: string | undefined,
-	statuses: string[],
-): Promise<TrackerIssue[]> {
-	return tracker().searchAssignedIssues(assignee, statuses);
-}
-
-export function clearCache(): void {
-	tracker().clearCache();
-}
-
-/** Claim an issue, for trackers that support it. */
-export async function claimIssue(issueKey: string): Promise<boolean> {
-	try {
-		const provider = tracker();
-		if (!provider.claimIssue) return false;
-		return await provider.claimIssue(issueKey);
-	} catch {
-		return false;
+	/** Claim an issue, for trackers that support it. */
+	async claimIssue(issueKey: string): Promise<boolean> {
+		try {
+			if (!this.tracker.claimIssue) return false;
+			return await this.tracker.claimIssue(issueKey);
+		} catch {
+			return false;
+		}
 	}
 }

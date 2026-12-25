@@ -36,7 +36,10 @@ export type PreparedLaunch = {
 export type Prepared = {kind: 'prepared'; launch: PreparedLaunch} | Failed;
 
 /** Why a space starts nothing new: its config is invalid, or the agent profile its agent last ran can't be read. */
-export type HeldBackReason = 'invalid-config' | 'last-run-unreadable';
+export type HeldBackReason =
+	| 'invalid-config'
+	| 'last-run-unreadable'
+	| 'partner-removed';
 
 /** Runs `prepare` only when it must start, so a running agent keeps the profile it was started with. */
 export type StartPolicy =
@@ -46,8 +49,7 @@ export type StartPolicy =
 			/**
 			 * An agent back at its shell is ended and started again. Only an
 			 * explicit start asks this; showing a space leaves the shell be.
-			 * Rex honours it. On tmux start-agent-session.sh does it itself
-			 * (`--relaunch-agent`), and herdr-core has no exit mark to go by.
+			 * Rex and tmux honour it; herdr-core has no exit mark to go by.
 			 */
 			relaunch?: true;
 	  }
@@ -442,6 +444,8 @@ export type LayoutHost = {
 	 * writes to the terminal directly.
 	 */
 	statusReportDepth(): number;
+	/** Forget the pane widths the user dragged, for a `pane_widths` edit to take over. */
+	dropDraggedWidths(): void;
 	companionWidth: CompanionWidthSupport;
 };
 
@@ -492,8 +496,13 @@ export type LayoutSession = {
 	/**
 	 * Bind a batch of session-scoped global keys in one operation. When present,
 	 * the TUI calls this instead of `bindSousChefKey` with the full set of keys.
+	 * `labels.sousChefEmoji` is set only in sous-chef mode, for the host's own
+	 * labels of main.
 	 */
-	bindGlobalKeys?(bindings: readonly GlobalKeyBinding[]): Promise<BindOutcome>;
+	bindGlobalKeys?(
+		bindings: readonly GlobalKeyBinding[],
+		labels?: {sousChefEmoji?: string},
+	): Promise<BindOutcome>;
 	/** Hands a file dropped on the rail to the pane the pointer was over. */
 	routeDrops(renderer: CliRenderer): void;
 };

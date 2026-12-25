@@ -2,9 +2,12 @@ import type {ProgramStatusInfo} from './program-status.ts';
 import {isDeepStrictEqual} from './deep-equal.ts';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {applyStatusUpdates, type StatusReader} from './workspace-status.ts';
+import type {StationsLookup} from './space-parents-sqlite.ts';
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
+import {parentOf} from './station.ts';
 import {pLimit} from './providers/concurrency.ts';
 import type {SpaceData, TrackerIssue} from './types.ts';
+import type {PartnerAgentRow} from './partner-agents.ts';
 
 class RefreshLoop {
 	private pending = false;
@@ -34,15 +37,10 @@ class RefreshLoop {
 
 type MainWorktree = {path: string; branch: string};
 
-export type PartnerAgentRow = {
-	name: string;
-	worktreePath: string | null;
-	emoji?: string;
-};
-
 export interface WorkspaceRefreshDeps {
 	detailReady?: Promise<void>;
 	readRegistry: () => Promise<string[]>;
+	readStations: () => StationsLookup;
 	/** A reader whose reads share one tmux listing. */
 	statusReader: () => StatusReader;
 	readWorktreePath: (key: string) => Promise<string | null>;
@@ -55,9 +53,10 @@ export interface WorkspaceRefreshDeps {
 	getCachedIssue: (key: string) => TrackerIssue | null;
 	fetchIssues: (keys: string[]) => Promise<unknown>;
 	readEmoji: (
-		key: string | undefined,
+		key: string,
 		issue: TrackerIssue | null,
 	) => Promise<string | undefined>;
+	readMainEmoji: () => string | undefined;
 	setSpaces: (update: (spaces: SpaceData[]) => SpaceData[]) => void;
 	onLoaded: () => void;
 	onError: (error: unknown) => void;
@@ -181,6 +180,13 @@ export class WorkspaceRefresh {
 		const partnerNames = new Set(
 			(this.deps.readPartnerAgents?.() ?? []).map(agent => agent.name),
 		);
+		const read = this.deps.readStations();
+		if (read.kind === 'unreadable') {
+			this.report(read.error);
+			return;
+		}
+
+		const {stations} = read;
 		this.names = [...new Set(names)]
 			.filter(name => name !== MAIN_WORKTREE_KEY && !partnerNames.has(name))
 			.sort(compareSpaceNames);
@@ -201,15 +207,17 @@ export class WorkspaceRefresh {
 			);
 			for (const name of orderedNames) {
 				const existing = byName.get(name);
+				const parent = parentOf(stations, name) ?? undefined;
 				next.push(
 					existing && !existing.isPending
-						? existing
+						? patchSpace(existing, {parent})
 						: {
 								name,
 								statusKey: statusKeys.get(name),
 								worktreePath: null,
 								programStatus: {status: 'unknown'},
 								linearIssue: this.deps.getCachedIssue(name) ?? undefined,
+								parent,
 							},
 				);
 			}
@@ -363,6 +371,7 @@ export class WorkspaceRefresh {
 						worktreePath: agent.worktreePath,
 						statusKey: agent.statusKey,
 						profileEmoji: agent.emoji,
+						removedPartner: agent.removed,
 					},
 				),
 			);
@@ -424,7 +433,11 @@ export class WorkspaceRefresh {
 				isMainWorktree: true,
 				programStatus: {status: 'unknown'},
 			};
-			const main = patchSpace(base, {worktreePath: info.path, statusKey});
+			const main = patchSpace(base, {
+				worktreePath: info.path,
+				statusKey,
+				profileEmoji: this.deps.readMainEmoji(),
+			});
 			return reuseArray(previous, [
 				main,
 				...previous.filter(space => !space.isMainWorktree),
@@ -456,9 +469,6 @@ export class WorkspaceRefresh {
 			}),
 			this.deps.readDirty(info.path).then(isDirty => {
 				if (isDirty !== null) update({isDirty});
-			}),
-			this.deps.readEmoji(undefined, null).then(profileEmoji => {
-				update({profileEmoji});
 			}),
 		]);
 	}

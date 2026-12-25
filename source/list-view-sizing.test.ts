@@ -1,6 +1,5 @@
 import {test, expect} from 'bun:test';
 import {
-	agentRowsShown,
 	twoLineTitleIndent,
 	titleSharesKeyLine,
 	calculateScrollOffset,
@@ -16,7 +15,9 @@ import {
 	railListRows,
 	railWindow,
 	spaceCountLabel,
-	statusLineFits,
+	optionalRowFits,
+	agentWindow,
+	agentCountLabel,
 } from './list-view-sizing.ts';
 
 // ============================================================================
@@ -653,7 +654,7 @@ test('the split rail never outgrows a short pane', () => {
 					paneRows <= bannerHeight + 14;
 					paneRows++
 				) {
-					const statusRows = statusLineFits(
+					const statusRows = optionalRowFits(
 						paneRows,
 						bannerHeight,
 						agentRows,
@@ -680,9 +681,9 @@ test('the split rail never outgrows a short pane', () => {
 
 test('the status row gives way before the last space row', () => {
 	// Two frames (4) + sous-chef (1) + one space (1) + status (1).
-	expect(statusLineFits(7, 0, 1, 1)).toBe(true);
-	expect(statusLineFits(6, 0, 1, 1)).toBe(false);
-	expect(statusLineFits(7, 0, 1, 2)).toBe(false);
+	expect(optionalRowFits(7, 0, 1, 1)).toBe(true);
+	expect(optionalRowFits(6, 0, 1, 1)).toBe(false);
+	expect(optionalRowFits(7, 0, 1, 2)).toBe(false);
 });
 
 test('the merged rail has one frame and one status or search row', () => {
@@ -756,37 +757,46 @@ test('calculateRowWindow fills the pane at the end of the list', () => {
 test('the space count shows a range only while some spaces are off screen', () => {
 	expect(spaceCountLabel(1, 12, 12)).toBe('12 spaces');
 	expect(spaceCountLabel(1, 1, 1)).toBe('1 space');
-	expect(spaceCountLabel(4, 6, 12)).toBe('4-9 of 12');
-	expect(spaceCountLabel(6, 1, 6)).toBe('6 of 6');
+	expect(spaceCountLabel(4, 6, 12)).toBe('4-9/12');
+	expect(spaceCountLabel(6, 1, 6)).toBe('6/6');
 	expect(spaceCountLabel(1, 0, 35)).toBe('35 spaces');
 	expect(spaceCountLabel(1, 0, 0)).toBe(undefined);
 });
 
-test('the status row gives way when a group header would take the only list row', () => {
-	// In Progress header, then two-line spaces; the sous-chef row sits above.
-	const rows = [
-		{height: 1, isSpace: false},
-		...Array.from({length: 10}, () => ({height: 2, isSpace: true})),
-	];
-	const layout = {
-		merged: false,
-		rows,
-		paneRows: 8,
-		bannerHeight: 0,
-		agentRows: 1,
-	};
-	// Cursor on the sous-chef: the window starts at the header.
-	const atTop = railWindow({...layout, cursorRow: -1, linesPerItem: 2});
-	expect(atTop.statusFits).toBe(false);
-	expect(
-		rows.slice(atTop.scrollOffset, atTop.scrollOffset + atTop.visibleCount),
-	).toStrictEqual(rows.slice(0, 2));
-	// Cursor deep in the list: the header has scrolled out, so the status row stays.
-	const deep = railWindow({...layout, cursorRow: 6, linesPerItem: 2});
-	expect(deep.statusFits).toBe(true);
-	expect(deep.listRows).toBe(2);
-	expect(deep.scrollOffset).toBe(6);
-});
+// The In Progress header, then ten spaces; the sous-chef row sits above.
+for (const linesPerItem of [1, 2] as const) {
+	test(`the selection never moves the status row of a grouped rail of ${linesPerItem}-line spaces, which gives way before the first space`, () => {
+		const rows = [
+			{height: 1, isSpace: false},
+			...Array.from({length: 10}, () => ({
+				height: linesPerItem,
+				isSpace: true,
+			})),
+		];
+		// Both frames, the sous-chef row, the header, a space and the status row.
+		const keeps = 4 + 1 + 1 + linesPerItem + 1;
+		for (let paneRows = keeps - 1; paneRows <= keeps + 6; paneRows++) {
+			for (let cursorRow = -1; cursorRow < rows.length; cursorRow++) {
+				const at = `${paneRows} rows, cursor ${cursorRow}`;
+				const {statusFits, scrollOffset, visibleCount} = railWindow({
+					merged: false,
+					rows,
+					cursorRow,
+					paneRows,
+					bannerHeight: 0,
+					agentRows: 1,
+					linesPerItem,
+				});
+				expect(statusFits, at).toBe(paneRows >= keeps);
+				const shown = rows.slice(scrollOffset, scrollOffset + visibleCount);
+				expect(
+					shown.some(row => row.isSpace),
+					`${at} shows a space`,
+				).toBe(true);
+			}
+		}
+	});
+}
 
 test('borderless native-frame rail uses full pane height and drops idle status row', () => {
 	const rows = Array.from({length: 20}, () => ({height: 1, isSpace: true}));
@@ -820,17 +830,85 @@ test('borderless native-frame rail uses full pane height and drops idle status r
 	expect(searching.listRows).toBe(24);
 });
 
-test('the workspace box shows its first 3 rows while the selection is in the rail box', () => {
-	expect(agentRowsShown(10, 10)).toBe(3);
-	expect(agentRowsShown(10, 40)).toBe(3);
-	expect(agentRowsShown(10, -1)).toBe(3);
+// A 26-row pane with both boxes' borders and the status row leaves 21 rows.
+const station = (over: {
+	rows?: number;
+	agents?: number;
+	cursorRow?: number;
+	railLines?: number;
+	paneRows?: number;
+}) =>
+	agentWindow({
+		rows: 22,
+		agents: 3,
+		cursorRow: 0,
+		railLines: 40,
+		paneRows: 26,
+		bannerHeight: 0,
+		chromeRows: 4,
+		...over,
+	});
+
+test('the workspace box shows every agent row with no children, however short the pane', () => {
+	expect(station({rows: 3, paneRows: 8})).toStrictEqual({
+		scrollOffset: 0,
+		visibleCount: 3,
+	});
 });
 
-test('the workspace box shows every row while the selection is in it', () => {
-	for (const cursor of [0, 2, 3, 9])
-		expect(agentRowsShown(10, cursor)).toBe(10);
+test("a partner's children take half the rows the boxes share, or what the rail box has no use for", () => {
+	expect(station({}).visibleCount).toBe(10);
+	expect(station({railLines: 7}).visibleCount).toBe(14);
+	expect(station({railLines: 0}).visibleCount).toBe(20);
+	expect(station({rows: 9}).visibleCount).toBe(9);
 });
 
-test('a workspace box of 3 rows or fewer never changes', () => {
-	for (const rows of [0, 1, 2, 3]) expect(agentRowsShown(rows, 20)).toBe(rows);
+test('the workspace box scrolls with a selection inside it, and shows its top with the selection in the rail box', () => {
+	const among = station({cursorRow: 15});
+	expect(among.visibleCount).toBe(10);
+	expect(among.scrollOffset).toBeGreaterThan(5);
+	expect(among.scrollOffset).toBeLessThanOrEqual(15);
+	expect(station({cursorRow: 21}).scrollOffset).toBe(12);
+	expect(station({cursorRow: 30}).scrollOffset).toBe(0);
+});
+
+test('the workspace box counts its agents, or the rows on screen while it scrolls', () => {
+	expect(agentCountLabel(3, {scrollOffset: 0, visibleCount: 3}, 3)).toBe(
+		'3 agents',
+	);
+	expect(
+		agentCountLabel(1, {scrollOffset: 0, visibleCount: 1}, 1),
+	).toBeUndefined();
+	expect(agentCountLabel(3, {scrollOffset: 10, visibleCount: 10}, 22)).toBe(
+		'11-20/22',
+	);
+});
+
+test('with the selection in the rail box, the workspace box shows only its first 3 rows', () => {
+	expect(station({cursorRow: 30})).toStrictEqual({
+		scrollOffset: 0,
+		visibleCount: 3,
+		collapsed: true,
+	});
+	expect(station({cursorRow: -1}).visibleCount).toBe(3);
+	// Nine partner agents and no children: all nine with one highlighted.
+	expect(station({rows: 9, agents: 9, cursorRow: 4}).visibleCount).toBe(9);
+	expect(station({rows: 9, agents: 9, cursorRow: 9}).visibleCount).toBe(3);
+});
+
+test('a workspace box of 3 rows or fewer shows them all wherever the selection is', () => {
+	for (const rows of [1, 2, 3]) {
+		expect(
+			station({rows, agents: rows, cursorRow: 10, paneRows: 8}),
+		).toStrictEqual({scrollOffset: 0, visibleCount: rows});
+	}
+});
+
+test('a collapsed workspace box counts all its agents, not the rows on screen', () => {
+	expect(
+		agentCountLabel(9, {scrollOffset: 0, visibleCount: 3, collapsed: true}, 9),
+	).toBe('9 agents');
+	expect(
+		agentCountLabel(3, {scrollOffset: 0, visibleCount: 3, collapsed: true}, 22),
+	).toBe('3 agents');
 });

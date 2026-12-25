@@ -1,0 +1,45 @@
+
+
+[37m[100m❯ [97mTest harness only: call the[39m
+  [97mAskUserQuestion tool [39m
+  [97mexactly once with 4 [39m
+  [97mquestions, nothing else, no[39m
+  [97mother tools. Q1 header [39m
+  [97m'Init command', question [39m
+  [97m'Keep the init command?', [39m
+  [97moptions Yes/No/Maybe. Q2 [39m
+  [97mheader 'Drag widths', [39m
+  [97mquestion 'Keep dragged [39m
+  [97mwidths?', multiSelect true,[39m
+  [97moptions Left/Right/Both. [39m
+  [97mQ3 header 'Held display', [39m
+  [97mquestion 'Show held [39m
+  [97mpartners?', options Yes/No.[39m
+  [97mQ4 header 'Attach viewer',[39m
+  [97mquestion 'Attach the [39m
+  [97mviewer?', options Yes/No.[39m
+
+[49m  Working [2m[37m· 1m 14s[0m…
+
+──────────────────────────────
+  [1mAsk  [0mInit command ✔
+  [1;7m Drag widths ✔ [0m
+   Held display
+   Attach viewer   Submit
+
+  Keep dragged widths?
+    [2m[37m1. [0m[92m[✔] [39mLeft
+           [37mKeep left width[39m
+[37m    [2m2. [0m[ ] Right
+           [37mKeep right width[39m
+[37m    [2m3. [0m[ ] Both
+           [37mKeep both widths[39m
+[37m  [94m❯ [2m[37m4. [0m[92m[✔] [39ma longer typed
+           answer that
+           should wrap
+           across lines
+       [1mNext[0m
+
+[1m  [0;2m[37m-- INSERT -- · ctrl+g to[0m
+                 [2m[37medit in[0m
+                 [2m[37mNvim[0m

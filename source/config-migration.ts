@@ -1,15 +1,6 @@
-import {
-	access,
-	chmod,
-	constants,
-	mkdtemp,
-	realpath,
-	rename,
-	rm,
-	stat,
-	writeFile,
-} from 'node:fs/promises';
+import {mkdtemp, rm} from 'node:fs/promises';
 import os from 'node:os';
+
 import path from 'node:path';
 import {
 	isMap,
@@ -22,10 +13,11 @@ import {
 } from 'yaml';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceStateDao} from './space-state.ts';
+import type {ConfigRepository} from './config-repository.ts';
+import {writeConfigFilesAtomically} from './config-write.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
 	buildConfigFromLayers,
-	defaultConfigPaths,
 	getAgentProfile,
 	getDefaultHomeConfigDir,
 	getInitializationCommand,
@@ -38,10 +30,8 @@ import {
 	parseConfigLayer,
 	parsedLayers,
 	PROJECT_CONFIG_LABEL as PROJECT_LABEL,
-	readConfigLayers,
 	resolveAgentProfileName,
 	type ConfigLayerFile,
-	type ConfigPaths,
 	type PappardelleConfig,
 } from './config.ts';
 import {BUILTIN_AGENT_PROFILE_FIELDS} from './builtin-agents.ts';
@@ -549,10 +539,9 @@ function changedProfile(
  * The plan is only ready when the rewritten config launches every space
  * exactly as the current one does.
  */
-export async function planConfigMigrations(
-	paths: ConfigPaths = defaultConfigPaths(),
-): Promise<ConfigMigrationPlan> {
-	const files = await readConfigLayers(paths);
+export function planConfigMigrations(
+	files: ConfigLayerFile[],
+): ConfigMigrationPlan {
 	// Loading reports a broken config on its own.
 	if (layerErrors(files).length > 0) return {kind: 'none'};
 	const layers = parsedLayers(files);
@@ -714,41 +703,10 @@ export async function moveAgentSessions(
 	}
 }
 
-/**
- * Write every file, or none if any can't be written: a half-migrated config
- * resolves differently from both the old and the new one. A symlinked config
- * (a dotfiles checkout) is rewritten at its target so the link survives, and
- * each file keeps its permissions; a read-only one is refused.
- */
 export async function applyConfigMigrations(
 	migrations: ConfigMigration[],
 ): Promise<void> {
-	const staged: Array<{target: string; temporary: string}> = [];
-	try {
-		for (const {path: filePath, content} of migrations) {
-			const target = await realpath(filePath);
-			await access(target, constants.W_OK);
-			const temporary = path.join(
-				path.dirname(target),
-				`.${path.basename(target)}.pappardelle-migration`,
-			);
-			const {mode} = await stat(target);
-			await writeFile(temporary, content);
-			// The umask applies to a create mode, and a leftover temporary keeps its own.
-			await chmod(temporary, mode);
-			staged.push({target, temporary});
-		}
-	} catch (error) {
-		await Promise.all(
-			staged.map(async ({temporary}) => rm(temporary, {force: true})),
-		);
-		throw error;
-	}
-
-	for (const {target, temporary} of staged) {
-		await rename(temporary, target);
-	}
-
+	await writeConfigFilesAtomically(migrations);
 	dismissDeprecationWarnings();
 }
 
@@ -768,20 +726,22 @@ export async function confirmConfigMigrations(
 	approved: ConfigMigration[],
 	agentSessions: Pick<AgentSessionsDao, 'keys' | 'renameProfile'>,
 	spaceState: Pick<SpaceStateDao, 'read' | 'write'>,
-	paths: ConfigPaths = defaultConfigPaths(),
+	config: Pick<ConfigRepository, 'refresh'>,
 ): Promise<ConfigMigrationOutcome> {
-	const plan = await planConfigMigrations(paths);
+	const {layers} = await config.refresh();
+	const plan = planConfigMigrations(layers);
 	if (plan.kind === 'unsupported') return {kind: 'failed', reason: plan.reason};
 	const filesOf = (migrations: ConfigMigration[]) =>
 		migrations.map(m => m.path).join('\n');
 	if (plan.kind === 'none' || filesOf(plan.migrations) !== filesOf(approved)) {
-		await dismissResolvedDeprecationWarnings(paths);
+		dismissResolvedDeprecationWarnings(layers);
 		return {kind: 'changed'};
 	}
 
 	try {
 		await applyConfigMigrations(plan.migrations);
 		await moveAgentSessions(plan.renames, agentSessions, spaceState);
+		await config.refresh();
 		return {kind: 'rewritten'};
 	} catch (error) {
 		return {
@@ -795,10 +755,9 @@ export async function confirmConfigMigrations(
  * Clear the warnings for whatever the files no longer use, however that came
  * about (Claude, or an edit by hand). True once none are left.
  */
-export async function dismissResolvedDeprecationWarnings(
-	paths: ConfigPaths = defaultConfigPaths(),
-): Promise<boolean> {
-	const files = await readConfigLayers(paths);
+export function dismissResolvedDeprecationWarnings(
+	files: ConfigLayerFile[],
+): boolean {
 	// A file that no longer parses: nothing is known to be resolved.
 	if (layerErrors(files).length > 0) return false;
 	const layers = parsedLayers(files);
@@ -855,11 +814,10 @@ export function buildConfigFixConfirmContent(reason: string) {
 }
 
 /** The prompt that hands a failed rewrite to Claude, self-contained. */
-export async function buildConfigFixPrompt(
+export function buildConfigFixPrompt(
 	reason: string,
-	paths: ConfigPaths = defaultConfigPaths(),
-): Promise<string> {
-	const layers = await readConfigLayers(paths);
+	layers: ConfigLayerFile[],
+): string {
 	const files = layers.filter(
 		(file): file is Exclude<ConfigLayerFile, {kind: 'missing'}> =>
 			file.kind !== 'missing',
@@ -913,20 +871,16 @@ function buildConfigFixCommand(
 export async function runConfigFix(
 	reason: string,
 	run: (command: string) => Promise<number | undefined>,
-	paths: ConfigPaths = defaultConfigPaths(),
+	layers: ConfigLayerFile[],
+	homeConfigDir = getDefaultHomeConfigDir(),
 ): Promise<number | undefined> {
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'pappardelle-config-fix-'));
 	try {
 		const promptFile = path.join(dir, 'prompt.md');
-		await Bun.write(promptFile, await buildConfigFixPrompt(reason, paths), {
+		await Bun.write(promptFile, buildConfigFixPrompt(reason, layers), {
 			createPath: false,
 		});
-		return await run(
-			buildConfigFixCommand(
-				promptFile,
-				paths.homeConfigDir ?? getDefaultHomeConfigDir(),
-			),
-		);
+		return await run(buildConfigFixCommand(promptFile, homeConfigDir));
 	} finally {
 		await rm(dir, {recursive: true, force: true});
 	}

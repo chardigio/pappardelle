@@ -1,10 +1,11 @@
 import path from 'node:path';
+import {loadConfigAt} from '../test/helpers/config-at.ts';
 import {test, expect} from 'bun:test';
-import {getAgentProfile, loadConfigFromPaths} from './config.ts';
+import {getAgentProfile} from './config.ts';
 import {getRecentErrors} from './logger.ts';
 import {setupTempDir} from '../test/helpers/config-fixtures.ts';
 
-test('loadConfigFromPaths warns about a deprecated home spelling shadowed by the project', async () => {
+test('the config warns about a deprecated home spelling shadowed by the project', async () => {
 	// The merge shares nested objects with the raw layers, so the home layer
 	// must be checked before anything rewrites the merged config.
 	const {dir, cleanup} = setupTempDir({
@@ -23,7 +24,7 @@ profiles:
 `,
 	});
 	try {
-		await loadConfigFromPaths({
+		await loadConfigAt({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -38,7 +39,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths warns about a deprecated init spelling only once per process', async () => {
+test('the config warns about a deprecated init spelling only once per process', async () => {
 	// The TUI reloads config on every space selection; re-warning on each
 	// reload would fill the logger's 10-entry recent-error buffer and evict
 	// real errors from the overlay.
@@ -52,8 +53,7 @@ profiles:
 `,
 	});
 	try {
-		const load = () =>
-			loadConfigFromPaths({projectDir: path.join(dir, 'project')});
+		const load = () => loadConfigAt({projectDir: path.join(dir, 'project')});
 		await load();
 		await load();
 		const warnings = getRecentErrors().filter(entry =>
@@ -65,7 +65,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths warns about claude.model and claude.effort, top-level and per profile', async () => {
+test('the config warns about claude.model and claude.effort, top-level and per profile', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 claude:
@@ -78,7 +78,7 @@ profiles:
 `,
 	});
 	try {
-		const config = await loadConfigFromPaths({
+		const config = await loadConfigAt({
 			projectDir: path.join(dir, 'project'),
 		});
 		expect(getAgentProfile(config).model).toBe('claudemodelwarn');
@@ -117,7 +117,7 @@ profiles:
 `,
 	});
 	try {
-		const config = await loadConfigFromPaths({
+		const config = await loadConfigAt({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -137,7 +137,7 @@ test('experimental.sqliteState in a project config gets a deprecation warning na
 			'version: 1\nprofiles:\n  only:\n    display_name: T\n',
 	});
 	try {
-		await loadConfigFromPaths({projectDir: path.join(dir, 'project')});
+		await loadConfigAt({projectDir: path.join(dir, 'project')});
 		expect(
 			getRecentErrors().some(entry =>
 				entry.message.includes(

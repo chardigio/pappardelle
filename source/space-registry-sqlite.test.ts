@@ -6,7 +6,7 @@ import path from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {unreachable} from '../test/helpers/unreachable.ts';
-import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
+import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
@@ -16,11 +16,12 @@ import {
 	recordIdentities,
 	testState,
 	testTmuxState,
+	spacesNamedBy,
 } from '../test/helpers/state.ts';
 import {listOpenSpaces, type SettleDeps} from './space-registry.ts';
 import {SqliteSpaceRegistryDao} from './space-registry-sqlite.ts';
 import {tearDownSpace} from './space-utils.ts';
-import {defaultInnerTmuxRunner, defaultOuterTmuxRunner} from './tmux.ts';
+import {defaultOuterTmuxRunner, innerTmuxRunner} from './tmux.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
 import {openStateDb, stateDbPath} from './state-db.ts';
 import {WorkspaceCloseTasks} from './workspace-close.ts';
@@ -102,6 +103,20 @@ test('setting up a space that is already open leaves it open', async () => {
 	await f.mine.add('OPEN-1');
 	await f.mine.reserveStart('OPEN-1', ALIVE);
 	expect(f.states()).toStrictEqual({'OPEN-1': 'open'});
+});
+
+// A retry after an interrupted open: settling the dead start would leave the
+// new one with no row.
+test("a start takes over one whose process died, and never a live process's", async () => {
+	const f = await fixture();
+	await f.mine.reserveStart('NEW-1', DEAD);
+	await f.mine.reserveStart('NEW-1', ALIVE);
+	await f.mine.settle(settle([]));
+	expect(f.states()).toStrictEqual({'NEW-1': 'starting'});
+
+	await f.mine.reserveStart('NEW-1', DEAD);
+	await f.mine.settle(settle([]));
+	expect(f.states()).toStrictEqual({'NEW-1': 'starting'});
 });
 
 // ============================================================================
@@ -222,7 +237,7 @@ test('settle opens a starting space whose stored session is live and drops one w
 	}
 
 	const runtime = tmuxRuntime({
-		identities: spaceIdentities,
+		spaces: spacesNamedBy(spaceIdentities),
 		runners: {
 			inner: () => unreachable('the rail settles without blocking on tmux'),
 			send: async () => ({
@@ -251,11 +266,10 @@ tmuxTest(
 	'a space whose setup died, with only a legacy-named agent running, stays open across startup',
 	async () => {
 		const socket = path.join(tempDir('legacy-'), 's');
-		setTestEnv('PAPPARDELLE_TMUX_SOCKET', socket);
 		teardown(() => {
 			spawnSync('tmux', ['-S', socket, 'kill-server']);
 		});
-		const state = await testTmuxState();
+		const state = await testTmuxState({innerSocket: socket});
 		await recordIdentities(state, ['OLD-1']);
 		await state.daos.registry.reserveStart('OLD-1', 99_999_999);
 		spawnSync(
@@ -274,8 +288,8 @@ tmuxTest(
 			{stdio: 'ignore'},
 		);
 		const runtime = tmuxRuntime({
-			identities: state.daos.spaceIdentities,
-			runners: {inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner},
+			spaces: state.spaces,
+			runners: {inner: innerTmuxRunner(socket), outer: defaultOuterTmuxRunner},
 			place: OUTSIDE_TMUX,
 			status: readStatus(),
 		});
@@ -293,7 +307,7 @@ tmuxTest(
 	},
 );
 
-test('nothing is settled while a space being set up or torn down has no stored names', async () => {
+test('nothing is settled while a space being torn down has no stored names', async () => {
 	const state = await testState();
 	const {registry, spaceIdentities} = state.daos;
 	await spaceIdentities.record({
@@ -308,7 +322,8 @@ test('nothing is settled while a space being set up or torn down has no stored n
 	});
 	// Above any pid_max, so no process has it.
 	await registry.reserveStart('NAMED-1', 99_999_999);
-	await registry.reserveStart('UNNAMED-1', 99_999_999);
+	await registry.add('UNNAMED-1');
+	await registry.markClosing('UNNAMED-1');
 	await registry.settle({
 		closing: new Set(),
 		liveSpaces: async () => ({kind: 'live', keys: new Set()}),
@@ -319,8 +334,34 @@ test('nothing is settled while a space being set up or torn down has no stored n
 	});
 	expect(registry.phase('UNNAMED-1')).toStrictEqual({
 		kind: 'phase',
+		phase: 'closing',
+	});
+});
+
+// A child's start is recorded as its idow begins, before it has any names.
+// It has no sessions, so it goes even when tmux can't say what runs.
+test('a start that died before its names were stored is dropped, and holds up nothing else', async () => {
+	const state = await testState();
+	const {registry} = state.daos;
+	await recordIdentities(state, ['NAMED-1']);
+	// Above any pid_max, so no process has it.
+	await registry.reserveStart('NAMED-1', 99_999_999);
+	await registry.reserveStart('UNNAMED-1', 99_999_999);
+	await registry.settle({
+		closing: new Set(),
+		liveSpaces: async () => ({kind: 'unavailable', reason: 'no tmux'}),
+	});
+	expect(registry.phase('UNNAMED-1')).toStrictEqual({kind: 'unknown'});
+	expect(registry.phase('NAMED-1')).toStrictEqual({
+		kind: 'phase',
 		phase: 'starting',
 	});
+
+	await registry.settle({
+		closing: new Set(),
+		liveSpaces: async () => ({kind: 'live', keys: new Set(['NAMED-1'])}),
+	});
+	expect(registry.openSpaces()).toStrictEqual(['NAMED-1']);
 });
 
 test('nothing is settled when tmux cannot say which sessions are alive', async () => {

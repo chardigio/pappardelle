@@ -133,7 +133,7 @@ Remind the user to quit and relaunch the TUI to see the change.
 
 Keybindings are single-key shortcuts in the Pappardelle TUI. Ask with `AskUserQuestion`:
 
-1. **Which key?** — single character. Blocked: `j`, `k`, `n`, `q`, `?`. Allowed but shadows a built-in default: `g`, `i`, `d`, `o`, `e`, `p`, `K`
+1. **Which key?** — single character. Blocked: `j`, `k`, `n`, `q`, `?`. Allowed but shadows a built-in default: `g`, `i`, `d`, `o`, `e`, `p`, `K`, `s`, `x`
 2. **What should it do?** — run a bash command (`run`), run a skill in the agent (`send_skill`, named without `/` or `$`: the agent's prefix is added), or send text to the agent as-is (`send_to_claude`, for the agent's own commands like `/compact`)
 3. **Display name** — shown in the help overlay
 4. **Shared or personal?** — shared goes in `.pappardelle.yml`, personal goes in `.pappardelle.local.yml`
@@ -382,10 +382,12 @@ Rules to apply when editing:
 
 `agents:` is a top-level map of permanent agents under the sous-chef. Each key is the partner's name (lowercase, starts with a letter, not `main`). Ask which kind:
 
-- **Launched**: `agent_profile` (optional, falls back to the top-level `agent_profile`) and `initialization_command` (optional, first launch only). It runs in the main repo root on first select. A Claude partner keeps its own auto memory under `~/.pappardelle/repos/<repo>/agents/<name>/memory`.
+- **Launched**: `agent_profile` (optional, falls back to the top-level `agent_profile`), `initialization_command` (optional, first launch only) and `instructions_file` (optional: a file of standing instructions it is prompted to read at every launch, relative to the main repo root, `~/…` or absolute). It runs in the main repo root, starting when it is added to a running TUI's config or, for one already configured when the TUI starts, on first select. A Claude partner keeps its own auto memory under `~/.pappardelle/repos/<repo>/agents/<name>/memory`.
 - **Attach**: `attach: {socket, session}` for a session that something else keeps running on its own tmux server. Tell the user that process must export `PAPPARDELLE_REPO=<repo>` and `PAPPARDELLE_SPACE=<name>`, or its status dot stays `?`, and that it can keep its own memory with `claude --settings '{"autoMemoryDirectory": "<folder>"}'`. Add `tmux: <path>` when that server runs its own tmux binary. An `agent_profile` on an attach partner starts nothing: the process reads its model and effort with `pappardelle agent-profile flags <name>`. The viewer never takes the size from a client a person attached, unless `resize: true`
 
-Offer an `emoji` and a one-line `description` (its role, at most 120 characters; the sous-chef and the partner read it) for each. Do not prompt about partner agents during unrelated edits, and never suggest one for a task that needs its own branch: that is a workspace.
+A partner can have `automations:`, a list of scripts whose output is sent to it: each has a `name` and a `run` command, and either `every:` (`5m`, with an optional `when: weekdays 09:00-18:00`) or no `every:` for a long-lived one that prints a line per event. Ask what each should watch and how often; a script prints only what the partner should hear, and nothing when there is nothing new. `ignore:` lists regular expressions, in single quotes, for lines not to send. Try each one with `pappardelle partner dry-run <partner> <name>`, which prints what would be sent and sends nothing (a long-lived one is stopped after 30 seconds, or `--for`); a running TUI starts an automation as soon as it is in the config. See `pappardelle-config.md`, Automations, for buffering, the state folder and the first-run variable.
+
+Offer an `emoji` and a one-line `description` (its role, at most 120 characters; the sous-chef and the partner read it) for each. A running TUI starts a launched partner as soon as it is added, and drops its conversation when its `initialization_command` changes (a running one restarts fresh at once), so write a new partner's whole entry in one save. The sous-chef writes entries with its `partner_add` and `partner_remove` tools; `partner_add` doesn't take `instructions_file` or `automations`, which are added to the file by hand and which it keeps. Do not prompt about partner agents during unrelated edits, and never suggest one for a task that needs its own branch: that is a workspace.
 
 ## Configuring the Companion Pane Command
 
@@ -427,7 +429,7 @@ layout:
   companion_width: '45%'
 ```
 
-Claude takes whatever the rail and companion leave, so `claude_width` only matters when one of the side panes is unset. A border the user drags by hand wins for the rest of the session. Pappardelle reads `layout` at startup, so it needs a restart after an edit. Full rules are in `pappardelle-config.md` under "Pane Widths".
+Claude takes whatever the rail and companion leave, so `claude_width` only matters when one of the side panes is unset. A border the user drags by hand wins until `layout` is edited, which applies as soon as it is saved. Full rules are in `pappardelle-config.md` under "Pane Widths".
 
 ## Configuring the IDE Command
 
@@ -469,7 +471,9 @@ Profile `vars` keys also become template variables (e.g., `vars: { APP_DIR: "src
 
 `workspace_aware_agents: true` (top level, off by default) gives agents in the repo the pappardelle MCP tools and instructions, and the companion rules at launch. Off, the MCP server serves nothing there. Running agents keep what they started with.
 
-`sous_chef: {enabled: true}` (top level, off by default, needs `workspace_aware_agents: true`) runs the main checkout's agent as the sous-chef: the rail, the agent pane's frame and window titles show the main space as `sous-chef`, Claude launches with `--name <repo>-sous-chef` (`<repo>-main` outside sous-chef mode), supported agents (Claude, Codex, agy, or profiles with `prompt_args`) open with `<skill_prefix>sous-chef` as their first prompt, and its instructions say it coordinates the repo's spaces. `sous_chef.agent_profile` picks the agent profile the sous-chef launches with (falling back to the top-level `agent_profile`; workspace profiles keep their own), and `sous_chef.key` the tmux key that jumps to it (default `M-s`, `false` or `''` turns it off). The boolean `sous_chef: true` is rejected; a leftover top-level `sous_chef_key` is ignored, so move it to `sous_chef.key`. It applies when the TUI next starts the main checkout's agent session, so a running one needs ending first. The user's own instructions for the sous-chef go in `SOUS-CHEF.md` at the main checkout's root, not in the config. Set it only when the user asks for sous-chef mode or a main session that watches the other spaces.
+`sous_chef: {enabled: true}` (top level, off by default, needs `workspace_aware_agents: true`) runs the main checkout's agent as the sous-chef: the rail, the agent pane's frame and window titles show the main space as `sous-chef`, Claude launches with `--name <repo>-sous-chef` (`<repo>-main` outside sous-chef mode), supported agents (Claude, Codex, agy, or profiles with `prompt_args`) open with `<skill_prefix>sous-chef` as their first prompt, and its instructions say it coordinates the repo's spaces. `sous_chef.agent_profile` picks the agent profile the sous-chef launches with (falling back to the top-level `agent_profile`; workspace profiles keep their own), `sous_chef.key` the tmux key that jumps to it (default `M-s`, `false` or `''` turns it off), and `sous_chef.emoji` the emoji left of main's row and before `main` in Rex's Switch Space picker in sous-chef mode (default `default_emoji`, then 👨‍🍳; `''` keeps the slot blank). Set `emoji` only when the user asks; it changes the rail as soon as the config is saved. The boolean `sous_chef: true` is rejected; a leftover top-level `sous_chef_key` is ignored, so move it to `sous_chef.key`. The launch settings apply when the TUI next starts the main checkout's agent session, so a running one needs ending first. The user's own instructions for the sous-chef go in `SOUS-CHEF.md` at the main checkout's root, not in the config. Set it only when the user asks for sous-chef mode or a main session that watches the other spaces.
+
+With sous-chef mode on, a space first opened on an epic launches its agent as a station chef, which coordinates the epic through child spaces: `<skill_prefix>station-chef` is its first prompt. `station_chef: {agent_profile: NAME}` (top level) picks the agent profile a station chef first launches with, a name from `agent_profiles` (or `claude`). Without it, or with `''`, a station chef launches with its workspace profile's agent profile. A space that already ran keeps the agent profile it last ran, and `--agent-profile` or `space_open`'s `agent_profile` picks another for one open. Set it only when the user asks for station chefs on a different agent.
 
 `status_notifications` (top level: `sous_chef`, the default, `all` or `off`) sets how the TUI reports spaces to its terminal as OSC 7501 program status. With `sous_chef` every space shows in the terminal's preview but only the main space reports blocked, error and done, the states a terminal such as Rex rings for; `all` lets every space ring, and `off` reports nothing. Change it when the user wants more or fewer terminal notifications.
 
@@ -477,9 +481,9 @@ Profile `vars` keys also become template variables (e.g., `vars: { APP_DIR: "src
 
 - **Always read the existing config before editing** — use the Read tool to get current state
 - **Use `AskUserQuestion` liberally** — don't guess what the user wants, ask
-- **Validate after editing** — check YAML syntax is correct
+- **Validate after editing** — run `pappardelle config check` (the `config_check` tool), which prints the config's validation errors, not just YAML syntax, and the keys Pappardelle doesn't know. It ignores those and still loads, so fix each one you wrote
 - **Shared vs personal**: changes to `.pappardelle.yml` affect everyone on the team; `.pappardelle.local.yml` is gitignored and personal
-- **Reserved keybinding keys**: `j`, `k`, `n`, `q`, `?` — never assign these. `g`, `i`, `d`, `o`, `e`, `p`, `K` are assignable, but each replaces a built-in default; say which default the user is giving up
+- **Reserved keybinding keys**: `j`, `k`, `n`, `q`, `?` — never assign these. `g`, `i`, `d`, `o`, `e`, `p`, `K`, `s`, `x` are assignable, but each replaces a built-in default; say which default the user is giving up
 - **Command fields**: every command needs `name` (string) and `run` (string). Optional: `continue_on_error` (bool), `background` (bool)
 - If the user's request matches the arguments passed to this skill (e.g., `/configure-pappardelle add a keybinding for running tests`), skip the initial "what do you want to configure" question and jump directly to the relevant section
-- **Restart required**: after making config changes, remind the user that any running Pappardelle TUI must be restarted to pick up the changes — press `q` to quit, then re-launch with `pappardelle`
+- **Live reload**: a running Pappardelle TUI picks up config edits without a restart. An agent's launch settings apply at its next start, and `backend:` and the tracker and VCS host settings need a TUI restart (press `q`, then run `pappardelle` again)

@@ -22,7 +22,6 @@ import {
 	STATUS_PANE_FORMAT,
 	STATUS_PANE_OPTION,
 	statusMarker,
-	statusSocket,
 	statusTmuxArgs,
 	type ProgramStatusDao,
 	type SnapshotPublisher,
@@ -53,7 +52,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 	async attach(
 		key: string,
 		session: string,
-		socket?: string,
+		socket: string,
 		run?: StatusTmuxRunner,
 		monitorTokenFile?: string,
 	): Promise<StatusPane | null> {
@@ -72,7 +71,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		key: string,
 		session: string,
 		located: LocatedStatusPane | undefined,
-		socket = statusSocket(),
+		socket: string,
 		run: StatusTmuxRunner = runStatusTmux,
 		monitorTokenFile?: string,
 	): Promise<StatusPane | null> {

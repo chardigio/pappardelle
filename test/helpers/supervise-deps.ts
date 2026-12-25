@@ -12,16 +12,17 @@ import type {ProgramStatusDao} from '../../source/program-status-monitor.ts';
 import type {SpaceIdentityDao} from '../../source/space-identity.ts';
 import type {OuterTmuxRunner} from '../../source/tmux.ts';
 import {memoryRelays} from './memory-relays.ts';
-import {idowIdentities} from './state.ts';
+import {idowIdentities, spacesNamedBy} from './state.ts';
 import {innerServerOver} from './tmux-command-list.ts';
 import {OUTSIDE_TMUX, readStatus} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';
 
 /**
  * Supervise deps for repo `repo` with one space, STA-1, whose agent is
- * unknown to the hooks. A dep the test does not pass fails the test when
- * called, so each test states what its command reads. `identities` and
- * `readSnapshot` are what the runtime reads the agents' names and reports from.
+ * unknown to the hooks, called by main with no space under a parent. A dep
+ * the test does not pass fails the test when called, so each test states what
+ * its command reads. `identities` and `readSnapshot` are what the runtime
+ * reads the agents' names and reports from.
  */
 export function superviseDeps(
 	options: Partial<SuperviseDeps> & {
@@ -50,6 +51,7 @@ export function superviseDeps(
 		givenRunner ?? (() => unreachable('runner is not stubbed'));
 	const deps: SuperviseDeps = {
 		repo: () => 'repo',
+		followConfig: () => () => {},
 		resolveKey: async raw => raw,
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),
@@ -61,7 +63,7 @@ export function superviseDeps(
 		}),
 		// The agent's screen is read through the runtime, over the same tmux.
 		runtime: tmuxRuntime({
-			identities,
+			spaces: spacesNamedBy(identities),
 			runners: {
 				inner: innerServerOver(runner),
 				outer: () => unreachable('supervise never reaches the default server'),
@@ -104,9 +106,28 @@ export function superviseDeps(
 		spawnRelayWatch: () => unreachable('spawnRelayWatch is not stubbed'),
 		timers: () => unreachable('timers is not stubbed'),
 		withAnswerLock: async (_key, task) => task(),
-		caller: 'main',
+		caller: {kind: 'space', key: 'main'},
+		moves: () => unreachable('moves is not stubbed'),
+		sousChefMode: () => false,
+		reportToSousChef: async () =>
+			unreachable('reportToSousChef is not stubbed'),
+		stations: () => ({
+			kind: 'stations',
+			stations: {open: new Set(), starting: new Set(), parents: new Map()},
+		}),
+		wakeLoopRuns: () => unreachable('wakeLoopRuns is not stubbed'),
+		takeWakeLoopLock: () => unreachable('takeWakeLoopLock is not stubbed'),
+		logger: {
+			info: () => unreachable('logger.info is not stubbed'),
+			warn: () => unreachable('logger.warn is not stubbed'),
+		},
 		readStdin: async () => undefined,
 		followStdin: () => unreachable('followStdin is not stubbed'),
+		config: () => null,
+		observeConfig: () => () => {},
+		onStop: () => unreachable('onStop is not stubbed'),
+		mainRoot: () => '/main',
+		scriptBaseEnv: () => ({}),
 		postToSession: null,
 		out: text => out.push(text),
 		err: text => err.push(text),

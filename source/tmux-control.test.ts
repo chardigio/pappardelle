@@ -238,9 +238,9 @@ test('a command waiting on a client that another command timed out answers timed
 		[
 			`import {enableTmuxControlClients, innerKillSession} from ${JSON.stringify(path.join(import.meta.dir, 'tmux.ts'))};`,
 			'enableTmuxControlClients();',
-			"const first = innerKillSession('first');",
+			"const first = innerKillSession('first', 'pappardelle_inner');",
 			'await Bun.sleep(500);',
-			"const second = innerKillSession('second');",
+			"const second = innerKillSession('second', 'pappardelle_inner');",
 			'console.log(JSON.stringify(await Promise.all([first, second])));',
 			'process.exit(0);',
 		].join('\n'),

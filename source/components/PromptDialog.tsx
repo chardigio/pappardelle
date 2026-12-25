@@ -11,19 +11,20 @@ import {
 	determineProfileForInput,
 	exampleIssueKeys,
 	listAgentProfiles,
-	loadAgentProfileSources,
 	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
 	resolveAgentProfileName,
-	type ConfigLoad,
 	type PappardelleConfig,
 	type ProfileSelection,
 } from '../config.ts';
 import {inlineConfigErrors} from '../config-errors.ts';
 import {reportConfigLoad} from '../config-report.ts';
+import {
+	agentProfileSources,
+	type ConfigSnapshot,
+} from '../config-repository.ts';
 import {truncateToWidth} from '../truncate-to-width.ts';
 import {useWidthMethod} from './use-width-method.ts';
-import {createIssueTracker} from '../providers/index.ts';
 import type {IssueTrackerProvider} from '../providers/types.ts';
 import {
 	applySkillCompletion,
@@ -50,8 +51,15 @@ import {
 	type ProfileOption,
 } from '../profile-picker.ts';
 import {useSkillSnapshot} from '../use-skill-snapshot.ts';
+import {skillRoots} from '../skill-completion.ts';
+import type {Checkout} from '../space-target.ts';
 import {pickAgentProfileInPopup} from '../popup/agent-profile.ts';
-import {cutAgentProfileName} from '../agent-profile-picker.ts';
+import {
+	agentProfileRequest,
+	cutAgentProfileName,
+	withAgentProfilePick,
+} from '../agent-profile-picker.ts';
+import {useTuiServices} from '../tui-services.tsx';
 import {ReadyWorkList, useReadyWork} from './ReadyWork.tsx';
 import {INPUT_INDEX, resolveSubmission} from './ready-picker.ts';
 import {promptDialogLayout} from './prompt-dialog-layout.ts';
@@ -64,8 +72,11 @@ function rowKey(option: ProfileOption): string {
 }
 
 interface Props {
-	/** The config read when the dialog was asked for. */
-	configLoad: ConfigLoad;
+	/** The config when the dialog was asked for. */
+	snapshot: ConfigSnapshot;
+	tracker: IssueTrackerProvider;
+	/** Where the dialog reads the beads issue prefix and the repo's skills. */
+	checkout: Checkout;
 	onSubmit: (
 		prompt: string,
 		profileName: string | null,
@@ -90,7 +101,9 @@ interface Props {
 }
 
 export default function PromptDialog({
-	configLoad: openedWith,
+	snapshot: openedWith,
+	tracker,
+	checkout: {repoRoot, mainRoot},
 	onSubmit,
 	onCancel,
 	savedProfileFor,
@@ -98,6 +111,7 @@ export default function PromptDialog({
 	availableHeight,
 	hasPopup,
 }: Props) {
+	const services = useTuiServices();
 	const [prompt, setPrompt] = useState('');
 	// Both boxes are always on screen; this is purely which one has focus.
 	const [isPicking, setIsPicking] = useState(false);
@@ -121,18 +135,7 @@ export default function PromptDialog({
 	// from wherever you are.
 	const [isPickingSkill, setIsPickingSkill] = useState(false);
 
-	// Resolved once. `createIssueTracker` throws when no provider is configured,
-	// and every capability the dialog gates on — ready listing, closing — is a
-	// question about this one object, so it is the only place that has to ask.
-	const tracker = useMemo((): IssueTrackerProvider | null => {
-		try {
-			return createIssueTracker();
-		} catch {
-			return null;
-		}
-	}, []);
-
-	const skills = useSkillSnapshot();
+	const skills = useSkillSnapshot(skillRoots(repoRoot));
 
 	const query = skillQuery(prompt);
 	const completions = useMemo(
@@ -179,19 +182,21 @@ export default function PromptDialog({
 	};
 
 	const configLoad = useMemo(() => {
-		reportConfigLoad(openedWith);
-		return openedWith;
+		reportConfigLoad(openedWith.load);
+		return openedWith.load;
 	}, [openedWith]);
 	const config = configLoad.kind === 'valid' ? configLoad.config : null;
 	// A prefix bd is still answering for arrives while the dialog is open.
-	const [beadsPrefix, setBeadsPrefix] = useState(() => readBeadsIssuePrefix());
+	const [beadsPrefix, setBeadsPrefix] = useState(() =>
+		readBeadsIssuePrefix(mainRoot),
+	);
 	useEffect(() => {
-		void loadBeadsIssuePrefix().then(setBeadsPrefix);
-	}, []);
+		void loadBeadsIssuePrefix(mainRoot).then(setBeadsPrefix);
+	}, [mainRoot]);
+	// The last good config, so an invalid edit keeps the examples it had.
 	const exampleKeys = useMemo(
-		() =>
-			config ? exampleIssueKeys(config, () => beadsPrefix) : ['STA-123', '123'],
-		[config, beadsPrefix],
+		() => exampleIssueKeys(openedWith.config, tracker.name, beadsPrefix),
+		[openedWith.config, tracker.name, beadsPrefix],
 	);
 	const placeholder = useMemo(
 		() =>
@@ -225,8 +230,8 @@ export default function PromptDialog({
 	// the profile the picker will preselect.
 	const preview = useMemo((): ProfileSelection | null => {
 		if (!config) return null;
-		return determineProfileForInput(config, effectiveInput);
-	}, [config, effectiveInput]);
+		return determineProfileForInput(config, effectiveInput, beadsPrefix);
+	}, [config, effectiveInput, beadsPrefix]);
 	const canOverrideAgent = useMemo(
 		() =>
 			hasPopup && config !== null && listAgentProfiles(config, {}).length > 1,
@@ -248,9 +253,10 @@ export default function PromptDialog({
 						effectiveInput,
 						canOverrideAgent,
 						savedProfileFor?.(effectiveInput, config),
+						beadsPrefix,
 					)
 				: [],
-		[config, effectiveInput, canOverrideAgent, savedProfileFor],
+		[config, effectiveInput, canOverrideAgent, savedProfileFor, beadsPrefix],
 	);
 
 	const shownOptions =
@@ -398,43 +404,33 @@ export default function PromptDialog({
 		loadedConfig: PappardelleConfig,
 	) => {
 		const key = rowKey(option);
-		// The deferred row's profile isn't known until idow fetches the issue, so
-		// it gets a row of its own, named '', that leaves the choice to idow.
-		const profileDefault =
-			option.kind === 'profile'
-				? resolveAgentProfileName(
-						loadedConfig,
-						undefined,
-						option.name ?? undefined,
-					)
-				: '';
 		agentPopupOpen.current = true;
 		let name: string | null;
 		try {
 			const agentProfiles = listAgentProfiles(
 				loadedConfig,
-				await loadAgentProfileSources(),
+				agentProfileSources(openedWith),
 			);
-			name = await pickAgentProfileInPopup({
-				options:
+			name = await pickAgentProfileInPopup(
+				services,
+				agentProfileRequest(
+					agentProfiles,
 					option.kind === 'profile'
-						? agentProfiles
-						: [
-								{name: '', source: "whichever the issue's profile uses"},
-								...agentProfiles,
-							],
-				selected: agentOverrides[key] ?? profileDefault,
-				profileDefault,
-			});
+						? resolveAgentProfileName(
+								loadedConfig,
+								undefined,
+								option.name ?? undefined,
+							)
+						: '',
+					agentOverrides[key],
+				),
+			);
 		} finally {
 			agentPopupOpen.current = false;
 		}
 
 		if (name === null) return;
-		setAgentOverrides(current => {
-			const {[key]: _previous, ...rest} = current;
-			return name === profileDefault ? rest : {...rest, [key]: name};
-		});
+		setAgentOverrides(current => withAgentProfilePick(current, key, name));
 	};
 
 	// The list re-ranks on every keystroke, so an index parked deep in a long
@@ -459,6 +455,7 @@ export default function PromptDialog({
 			configLoad,
 			resolved,
 			canOverrideAgent,
+			beadsPrefix,
 		);
 		switch (decision.kind) {
 			case 'none': {

@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import {test, expect} from 'bun:test';
-import {exited, NOT_FOUND} from '../test/helpers/process-outcome.ts';
+import {exited, NOT_FOUND, TIMED_OUT} from '../test/helpers/process-outcome.ts';
 import type {ProcessOutcome} from './subprocess.ts';
 import {
 	BeadsProvider,
 	MAX_RETRIES,
 	beadsIssuePrefix,
-	buildIssuePopupArgv,
+	beadsLineage,
 	beadsStateName,
 	beadsStateType,
 	mapBeadsIssue,
@@ -754,11 +754,13 @@ test('createComment gives up immediately when bd is missing', async () => {
 
 // Misc surface
 
-test('openIssue popup is pinned to the main repo root', () => {
+test('the issue popup is pinned to the main repo root', () => {
 	// A popup launched from a worktree pane would otherwise read that worktree's
 	// checked-out .beads/ copy instead of the database the rail is showing.
-	const argv = buildIssuePopupArgv(REPO_ROOT, 'bd-a1b2');
+	const {provider} = providerReturning('[]');
+	const {argv, title} = provider.issuePopup('bd-a1b2');
 	expect(argv[argv.indexOf('-C') + 1]).toBe(REPO_ROOT);
+	expect(title).toBe('bd-a1b2');
 });
 
 test('getWorkflowStateColor resolves a display name back to its color', async () => {
@@ -938,4 +940,164 @@ test('a bead that keeps failing to load warns once, not on every refresh', async
 		e.message.startsWith('Failed to fetch beads issue qa-gone'),
 	);
 	expect(warnings.length).toBe(1);
+});
+
+// Issue lineage: an issue's kind and tracker parent
+
+const EPIC = {...OPEN_ISSUE, id: 'pappardelle-jijn', issue_type: 'epic'};
+const EPIC_CHILD = {
+	...OPEN_ISSUE,
+	id: 'pappardelle-jijn.2',
+	issue_type: 'task',
+	parent: 'pappardelle-jijn',
+};
+
+test('beadsLineage reads an epic with no parent', () => {
+	expect(beadsLineage(EPIC)).toStrictEqual({kind: 'epic', parent: null});
+});
+
+test("beadsLineage reads an epic's child as an issue under it", () => {
+	expect(beadsLineage(EPIC_CHILD)).toStrictEqual({
+		kind: 'issue',
+		parent: 'pappardelle-jijn',
+	});
+});
+
+test('beadsLineage has no answer for a row without an issue type', () => {
+	expect(beadsLineage({id: 'pappardelle-jijn.2'})).toBe(null);
+});
+
+test('getIssueLineage asks bd show for the one issue', async () => {
+	const {provider, calls} = providerReturning(JSON.stringify([EPIC_CHILD]));
+	expect(await provider.getIssueLineage('pappardelle-jijn.2')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'issue', parent: 'pappardelle-jijn'},
+	});
+	expect(calls).toStrictEqual([['show', '--id=pappardelle-jijn.2', '--json']]);
+});
+
+test('getIssueLineage asks bd every time, since an issue can become an epic', async () => {
+	const {provider} = providerReturning(
+		JSON.stringify([{...EPIC, issue_type: 'feature'}]),
+		JSON.stringify([EPIC]),
+	);
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'issue', parent: null},
+	});
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'epic', parent: null},
+	});
+});
+
+test('getIssueLineage retries a bd show that failed', async () => {
+	const {provider} = providerReturning(
+		exited(1, 'database is locked'),
+		JSON.stringify([EPIC]),
+	);
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'epic', parent: null},
+	});
+});
+
+test('getIssueLineage is unavailable when bd show keeps failing', async () => {
+	const {provider, calls} = providerReturning(exited(1, 'no issue found'));
+	expect(await provider.getIssueLineage('qa-gone')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(calls.length).toBe(MAX_RETRIES);
+});
+
+// As bd 1.3.4 fails for a missing ID: exit 1, the error in the JSON on
+// stdout, a note for people on stderr.
+test('getIssueLineage reports an issue bd has none of, after one attempt', async () => {
+	const {provider, calls} = providerReturning(
+		exited(
+			1,
+			"Issue qa-c99 not found\nHint: this ID may have never existed, or may reference a deleted/purged record with no trace left in the live database — try 'bd history qa-c99'\n",
+			JSON.stringify({
+				data: {
+					error: 'no issues found matching the provided IDs',
+					hint: '...',
+				},
+				schema_version: 1,
+			}),
+		),
+	);
+	expect(await provider.getIssueLineage('qa-c99')).toStrictEqual({
+		kind: 'not-found',
+	});
+	expect(calls.length).toBe(1);
+});
+
+test('getIssueLineage does not wait for bd again after a timeout, and getIssue does', async () => {
+	const {provider, calls} = providerReturning(TIMED_OUT);
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(calls.length).toBe(1);
+	await provider.getIssue('pappardelle-jijn');
+	expect(calls.length).toBe(1 + MAX_RETRIES);
+});
+
+test('getIssueLineage is unavailable without bd, after one attempt', async () => {
+	const {provider, calls} = providerReturning(NOT_FOUND);
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(calls.length).toBe(1);
+});
+
+test('getIssueLineage is unavailable when the row carries no issue type', async () => {
+	const {provider} = providerReturning(
+		JSON.stringify([{id: 'pappardelle-jijn.2', title: 'Trackers'}]),
+	);
+	expect(await provider.getIssueLineage('pappardelle-jijn.2')).toStrictEqual({
+		kind: 'unavailable',
+	});
+});
+
+// setIssueParent / makeIssueEpic
+
+test('setIssueParent and makeIssueEpic write through bd update, past a dash-led key', async () => {
+	const {provider, calls} = providerReturning('{}');
+	expect(
+		await provider.setIssueParent('-weird-xyz', 'pappardelle-jijn'),
+	).toStrictEqual({kind: 'written'});
+	expect(await provider.makeIssueEpic('-weird-xyz')).toStrictEqual({
+		kind: 'written',
+	});
+	expect(calls).toStrictEqual([
+		['update', '--parent=pappardelle-jijn', '--', '-weird-xyz'],
+		['update', '--type=epic', '--', '-weird-xyz'],
+	]);
+});
+
+test('a write bd refused carries what bd said', async () => {
+	const {provider} = providerReturning(
+		exited(1, 'Error: issue not found: qa-c99'),
+	);
+	expect(await provider.setIssueParent('qa-c99', 'qa-c1')).toStrictEqual({
+		kind: 'failed',
+		detail: 'Error: issue not found: qa-c99',
+	});
+});
+
+test('a write without bd fails', async () => {
+	const {provider} = providerReturning(NOT_FOUND);
+	expect(await provider.makeIssueEpic('qa-c1')).toMatchObject({kind: 'failed'});
+});
+
+test('a parent written through bd drops the cached copy of the issue', async () => {
+	const {provider, calls} = providerReturning(
+		JSON.stringify([OPEN_ISSUE]),
+		'{}',
+		JSON.stringify([OPEN_ISSUE]),
+	);
+	await provider.getIssue('sddamico-hic');
+	await provider.setIssueParent('sddamico-hic', 'sddamico-epic');
+	await provider.getIssue('sddamico-hic');
+	expect(calls).toHaveLength(3);
 });

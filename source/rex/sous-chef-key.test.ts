@@ -151,6 +151,27 @@ describe('renderHelperLua', () => {
 		);
 		expect(lua).not.toContain('echo second');
 	});
+
+	const meta = (sousChefEmoji?: string) => ({
+		'session:a': {
+			repo: 'repo',
+			cwd: '/repo',
+			dbPath: '/state.db',
+			...(sousChefEmoji === undefined ? {} : {sousChefEmoji}),
+		},
+	});
+
+	test('session meta carries the sous-chef emoji only in sous-chef mode', () => {
+		expect(renderHelperLua({}, RAIL, meta('👨‍🍳'))).toContain(
+			'["session:a"] = {repo = "repo", cwd = "/repo", db_path = "/state.db", sous_chef_emoji = "👨‍🍳"},',
+		);
+		expect(renderHelperLua({}, RAIL, meta(''))).toContain(
+			'sous_chef_emoji = ""}',
+		);
+		expect(renderHelperLua({}, RAIL, meta())).not.toContain(
+			'sous_chef_emoji = ',
+		);
+	});
 });
 
 function optionKey(letter: string) {
@@ -535,6 +556,7 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 					repo: 'palette',
 					cwd: rex.dir,
 					dbPath: path.join(rex.dir, 'state.db'),
+					sousChefEmoji: '👨‍🍳',
 				},
 			);
 			expect(bound).toStrictEqual({kind: 'bound'});

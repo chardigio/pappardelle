@@ -22,10 +22,11 @@ import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
 import {readStatus} from '../../test/helpers/tmux-status.ts';
+import {spacesNamedBy} from '../../test/helpers/state.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import {until} from '../../test/helpers/wait.ts';
 import type {ShowRequest, SpaceRef, StartPolicy} from '../backend-port.ts';
-import {createBackend, readBackendEnv} from '../backends.ts';
+import {createBackend, readBackendEnv, readSettings} from '../backends.ts';
 import {layoutInputs} from '../layout-plan.ts';
 import {showSpace} from '../show-space.ts';
 import type {TuiMarker} from '../tui-marker.ts';
@@ -100,11 +101,12 @@ async function rexBackendOn(
 	marker: TuiMarker | null = null,
 ) {
 	return createBackend('rex', {
-		env: await readBackendEnv(envOverrides),
-		identities: {
+		settings: await readSettings(envOverrides),
+		checkout: {repoName: 'repo'},
+		spaces: spacesNamedBy({
 			get: () => unreachable('rex names blocks by label'),
 			list: () => unreachable('rex names blocks by label'),
-		},
+		}),
 		tuiMarker: {read: () => marker},
 		tmux: {
 			inner: () => unreachable('rex runs no tmux'),
@@ -224,6 +226,7 @@ test('dedicated session: creates pappardelle-<repo>, focuses via Remote Control 
 		runtime: lockedRuntime,
 		client: lockedFake.client,
 		tuiMarker: {read: () => null},
+		stateDb: '/state.db',
 		print: line => printed.push(line),
 	});
 	expect(await host.enter(LAUNCH)).toEqual({kind: 'delegated', exitCode: 0});
@@ -260,6 +263,7 @@ test('the rail reports itself to Rex, and a launcher that hands over to it does 
 			runtime,
 			client: fake.client,
 			tuiMarker: {read: () => null},
+			stateDb: '/state.db',
 			print() {},
 			write: sequence => written.push(sequence),
 		});
@@ -694,6 +698,7 @@ test('the Rex host follows the session again after its event stream ends, catchi
 		runtime,
 		client: fake.client,
 		tuiMarker: {read: () => null},
+		stateDb: '/state.db',
 		resubscribeMs: 10,
 	});
 	const session = await readySession(host);
@@ -1746,6 +1751,31 @@ test('close() and relaunch() detach floated space blocks without killing them', 
 	).toEqual(['REX-1', 'main']);
 });
 
+test('relaunch() keeps the rail on its Rex server', async () => {
+	const fake = fakeRex();
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const {layout} = await rexBackendOn(fake.client, {
+		REX_SERVER: '/run/rex-other.sock',
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(layout);
+
+	expect(await session.relaunch('pappardelle')).toEqual({kind: 'rerun'});
+
+	expect(
+		fake.calls.findLast(call => call.method === 'session.new_block'),
+	).toMatchObject({
+		args: {
+			options: {
+				env: {REX_SERVER: '/run/rex-other.sock', PAPPARDELLE_BACKEND: 'rex'},
+			},
+		},
+	});
+});
+
 test('toggleFloatingSpace rolls back move_block via detach_block when float_block fails', async () => {
 	const fake = fakeRex({windowCols: 200, windowRows: 50});
 	const {sessionId, railBlockId} = fake.createRailSession(
@@ -2174,6 +2204,7 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 			runtime,
 			client: iso.client,
 			tuiMarker: {read: () => null},
+			stateDb: '/state.db',
 			print() {},
 		});
 		expect(

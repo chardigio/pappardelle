@@ -13,12 +13,13 @@ import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
 import {snapshotOf} from '../../test/helpers/program-status.ts';
 import {readStatus} from '../../test/helpers/tmux-status.ts';
+import {spacesNamedBy} from '../../test/helpers/state.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import {until} from '../../test/helpers/wait.ts';
 import {named} from '../agent-keys.ts';
 import {parseAgentScreen} from '../agent-screen.ts';
 import type {SpaceRef, StartPolicy} from '../backend-port.ts';
-import {createBackend, readBackendEnv} from '../backends.ts';
+import {createBackend, readBackendEnv, readSettings} from '../backends.ts';
 import type {ProgramStatusInfo} from '../program-status.ts';
 import {WorkspaceStatuses} from '../workspace-status.ts';
 import {withBlankCells, type RexProgramStatusSource} from './runtime.ts';
@@ -40,11 +41,12 @@ async function rexRuntimeOn(
 	programStatus?: RexProgramStatusSource,
 ) {
 	return createBackend('rex', {
-		env: await readBackendEnv(envOverrides),
-		identities: {
+		settings: await readSettings(envOverrides),
+		checkout: {repoName: 'repo'},
+		spaces: spacesNamedBy({
 			get: () => unreachable('rex names blocks by label'),
 			list: () => unreachable('rex names blocks by label'),
-		},
+		}),
 		tmux: {
 			inner: () => unreachable('rex runs no tmux'),
 			outer: () => unreachable('rex runs no tmux'),
@@ -62,9 +64,12 @@ async function rexRuntimeOn(
 async function downRexRuntime() {
 	const missingSocket = path.join(tempDir('rexdown-'), 'missing.sock');
 	const server = `unix://${missingSocket}`;
-	return rexRuntimeOn(rexCliClient({server, env: process.env}), {
-		REX_SERVER: server,
-	});
+	return rexRuntimeOn(
+		rexCliClient({stateDb: '/unused/state.db', server, env: process.env}),
+		{
+			REX_SERVER: server,
+		},
+	);
 }
 
 async function harness(
@@ -368,6 +373,7 @@ test('restarted main companion preserves seeded flag', async () => {
 test('missing rex binary reports unavailable with install hint', async () => {
 	const missingPath = tempDir('norex-');
 	const client = rexCliClient({
+		stateDb: '/unused/state.db',
 		server: null,
 		env: {...process.env, PATH: missingPath},
 	});

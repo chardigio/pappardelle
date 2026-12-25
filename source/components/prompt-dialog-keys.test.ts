@@ -12,8 +12,13 @@ import {afterAll, beforeAll, test, expect} from 'bun:test';
 import {teardown} from '../../test/helpers/teardown.ts';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
+import {memoryTuiServices} from '../../test/helpers/tui-services.ts';
+import {TuiServicesProvider} from '../tui-services.tsx';
 import {skillRoots, skillSnapshot} from '../skill-completion.ts';
-import {readConfig} from '../config.ts';
+import {configPathsOf} from '../config.ts';
+import {fileConfigSource, readConfigOnce} from '../config-repository.ts';
+import {readCheckout} from '../space-target.ts';
+import {createProviders} from '../providers/index.ts';
 import PromptDialog from './PromptDialog.tsx';
 
 // The dialog reads its profiles and skills from the repository it runs in,
@@ -44,7 +49,7 @@ beforeAll(async () => {
 	process.env['HOME'] = path.join(sandbox, 'home');
 	delete process.env['PAPPARDELLE_MAIN_REPO_ROOT'];
 	// Loaded ahead so the dialog's first frame already offers the skills.
-	await skillSnapshot.refresh(skillRoots()!);
+	await skillSnapshot.refresh(skillRoots(repository));
 });
 
 afterAll(() => {
@@ -58,15 +63,27 @@ afterAll(() => {
 async function renderDialog() {
 	const submitted: Array<[string, string | null]> = [];
 	const view = await render(
-		React.createElement(PromptDialog, {
-			configLoad: await readConfig(),
-			onSubmit(prompt, profileName) {
-				submitted.push([prompt, profileName]);
-			},
-			onCancel() {},
-			availableWidth: 80,
-			hasPopup: false,
-		}),
+		React.createElement(
+			TuiServicesProvider,
+			{services: memoryTuiServices()},
+			React.createElement(PromptDialog, {
+				snapshot: await readConfigOnce(
+					fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+				),
+				tracker: createProviders({}).tracker,
+				checkout: {
+					repoName: 'repo',
+					repoRoot: repository,
+					mainRoot: repository,
+				},
+				onSubmit(prompt, profileName) {
+					submitted.push([prompt, profileName]);
+				},
+				onCancel() {},
+				availableWidth: 80,
+				hasPopup: false,
+			}),
+		),
 	);
 	teardown(async () => view.unmount());
 	return {view, submitted};

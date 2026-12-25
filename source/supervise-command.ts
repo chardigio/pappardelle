@@ -64,6 +64,8 @@ import {
 } from './pending-prompt.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
 import {
+	isOpenRelay,
+	isUnfinishedRelay,
 	relayedPrompt,
 	relayEnding,
 	relayExpired,
@@ -75,14 +77,30 @@ import {
 	type RelayState,
 } from './question-relays.ts';
 import {watchRelayGroup, type RelayWatchDeps} from './question-relay-watch.ts';
+import {isNotAsked, notAskedMessage, type NotAsked} from './not-asked.ts';
 import {
 	parseWatchAck,
-	wakeSousChef,
+	wakeSupervisor,
 	withoutRestingPartners,
-	type SousChefWakeDeps,
+	type SupervisorWakeDeps,
 	type WatchAck,
-} from './sous-chef-wake.ts';
+} from './supervisor-wake.ts';
 import {readCompanionPane} from './companion.ts';
+import {encodeAutomationEvent} from './automation-events.ts';
+import {
+	runAutomations,
+	type AutomationsChildDeps,
+} from './automations-child.ts';
+import type {PappardelleConfig} from './config.ts';
+import {
+	automationFailuresPath,
+	automationGroupsPath,
+	automationLastRunsPath,
+	automationLockPath,
+	DEFAULT_REPO_STATE_ROOT,
+	tryPidLock,
+	type PidLock,
+} from './tui-marker.ts';
 import {
 	fireJob,
 	limitLiftsAt,
@@ -103,17 +121,23 @@ import {
 	type SuperviseCommand,
 } from './supervise-args.ts';
 import {
+	callerLabel,
 	recordSupervision,
 	type ActionEntry,
 	type SuperviseEntry,
 } from './supervise-log.ts';
 import {
 	describeHold,
+	describeHoldRefusal,
 	describeJob,
+	describeMoveOutcome,
+	describeMoveRefusal,
+	describeSettleRefusal,
 	formatChange,
-	formatQuestion,
+	formatQuestionTabs,
 	formatState,
 	holdDelivery,
+	holdEscalation,
 	holdMessage,
 	type QuestionTab,
 	type SpaceChange,
@@ -121,6 +145,24 @@ import {
 	type WatchedPermission,
 } from './supervise-format.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
+import type {StationsLookup} from './space-parents-sqlite.ts';
+import {baseBranchOf} from './space-parents.ts';
+import {
+	moveNotes,
+	moveSpaces,
+	type MoveDeps,
+	type MoveOutcome,
+	type MoveResult,
+} from './move.ts';
+import {
+	mayRelay,
+	mayResolveHold,
+	maySettle,
+	relayerOf,
+	supervisorOf,
+	type Caller,
+	type Stations,
+} from './station.ts';
 import {
 	deliverSpaceMessage,
 	formatSpaceMessage,
@@ -141,6 +183,8 @@ export type AgyQuotaResult =
 
 export type SuperviseDeps = {
 	repo: () => string;
+	/** Rereads the config whenever it changes until the returned stop is called, for a command that runs until stopped. */
+	followConfig: () => () => void;
 	resolveKey: (raw: string) => Promise<string>;
 	/** The hook's status key for a space: `{repo}-{branch}` for main. */
 	hookKey: (key: string) => Promise<string>;
@@ -207,8 +251,32 @@ export type SuperviseDeps = {
 		key: string,
 		task: () => Promise<T>,
 	) => Promise<T | 'busy'>;
-	caller: string;
+	caller: Caller;
+	/** What a move reads and writes. */
+	moves: () => MoveDeps;
+	/** Whether main is the sous-chef. */
+	sousChefMode: () => boolean;
+	/** The sentence telling `key`'s agent to report to the sous-chef. */
+	reportToSousChef: (key: string) => Promise<string>;
+	/** Which spaces are open and whose child each is, read for each verb. */
+	stations: () => StationsLookup;
+	/** Whether a space's own wake loop covers its station: a running process holds its loop lock. */
+	wakeLoopRuns: (key: string) => Promise<boolean>;
+	/** Takes a space's loop lock for as long as this process runs. */
+	takeWakeLoopLock: (key: string) => Promise<PidLock>;
+	/** The daily log, for a command nobody watches the output of. */
+	logger: SupervisorWakeDeps['logger'];
 	readStdin: () => Promise<string | undefined>;
+	/** The last config that loaded, or null when none has. */
+	config: () => PappardelleConfig | null;
+	/** Calls `listener` after each config reload, until the returned stop is called. */
+	observeConfig: (listener: () => void) => () => void;
+	/** Calls `listener` once, when stdin closes or the process is signalled to stop. */
+	onStop: (listener: () => void) => void;
+	/** The main checkout's root. */
+	mainRoot: () => string;
+	/** What scripts this process starts inherit, before their own variables. */
+	scriptBaseEnv: () => NodeJS.ProcessEnv;
 	/** Each line on stdin as it comes; `closed` once it ends. */
 	followStdin: (onLine: (line: string) => void, closed: () => void) => void;
 	/** Posts to the inbox of the Claude Code session this runs under, when there is one. */
@@ -219,9 +287,10 @@ export type SuperviseDeps = {
 };
 
 const SCREEN_POLL_MS = 2000;
+// What a note from Pappardelle itself is signed as on an agent's own channel.
+const PAPPARDELLE_SENDER = 'pappardelle';
 // A timer set for a moment already gone wouldn't fire.
 const SOONEST_WAKE_MS = 60_000;
-const TAB_SETTLE_MS = 300;
 
 function withoutUsageLimit(report: AgentStateReport): AgentStateReport {
 	const state =
@@ -265,17 +334,11 @@ function withDeferredSchedules(
 	return deferredSchedules.length > 0 ? {...report, deferredSchedules} : report;
 }
 
-/** Why a verb stops: the backend's runtime could not be asked about `what`. */
-type NotAsked = {kind: 'unavailable'; what: string; reason: string};
-
 const notAsked = (key: string, {reason}: {reason: string}): NotAsked => ({
 	kind: 'unavailable',
 	what: `${key}'s agent`,
 	reason,
 });
-
-const notAskedMessage = ({what, reason}: NotAsked) =>
-	`Could not reach ${what}: ${reason}`;
 
 function reportNotAsked(read: NotAsked, deps: SuperviseDeps): number {
 	deps.err(notAskedMessage(read));
@@ -337,15 +400,6 @@ async function readReport(
 	return read.kind === 'report' ? read.report : notAsked(key, read);
 }
 
-function isNotAsked<T>(read: T | NotAsked): read is NotAsked {
-	return (
-		typeof read === 'object' &&
-		read !== null &&
-		'kind' in read &&
-		read.kind === 'unavailable'
-	);
-}
-
 /** The agent's screen, or null when it has no session. */
 async function readScreen(
 	key: string,
@@ -376,46 +430,212 @@ const asTab = ({
 	textOption,
 });
 
+/** Every question of a multi-question dialog, in order, and where it was. */
+type QuestionTabs = {tabs: QuestionTab[]; start: QuestionDialog['step']};
+
 /**
- * Every tab of a multi-question dialog. Right moves to the next question and
- * Left back; the dialog ends on the tab it started on.
+ * Every tab of a multi-question dialog, read from whichever step it shows.
+ * Left and Right move one step along its bar, which ends on the review step;
+ * the dialog is put back on the step it started on.
  */
 async function readQuestionTabs(
 	key: string,
 	report: AgentStateReport,
 	deps: SuperviseDeps,
-): Promise<QuestionTab[] | NotAsked> {
+): Promise<QuestionTabs | NotAsked> {
 	const first = report.question;
 	if (!first) throw new SuperviseUsageError(`${key} is not showing a question`);
-	const tabs: QuestionTab[] = [asTab(first)];
-	const press = async (direction: 'Right' | 'Left') => {
-		if ((await deps.sendKeys(key, [named(direction)])) !== 'sent') {
+	const count = first.tabs.length;
+	if (count < 2) return {tabs: [asTab(first)], start: first.step};
+	// A step as a place on the bar: the review step is past the last tab.
+	const place = (step: number | 'review') => (step === 'review' ? count : step);
+	const stepAt = (at: number) => (at === count ? 'review' : at);
+	const describe = (step: QuestionDialog['step']) =>
+		step === 'review'
+			? 'its review step'
+			: step === null
+				? 'a tab the screen does not say'
+				: `tab ${step + 1} (${first.tabs[step]})`;
+	// Arrows move the cursor in the free-text row instead of between tabs,
+	// open for typing or not, and from a multi-select's Next row Left opens it.
+	if (first.textOption?.open)
+		throw new SuperviseUsageError(
+			`${key}'s free-text row on ${describe(first.step)} is open for typing; its tabs can't be read until it is closed`,
+		);
+	if (first.cursor === null || first.cursor === first.textOption?.number)
+		throw new SuperviseUsageError(
+			`${key}'s selection on ${describe(first.step)} is not on an option; its tabs can't be read until it is on one`,
+		);
+	const atStart = (question: QuestionDialog) =>
+		question.step === first.step && question.question === first.question;
+	// Without styles a question tab doesn't say which it is (step null); the
+	// review step says so either way.
+	let styled = typeof first.step === 'number';
+	let shown = first;
+	let at = first.step === null ? null : place(first.step);
+
+	const move = async (direction: 'Left' | 'Right') => {
+		if ((await deps.sendKeys(key, [named(direction)])) !== 'sent')
 			throw new Error(`Could not press ${direction} in ${key}`);
-		}
+		const to =
+			at === null
+				? null
+				: Math.max(0, Math.min(count, at + (direction === 'Right' ? 1 : -1)));
+		const before = JSON.stringify(asTab(shown));
+		const target = to === null ? null : stepAt(to);
+		// Without styles only a move onto or off the review step shows for
+		// sure; a question tab shows as changed, and two tabs can read the same.
+		const unstyledTab = (question: QuestionDialog) =>
+			!styled &&
+			target !== 'review' &&
+			question.step === null &&
+			JSON.stringify(asTab(question)) !== before;
+		const settled = await settlesOn(
+			key,
+			({question}) =>
+				question !== null &&
+				(question.step === (target ?? 'review') || unstyledTab(question)),
+			deps,
+		);
+		if (isNotAsked(settled)) return settled;
+		const now =
+			settled?.question ??
+			(styled || target === 'review' ? null : await current());
+		if (isNotAsked(now)) return now;
+		if (typeof now?.step === 'number') styled = true;
+		if (
+			!now ||
+			(target !== null && now.step !== target && (styled || now.step !== null))
+		)
+			throw new Error(
+				`${key}'s question dialog did not move to ${describe(to === null ? null : stepAt(to))}`,
+			);
+		shown = now;
+		at = to;
+		return null;
 	};
 
-	const current = async () => readScreen(key, 60, deps);
+	const current = async () => {
+		const screen = await readScreen(key, 60, deps);
+		return isNotAsked(screen) ? screen : (screen?.question ?? null);
+	};
 
-	for (let index = 1; index < first.tabs.length; index++) {
-		await press('Right');
-		await deps.sleep(TAB_SETTLE_MS);
-		const screen = await current();
-		if (isNotAsked(screen)) return screen;
-		if (screen?.question) tabs.push(asTab(screen.question));
+	const moves = async (direction: 'Left' | 'Right', times: number) => {
+		for (let index = 0; index < times; index++) {
+			const moved = await move(direction);
+			if (moved) return moved;
+		}
+
+		return null;
+	};
+
+	let start = at;
+	const walk = async (): Promise<QuestionTab[] | NotAsked> => {
+		// Unstyled, the start is found by counting the presses to the review step.
+		if (start === null) {
+			for (let presses = 1; presses <= count && start === null; presses++) {
+				const moved = await move('Right');
+				if (moved) return moved;
+				if (shown.step === 'review') start = count - presses;
+			}
+
+			if (start === null)
+				throw new Error(
+					`${key}'s question dialog never reached its review step`,
+				);
+			at = count;
+		}
+
+		const toFirst = await moves('Left', at!);
+		if (toFirst) return toFirst;
+		const tabs = [asTab(shown)];
+		for (let index = 1; index < count; index++) {
+			const moved = await move('Right');
+			if (moved) return moved;
+			tabs.push(asTab(shown));
+		}
+
+		const last = count - 1;
+		const back = await moves(
+			start > last ? 'Right' : 'Left',
+			Math.abs(start - last),
+		);
+		return back ?? tabs;
+	};
+
+	let tabs: QuestionTab[] | NotAsked;
+	try {
+		tabs = await walk();
+	} catch (error) {
+		// The count of presses can't be trusted after a failure: go back by
+		// what the screen shows, if it still shows this dialog.
+		const now = start === null ? null : await current();
+		const seen = now && !isNotAsked(now) ? now : null;
+		const back =
+			seen && seen.step !== null && sameTabs(seen, first)
+				? start! - place(seen.step)
+				: null;
+		const pressed =
+			back !== null &&
+			(back === 0 ||
+				(await deps.sendKeys(
+					key,
+					Array.from({length: Math.abs(back)}, () =>
+						named(back < 0 ? 'Left' : 'Right'),
+					),
+				)) === 'sent');
+		const settled = pressed
+			? await settlesOn(
+					key,
+					({question}) => question !== null && atStart(question),
+					deps,
+				)
+			: null;
+		const where =
+			settled && !isNotAsked(settled)
+				? 'put back on the step it started on'
+				: `left on ${describe(seen?.step ?? null)}`;
+		throw new Error(
+			`${error instanceof Error ? error.message : String(error)}; the dialog was ${where}`,
+		);
 	}
 
-	for (let index = 1; index < first.tabs.length; index++) {
-		await press('Left');
-	}
-	await deps.sleep(TAB_SETTLE_MS);
-	const back = await current();
-	if (isNotAsked(back)) return back;
-	if (back?.question?.question !== first.question) {
-		throw new Error(`${key}'s question dialog did not return to its first tab`);
+	if (isNotAsked(tabs)) return tabs;
+	if (!atStart(shown))
+		throw new Error(
+			`${key}'s question dialog did not return to ${describe(first.step)}`,
+		);
+	// Claude selects the first row of a step it moves to; left on Submit
+	// answers, a review step would take an Enter meant for Cancel.
+	const rows = first.cursor - (shown.cursor ?? first.cursor);
+	if (rows !== 0) {
+		const direction = named(rows > 0 ? 'Down' : 'Up');
+		if (
+			(await deps.sendKeys(
+				key,
+				Array.from({length: Math.abs(rows)}, () => direction),
+			)) !== 'sent'
+		)
+			throw new Error(`Could not move ${key}'s selection back`);
+		const settled = await settlesOn(
+			key,
+			({question}) => question?.cursor === first.cursor,
+			deps,
+		);
+		if (isNotAsked(settled)) return settled;
+		if (!settled)
+			throw new Error(
+				`${key}'s question dialog did not select row ${first.cursor} again`,
+			);
 	}
 
-	return tabs;
+	// The walk's own read of the start tab has the first row selected.
+	if (start! < count) tabs[start!] = asTab(first);
+	return {tabs, start: stepAt(start!)};
 }
+
+const sameTabs = (a: QuestionDialog, b: QuestionDialog) =>
+	JSON.stringify(a.tabs) === JSON.stringify(b.tabs);
 
 async function waitFor(
 	command: Extract<SuperviseCommand, {verb: 'wait'}>,
@@ -536,59 +756,86 @@ function describeChanges(
 	);
 }
 
-/**
- * Why the caller may not answer prompts or resolve holds: only the chef and
- * the sous-chef in the main checkout do, or one space could approve its way
- * past another's hold.
- */
-async function refusedCaller(deps: SuperviseDeps): Promise<string | null> {
-	const own = await ownSpace(deps);
-	return own && own !== MAIN_WORKTREE_KEY
-		? `${own} is a space; only the chef or the sous-chef answers prompts and resolves holds`
-		: null;
-}
-
-/** The caller's own space, which watching every space leaves out. */
-async function ownSpace(deps: SuperviseDeps): Promise<string | null> {
-	if (deps.caller === 'user' || deps.caller.startsWith('timer:')) return null;
+/** The caller, its space named by its full key as the targets are. */
+async function callerOf(deps: SuperviseDeps): Promise<Caller> {
+	const {caller} = deps;
+	if (caller.kind !== 'space') return caller;
 	try {
-		return await deps.resolveKey(deps.caller);
+		return {kind: 'space', key: await deps.resolveKey(caller.key)};
 	} catch {
-		return deps.caller;
+		return caller;
 	}
 }
 
-/**
- * The agents of `keys`, or of every live space and `also` but `except`, with
- * their deferred schedules.
- */
-async function readSpaces(
-	deps: SuperviseDeps,
-	{
-		keys,
-		also,
-		except,
-	}: {
-		keys: readonly string[] | null;
-		also: readonly string[];
-		except: string | null;
-	},
-): Promise<AgentStateReport[] | NotAsked> {
-	let watched = keys;
-	if (!watched) {
-		const live = await listAgentKeys(deps.runtime, deps.repo());
-		if (live.kind === 'unavailable') {
-			return {...live, what: "the spaces' agents"};
-		}
+function currentStations(deps: SuperviseDeps): Stations | NotAsked {
+	const lookup = deps.stations();
+	return lookup.kind === 'stations'
+		? lookup.stations
+		: {
+				kind: 'unavailable',
+				what: 'the state database',
+				reason: String(lookup.error),
+			};
+}
 
-		const all = new Set([...live.keys, ...also]);
-		if (except) all.delete(except);
-		watched = [...all];
+/**
+ * The exit code when `rule` refuses the caller one of `targets`, with the
+ * reason printed; null when it may answer or relay them all. A target's relay
+ * counts for the rule while `counts` holds for it.
+ */
+async function refuseSettle(
+	targets: readonly string[],
+	rule: typeof maySettle | typeof mayRelay,
+	counts: typeof isOpenRelay,
+	deps: SuperviseDeps,
+): Promise<number | null> {
+	const stations = currentStations(deps);
+	if (isNotAsked(stations)) return reportNotAsked(stations, deps);
+	const caller = await callerOf(deps);
+	for (const target of targets) {
+		const relay = deps.relays().get(target);
+		const ruling = rule(
+			caller,
+			target,
+			stations,
+			relay && counts(relay, deps.now())
+				? {
+						relayer: relay.relayer,
+						relayerIsPartner: await deps.isPartnerAgent(relay.relayer),
+					}
+				: null,
+		);
+		if (ruling.kind === 'refused') {
+			deps.err(describeSettleRefusal(ruling.reason, target));
+			return POLICY_REFUSED_EXIT;
+		}
 	}
 
+	return null;
+}
+
+/**
+ * Every space with an agent, and `also`: a space of `also` that closed has
+ * none, and its supervisor still hears that it closed.
+ */
+async function liveSpaces(
+	also: readonly string[],
+	deps: SuperviseDeps,
+): Promise<string[] | NotAsked> {
+	const live = await listAgentKeys(deps.runtime, deps.repo());
+	return live.kind === 'unavailable'
+		? {...live, what: "the spaces' agents"}
+		: [...new Set([...live.keys, ...also])];
+}
+
+/** The agents of `keys`, with their deferred schedules. */
+async function readAgents(
+	keys: readonly string[],
+	deps: SuperviseDeps,
+): Promise<AgentStateReport[] | NotAsked> {
 	const jobs = deps.store().list();
 	const reads = await Promise.all(
-		watched.map(async key => readReport(key, deps, {quota: 'never'})),
+		keys.map(async key => readReport(key, deps, {quota: 'never'})),
 	);
 	const reports: AgentStateReport[] = [];
 	for (const report of reads) {
@@ -599,6 +846,37 @@ async function readSpaces(
 	return reports;
 }
 
+/**
+ * The agents of `keys`, or of the watcher's station: every live space and
+ * `also` that it supervises. The chef watches what main supervises.
+ */
+async function readSpaces(
+	deps: SuperviseDeps,
+	{
+		keys,
+		also,
+		watcher,
+	}: {
+		keys: readonly string[] | null;
+		also: readonly string[];
+		watcher: Caller;
+	},
+): Promise<AgentStateReport[] | NotAsked> {
+	if (keys) return readAgents(keys, deps);
+	const live = await liveSpaces(also, deps);
+	if (isNotAsked(live)) return live;
+	const stations = currentStations(deps);
+	if (isNotAsked(stations)) return stations;
+	const own = watcher.kind === 'space' ? watcher.key : null;
+	const supervisor = own ?? MAIN_WORKTREE_KEY;
+	return readAgents(
+		live.filter(
+			key => key !== own && supervisorOf(stations, key) === supervisor,
+		),
+		deps,
+	);
+}
+
 async function watchSpaces(
 	command: Extract<SuperviseCommand, {verb: 'watch'}>,
 	deps: SuperviseDeps,
@@ -607,7 +885,6 @@ async function watchSpaces(
 	const named = await Promise.all(
 		command.keys.map(async raw => deps.resolveKey(raw)),
 	);
-	const own = await ownSpace(deps);
 
 	// Once a space reported closed, watching every space forgets it.
 	const toCursor = (seen: WatchCursor) =>
@@ -626,7 +903,7 @@ async function watchSpaces(
 			keys: named.length > 0 ? named : null,
 			// A space in the cursor that has since closed still reports, as no_session.
 			also: Object.keys(command.since ?? {}),
-			except: own,
+			watcher: await callerOf(deps),
 		});
 	const targets = targetStates(command.until);
 	let reports = await read();
@@ -1169,6 +1446,9 @@ async function holdPrompt(
 			`Held ${hold.id}: ${reason}`,
 			prompt.command,
 			...holdDelivery(key, sent, message),
+			...(mayResolveHold(await callerOf(deps)).kind === 'refused'
+				? [holdEscalation(hold.id)]
+				: []),
 		].join('\n'),
 	);
 	return 0;
@@ -1262,9 +1542,12 @@ function notSupported(verb: string, deps: SuperviseDeps): number {
 }
 
 /**
- * The relay of the prompt a space shows, marked while the sous-chef's answer
+ * The relay of the prompt a space shows, marked while its relayer's answer
  * presses; `refused` when that prompt already ended in the space, which
- * says so instead of answering whatever the space shows now.
+ * says so instead of answering whatever the space shows now. Null for an
+ * answer by anyone else (a reopened parent's while main holds the relay):
+ * the relay stays as it is, so its watcher sees the prompt end in the space
+ * and dismisses the relayer's dialog.
  */
 async function claimRelay(
 	key: string,
@@ -1274,6 +1557,7 @@ async function claimRelay(
 	const store = deps.relays();
 	const relay = store.get(key);
 	if (!relay || relayExpired(relay, deps.now())) return null;
+	if (relay.relayer !== relayerOf(await callerOf(deps))) return null;
 	const {state} = relay;
 	if (state.kind === 'answered') return null;
 	if (state.kind === 'resolved' && state.told) return null;
@@ -1340,13 +1624,11 @@ async function relayAnswer(
 }
 
 async function relayQuestions(
-	raw: readonly string[],
+	keys: readonly string[],
 	deps: SuperviseDeps,
 	log: (entry: SuperviseEntry) => Promise<void>,
 ): Promise<number> {
-	const keys = [
-		...new Set(await Promise.all(raw.map(async key => deps.resolveKey(key)))),
-	];
+	const relayer = relayerOf(await callerOf(deps));
 	const group = deps.newRelayGroup();
 	const createdAt = deps.now().toISOString();
 	const relays: QuestionRelay[] = [];
@@ -1365,6 +1647,7 @@ async function relayQuestions(
 			key,
 			group,
 			header: relayHeader(key),
+			relayer,
 			state: {kind: 'open'},
 			createdAt,
 			dialogEndedAt: null,
@@ -1389,7 +1672,9 @@ async function relayQuestions(
 	// refused.
 	await store.deleteRelays(
 		stored
-			.filter(relay => headers.includes(relay.header))
+			.filter(
+				relay => relay.relayer === relayer && headers.includes(relay.header),
+			)
 			.map(relay => relay.key),
 	);
 	await store.save(relays);
@@ -1411,7 +1696,11 @@ async function relayQuestions(
 	return 0;
 }
 
-function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
+function relayWatchDeps(
+	group: string,
+	relayer: string,
+	deps: SuperviseDeps,
+): RelayWatchDeps {
 	const read = async (key: string) => {
 		const report = await readReport(key, deps, {quota: 'never'});
 		return isNotAsked(report) ? null : report;
@@ -1421,16 +1710,16 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 		group,
 		relays: deps.relays(),
 		read,
-		readMain: async () => read(MAIN_WORKTREE_KEY),
-		pressEscapeOnMain: async () =>
-			deps.sendKeys(MAIN_WORKTREE_KEY, [named('Escape')]),
-		sendToMain: async text => deps.send(MAIN_WORKTREE_KEY, text),
+		readRelayer: async () => read(relayer),
+		pressEscapeOnRelayer: async () => deps.sendKeys(relayer, [named('Escape')]),
+		sendToRelayer: async text => deps.send(relayer, text),
+		lockRelayer: async task => deps.withAnswerLock(relayer, task),
 		answerOf: async relay => relayAnswer(relay, deps),
 		async log(entry) {
 			await (deps.log ?? recordSupervision)(
 				deps.repo(),
 				`relay:${group}`,
-				{...entry, key: MAIN_WORKTREE_KEY},
+				{...entry, key: relayer},
 				deps.now(),
 			);
 		},
@@ -1439,15 +1728,58 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 	};
 }
 
+/** What the TUI's automations child runs on. */
+function automationDeps(deps: SuperviseDeps): AutomationsChildDeps {
+	const repo = deps.repo();
+	return {
+		tryLock: async () =>
+			tryPidLock(automationLockPath(DEFAULT_REPO_STATE_ROOT, repo)),
+		config: deps.config,
+		observeConfig: deps.observeConfig,
+		onStop: deps.onStop,
+		runner: {
+			repoName: repo,
+			mainRoot: deps.mainRoot(),
+			now: () => deps.now().getTime(),
+			baseEnv: deps.scriptBaseEnv(),
+		},
+		delivery: {
+			readState: async key => readState(key, deps, {quota: 'never'}),
+			channel: deps.messageChannel,
+			send: deps.send,
+			log(entry) {
+				void (deps.log ?? recordSupervision)(
+					repo,
+					'automations',
+					{
+						action: 'message',
+						key: entry.key,
+						sent: entry.sent,
+						detail: `${entry.detail} (${entry.via})`,
+					},
+					deps.now(),
+				);
+			},
+		},
+		lastRunsFile: automationLastRunsPath(DEFAULT_REPO_STATE_ROOT, repo),
+		failuresFile: automationFailuresPath(DEFAULT_REPO_STATE_ROOT, repo),
+		groupsFile: automationGroupsPath(DEFAULT_REPO_STATE_ROOT, repo),
+		emit: event => deps.out(encodeAutomationEvent(event)),
+		sleep: deps.sleep,
+		waitForChange: deps.waitForStatusChange,
+	};
+}
+
 /**
- * The sous-chef's MCP server runs this as its child and writes each of the
- * sous-chef's `space_watch` results to its stdin; it ends with the server.
+ * The supervisor's MCP server runs this as its child and writes each of the
+ * supervisor's `space_watch` results to its stdin; it ends with the server.
  * Each baseline it prints is where a restart takes up from.
  */
-function sousChefWakeDeps(
+function wakeDeps(
 	since: WatchCursor | undefined,
+	supervisor: string,
 	deps: SuperviseDeps,
-): SousChefWakeDeps {
+): SupervisorWakeDeps {
 	let acks: WatchAck[] = [];
 	let open = true;
 	deps.followStdin(
@@ -1465,22 +1797,28 @@ function sousChefWakeDeps(
 	};
 
 	return {
-		async readSpaces(also) {
-			const reports = await readSpaces(deps, {
-				keys: null,
-				also,
-				except: MAIN_WORKTREE_KEY,
-			});
+		stations: () => currentStations(deps),
+		wakeLoopRuns: deps.wakeLoopRuns,
+		...(supervisor === MAIN_WORKTREE_KEY
+			? {}
+			: {takeLoopLock: async () => deps.takeWakeLoopLock(supervisor)}),
+		async readSpaces(covered, also) {
+			const live = await liveSpaces(also, deps);
+			if (isNotAsked(live)) return live;
+			const reports = await readAgents(
+				live.filter(key => covered(key)),
+				deps,
+			);
 			return isNotAsked(reports)
-				? null
+				? reports
 				: withoutRestingPartners(reports, deps.isPartnerAgent);
 		},
-		readMain: async () => read(MAIN_WORKTREE_KEY),
-		sendToMain: async (text, options) =>
-			deps.send(MAIN_WORKTREE_KEY, text, options),
-		...(deps.postToSession ? {postToMain: deps.postToSession} : {}),
-		mainChannel: async () =>
-			deps.messageChannel(MAIN_WORKTREE_KEY, 'pappardelle'),
+		readSupervisor: async () => read(supervisor),
+		sendToSupervisor: async (text, options) =>
+			deps.send(supervisor, text, options),
+		...(deps.postToSession ? {postToSupervisor: deps.postToSession} : {}),
+		supervisorChannel: async () =>
+			deps.messageChannel(supervisor, PAPPARDELLE_SENDER),
 		takeAcks() {
 			const taken = acks;
 			acks = [];
@@ -1489,11 +1827,12 @@ function sousChefWakeDeps(
 		log(entry) {
 			(deps.log ?? recordSupervision)(
 				deps.repo(),
-				'sous-chef-wake',
-				{action: 'send', key: MAIN_WORKTREE_KEY, ...entry},
+				'wake',
+				{action: 'send', key: supervisor, ...entry},
 				deps.now(),
 			);
 		},
+		logger: deps.logger,
 		now: deps.now,
 		waitForChange: deps.waitForStatusChange,
 		running: () => open,
@@ -1889,7 +2228,12 @@ async function execute(
 	deps: SuperviseDeps,
 ): Promise<number> {
 	const log = async (entry: SuperviseEntry, caller = deps.caller) =>
-		(deps.log ?? recordSupervision)(deps.repo(), caller, entry, deps.now());
+		(deps.log ?? recordSupervision)(
+			deps.repo(),
+			callerLabel(caller),
+			entry,
+			deps.now(),
+		);
 	switch (command.verb) {
 		case 'screen': {
 			const key = await deps.resolveKey(command.key);
@@ -1929,10 +2273,29 @@ async function execute(
 				if (isNotAsked(tabs)) return reportNotAsked(tabs, deps);
 				deps.out(
 					command.json
-						? JSON.stringify({...report, ...(tabs ? {tabs} : {})}, null, 2)
+						? JSON.stringify(
+								tabs
+									? {
+											...report,
+											// Without styles only the walk finds the step shown.
+											question: {...report.question!, step: tabs.start},
+											tabs: tabs.tabs,
+										}
+									: report,
+								null,
+								2,
+							)
 						: [
 								formatState(report),
-								...(tabs ?? []).slice(1).map(tab => formatQuestion(tab)),
+								...(tabs && tabs.tabs.length > 1
+									? [
+											formatQuestionTabs(
+												report.question!.tabs,
+												tabs.tabs,
+												tabs.start,
+											),
+										]
+									: []),
 							].join('\n'),
 				);
 				return 0;
@@ -1979,13 +2342,14 @@ async function execute(
 		}
 
 		case 'answer': {
-			const refused = await refusedCaller(deps);
-			if (refused) {
-				deps.err(refused);
-				return POLICY_REFUSED_EXIT;
-			}
-
 			const key = await deps.resolveKey(command.key);
+			const refused = await refuseSettle(
+				[key],
+				maySettle,
+				isUnfinishedRelay,
+				deps,
+			);
+			if (refused !== null) return refused;
 			return runLocked(key, deps, async () => {
 				const before = await readReport(key, deps);
 				if (isNotAsked(before)) return reportNotAsked(before, deps);
@@ -2000,22 +2364,53 @@ async function execute(
 		}
 
 		case 'relay': {
-			const refused = await refusedCaller(deps);
-			if (refused) {
-				deps.err(refused);
-				return POLICY_REFUSED_EXIT;
-			}
-
-			return relayQuestions(command.keys, deps, log);
+			const keys = [
+				...new Set(
+					await Promise.all(
+						command.keys.map(async key => deps.resolveKey(key)),
+					),
+				),
+			];
+			const refused = await refuseSettle(keys, mayRelay, isOpenRelay, deps);
+			if (refused !== null) return refused;
+			return relayQuestions(keys, deps, log);
 		}
 
 		case 'relay-watch': {
-			await watchRelayGroup(relayWatchDeps(command.group, deps));
+			// One `relay` call records a whole group, so its relays share a relayer.
+			const [relay] = deps.relays().group(command.group);
+			if (relay) {
+				const stopFollowing = deps.followConfig();
+				try {
+					await watchRelayGroup(
+						relayWatchDeps(command.group, relay.relayer, deps),
+					);
+				} finally {
+					stopFollowing();
+				}
+			}
+
 			return 0;
 		}
 
-		case 'sous-chef-wake': {
-			await wakeSousChef(sousChefWakeDeps(command.since, deps));
+		case 'wake': {
+			const caller = await callerOf(deps);
+			if (caller.kind !== 'space') {
+				throw new SuperviseUsageError(
+					'watch --wake wakes the agent of the space it runs in; run it from a space',
+				);
+			}
+
+			const stopFollowing = deps.followConfig();
+			try {
+				await wakeSupervisor(
+					caller.key,
+					wakeDeps(command.since, caller.key, deps),
+				);
+			} finally {
+				stopFollowing();
+			}
+
 			return 0;
 		}
 
@@ -2043,16 +2438,11 @@ async function execute(
 				throw new SuperviseUsageError(
 					'message needs text, as an argument or on stdin',
 				);
-			const read = await readState(key, deps, {quota: 'never'});
-			if (read.kind === 'unavailable')
-				return reportNotAsked(notAsked(key, read), deps);
 			const from = await deps.resolveKey(command.from);
 			const sender = await deps.messageSender(from);
 			const body = formatSpaceMessage(sender, text);
-			const outcome = await deliverSpaceMessage(read.report, body, {
-				channel: await deps.messageChannel(key, sender),
-				send: async typed => deps.send(key, typed),
-			});
+			const outcome = await notifySpace(key, body, sender, deps);
+			if (isNotAsked(outcome)) return reportNotAsked(outcome, deps);
 			// A Codex caller's environment names no space, so the log takes the
 			// sender the message is tagged with.
 			await log(
@@ -2062,7 +2452,7 @@ async function execute(
 					sent: body,
 					detail: messageDetail(outcome),
 				},
-				from,
+				{kind: 'space', key: from},
 			);
 			const problem = messageProblem(outcome, key);
 			if (problem) {
@@ -2076,6 +2466,51 @@ async function execute(
 					: `Typed into ${key}'s input box and sent`,
 			);
 			return 0;
+		}
+
+		case 'reparent': {
+			const keys = [
+				...new Set(
+					await Promise.all(
+						command.keys.map(async key => deps.resolveKey(key)),
+					),
+				),
+			];
+			const to =
+				command.parent === null ? null : await deps.resolveKey(command.parent);
+			const caller = await callerOf(deps);
+			const moved = await moveSpaces({caller, keys, to}, deps.moves());
+			if (moved.kind === 'unreadable')
+				return reportNotAsked(
+					{
+						kind: 'unavailable',
+						what: 'the state database',
+						reason: String(moved.error),
+					},
+					deps,
+				);
+			if (moved.kind === 'refused') {
+				deps.err(
+					`${moved.refusals
+						.map(({key, reason}) => {
+							const why = describeMoveRefusal(reason, {key, to});
+							return key === null ? why : `${key}: ${why}`;
+						})
+						.join('\n')}. Nothing was moved`,
+				);
+				return 1;
+			}
+
+			for (const outcome of moved.outcomes) {
+				if (outcome.kind === 'failed')
+					deps.err(describeMoveOutcome(outcome, to));
+				else deps.out(describeMoveOutcome(outcome, to));
+				const detail = moveLogDetail(outcome, to);
+				if (detail) await log({action: 'reparent', key: outcome.key, detail});
+			}
+
+			await sendMoveNotes(moved, caller, deps);
+			return moved.outcomes.some(outcome => outcome.kind === 'failed') ? 1 : 0;
 		}
 
 		case 'schedule': {
@@ -2102,7 +2537,7 @@ async function execute(
 				return 1;
 			}
 
-			const caller = `timer:${job.id}`;
+			const caller: Caller = {kind: 'timer', id: job.id};
 			// Removed only after the log line is written: on macOS, booting out
 			// the job that fired ends this process.
 			const retired: Job[] = [];
@@ -2217,9 +2652,10 @@ async function execute(
 		}
 
 		case 'hold-resolve': {
-			const refused = await refusedCaller(deps);
-			if (refused) {
-				deps.err(refused);
+			const caller = await callerOf(deps);
+			const ruling = mayResolveHold(caller);
+			if (ruling.kind === 'refused') {
+				deps.err(describeHoldRefusal(ruling.reason));
 				return POLICY_REFUSED_EXIT;
 			}
 
@@ -2237,7 +2673,8 @@ async function execute(
 
 			if (
 				command.resolution === 'approve' &&
-				(await ownSpace(deps)) === hold.key
+				caller.kind === 'space' &&
+				caller.key === hold.key
 			) {
 				deps.err(
 					`${hold.key} can't approve its own hold; the chef decides ${hold.id}`,
@@ -2281,12 +2718,111 @@ async function execute(
 			return 0;
 		}
 
+		case 'automations': {
+			const stopFollowing = deps.followConfig();
+			try {
+				await runAutomations(automationDeps(deps));
+			} finally {
+				stopFollowing();
+			}
+
+			return 0;
+		}
+
 		case 'focus-log': {
 			if (!deps.railTools) return notSupported('focus-log', deps);
 			const logged = await deps.railTools.focusLog(command.seconds, deps.out);
 			if (logged.kind === 'done') return 0;
 			deps.err(logged.reason);
 			return 1;
+		}
+	}
+}
+
+/**
+ * Deliver a message to `key`'s agent as a space message from `sender`, or
+ * say why the runtime could not be asked.
+ */
+async function notifySpace(
+	key: string,
+	body: string,
+	sender: string,
+	deps: SuperviseDeps,
+): Promise<SpaceMessageOutcome | NotAsked> {
+	const read = await readState(key, deps, {quota: 'never'});
+	if (read.kind === 'unavailable') return notAsked(key, read);
+	return deliverSpaceMessage(read.report, body, {
+		channel: await deps.messageChannel(key, sender),
+		send: async typed => deps.send(key, typed),
+	});
+}
+
+/**
+ * Tell the moved spaces and their supervisors. A note that does not arrive
+ * leaves the move done: its text is printed for the caller to pass on.
+ */
+async function sendMoveNotes(
+	moved: Extract<MoveResult, {kind: 'done'}>,
+	caller: Caller,
+	deps: SuperviseDeps,
+): Promise<void> {
+	const mover =
+		caller.kind === 'space'
+			? `@${await deps.messageSender(caller.key)}`
+			: 'the chef';
+	const reports = new Map<string, string>();
+	if (deps.sousChefMode())
+		for (const outcome of moved.outcomes)
+			if (outcome.kind === 'moved')
+				reports.set(outcome.key, await deps.reportToSousChef(outcome.key));
+	const notes = moveNotes(moved.outcomes, moved, {
+		caller,
+		mover,
+		sousChefReport: deps.sousChefMode() ? key => reports.get(key)! : null,
+	});
+	for (const note of notes) {
+		const outcome = await notifySpace(
+			note.to,
+			note.body,
+			PAPPARDELLE_SENDER,
+			deps,
+		);
+		const problem = isNotAsked(outcome)
+			? notAskedMessage(outcome)
+			: messageProblem(outcome, note.to);
+		if (problem)
+			deps.err(`${problem}. Pass this on to ${note.to} yourself: ${note.body}`);
+	}
+}
+
+/** What the log keeps of one key's move; null for a key nothing was written for. */
+function moveLogDetail(
+	outcome: MoveOutcome,
+	parent: string | null,
+): string | null {
+	if (outcome.kind === 'unchanged') return null;
+	if (outcome.kind === 'failed') {
+		const {reason} = outcome;
+		return reason.kind === 'changed-meanwhile' &&
+			reason.trackerParent.kind === 'set'
+			? `tracker parent set to ${parent} (was ${reason.trackerParent.was ?? 'none'}), link not changed`
+			: null;
+	}
+
+	const {from, to, trackerParent} = outcome;
+	const base = to && baseBranchOf(to);
+	const where = `from ${from?.parent ?? 'no parent'} to ${to?.parent ?? 'no parent'}${base ? ` on ${base}` : ''}`;
+	switch (trackerParent.kind) {
+		case 'set': {
+			return `${where}; tracker parent set (was ${trackerParent.was ?? 'none'})`;
+		}
+
+		case 'kept': {
+			return `${where}; tracker parent kept`;
+		}
+
+		case 'untouched': {
+			return where;
 		}
 	}
 }

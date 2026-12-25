@@ -10,7 +10,9 @@ import {useWidthMethod} from './use-width-method.ts';
 import {maybeStripSkinTones, useTmuxSkinToneWide} from '../tmux-skin-tone.ts';
 import {focusFrame} from '../profile-picker.ts';
 import {openIssueForKey} from '../open-issue.ts';
+import {viewIssue} from '../popup/issue-viewer.ts';
 import type {IssueTrackerProvider, TrackerIssue} from '../providers/types.ts';
+import {useTuiServices} from '../tui-services.tsx';
 import {
 	INPUT_INDEX,
 	canCloseHighlightedRow,
@@ -43,15 +45,16 @@ export interface ReadyWork {
 }
 
 export function useReadyWork(
-	tracker: IssueTrackerProvider | null,
+	tracker: IssueTrackerProvider,
 	isActive: boolean,
 	popupAvailable: boolean,
 ): ReadyWork {
+	const services = useTuiServices();
 	const [issues, setIssues] = useState<TrackerIssue[]>([]);
 	// Resolved up front so trackers without a ready query never flash a loading
 	// row on their way to rendering nothing.
 	const [loading, setLoading] = useState(
-		() => typeof tracker?.listReadyIssues === 'function',
+		() => typeof tracker.listReadyIssues === 'function',
 	);
 	// The prompt field and this list share one cursor: INPUT_INDEX means the
 	// caret is in the text field, 0..n-1 point at a suggestion.
@@ -69,7 +72,7 @@ export function useReadyWork(
 
 		const load = async () => {
 			try {
-				const ready = (await tracker?.listReadyIssues?.()) ?? [];
+				const ready = (await tracker.listReadyIssues?.()) ?? [];
 				if (!cancelled) setIssues(ready);
 			} catch {
 				// A tracker that cannot answer leaves the list empty; the prompt
@@ -94,7 +97,7 @@ export function useReadyWork(
 	// Trackers that can't close an issue locally leave closeIssue undefined; the
 	// keybinding and its hint disappear rather than failing on the keystroke.
 	const closeKeyActive = canCloseHighlightedRow(
-		typeof tracker?.closeIssue === 'function',
+		typeof tracker.closeIssue === 'function',
 		index,
 	);
 	const openKeyActive = hasHighlightedRow(index);
@@ -122,7 +125,13 @@ export function useReadyWork(
 		if (openKeyActive && input === OPEN_KEY) {
 			// Read-only, so the cursor stays where it is: the popup is a detour
 			// on the way to picking this row up, not a replacement for it.
-			void openIssueForKey(issue.identifier, {popupAvailable}).then(result => {
+			void openIssueForKey(issue.identifier, {
+				tracker,
+				popupAvailable,
+				showIssue(shown) {
+					viewIssue(services, shown);
+				},
+			}).then(result => {
 				setErrorMessage(result.ok ? null : result.message);
 			});
 		}
@@ -134,7 +143,7 @@ export function useReadyWork(
 
 		// closeIssue resolves false on every failure path rather than throwing,
 		// so a false here is "bd said no", not "something blew up".
-		const closed = (await tracker?.closeIssue?.(issue.identifier)) ?? false;
+		const closed = (await tracker.closeIssue?.(issue.identifier)) ?? false;
 		if (closed) {
 			const remaining = issues.filter(
 				candidate => candidate.identifier !== issue.identifier,

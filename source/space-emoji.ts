@@ -30,7 +30,7 @@ const log = createLogger('space-emoji');
 export interface ResolveSpaceProfileArgs {
 	config: PappardelleConfig | null;
 	spaceState: Pick<SpaceStateDao, 'read' | 'write'>;
-	issueKey: string | undefined;
+	issueKey: string;
 	cachedIssue: TrackerIssue | null;
 }
 
@@ -44,7 +44,7 @@ export function resolveSpaceProfileName({
 	issueKey,
 	cachedIssue,
 }: ResolveSpaceProfileArgs): string | undefined {
-	if (!config || !issueKey) return undefined;
+	if (!config) return undefined;
 
 	const persisted = spaceState.read(issueKey)?.profile;
 	if (persisted) return persisted;

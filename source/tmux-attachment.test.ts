@@ -11,24 +11,25 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {newSpaceIdentity, sessionNamesFor} from './space-identity.ts';
-import {statusSocket} from './program-status-monitor.ts';
-import {test, expect, beforeAll, afterAll, beforeEach} from 'bun:test';
+import {test, expect, afterAll, beforeEach} from 'bun:test';
 import {answering, tmuxRefused} from '../test/helpers/process-outcome.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {LatestTask} from './latest-task.ts';
-import {attachToSpace} from '../test/helpers/tmux-attach.ts';
+import {
+	attachToSpace,
+	agentStartPolicy,
+	companionStartPolicy,
+} from '../test/helpers/tmux-attach.ts';
 import {
 	clearCurrentlyViewingSpace,
 	getCurrentlyViewingSpace,
-	agentStartPolicy,
-	companionStartPolicy,
 	ensureAgentSession,
 	ensureCompanionSession,
-	initTmuxState,
 	killSpaceSessions,
 	registerAwaitingFrame,
 	type AsyncTmuxRunner,
+	tmuxViewer,
 } from './tmux.ts';
 import {
 	FRAME_COMMAND_OPTION,
@@ -39,7 +40,6 @@ import {clearRecentErrors, getRecentErrors} from './logger.ts';
 import {shellQuote} from './shell-quote.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
-	getRepoName,
 	type ResolvedAgentProfile,
 } from './config.ts';
 import {
@@ -51,13 +51,11 @@ import {
 	recordAgentSessions,
 	testState,
 	testTmuxSpaces,
-	type TestState,
+	TEST_REPO,
+	testTmuxState,
 } from '../test/helpers/state.ts';
 import {stateDbPath} from './state-db.ts';
 
-// A new agent session's launch is recorded in the stores.
-const stateTeardowns: Array<() => unknown> = [];
-let derived: TestState;
 /** The spaces these tests open, named as idow names them. */
 const SPACES = [
 	'ABSENT-FIXTURE-999999',
@@ -93,22 +91,6 @@ const SPACES = [
 	'TEST-WARM',
 	'TEST-WARM-B',
 ];
-beforeAll(async () => {
-	derived = await testTmuxSpaces(getRepoName(), SPACES, fn =>
-		stateTeardowns.push(fn),
-	);
-	await derived.daos.spaceIdentities.record(
-		newSpaceIdentity({
-			repo: getRepoName(),
-			key: 'main',
-			worktreePath: emptyRepository,
-			socket: statusSocket(),
-		}),
-	);
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
-});
 
 // attachToSpace reads the .pappardelle.yml of the repository it runs in. The
 // monorepo's config sets `companion_command: ""`, which starts no companion
@@ -122,6 +104,25 @@ delete process.env['PAPPARDELLE_MAIN_REPO_ROOT'];
 afterAll(() => {
 	rmSync(emptyRepository, {recursive: true, force: true});
 });
+
+// A new agent session's launch is recorded in the stores.
+const stateTeardowns: Array<() => unknown> = [];
+afterAll(async () => {
+	for (const step of stateTeardowns.reverse()) await step();
+});
+const derived = await testTmuxSpaces(TEST_REPO, SPACES, fn =>
+	stateTeardowns.push(fn),
+);
+await derived.daos.spaceIdentities.record(
+	newSpaceIdentity({
+		repo: TEST_REPO,
+		key: 'main',
+		worktreePath: emptyRepository,
+		socket: derived.innerSocket,
+	}),
+);
+const viewer = tmuxViewer(derived.spaces);
+const rail = {viewer, daos: derived.daos};
 
 test('background monitor discovery does not consume the selected startup trace', async () => {
 	const records: StartupRecord[] = [];
@@ -144,8 +145,9 @@ test('background monitor discovery does not consume the selected startup trace',
 	);
 	expect(records.some(record => record.stage === 'monitor-ready')).toBe(false);
 	await ensureAgentSession(
+		derived.spaces,
 		'TEST-SELECTED',
-		agentStartPolicy('TEST-SELECTED', {
+		agentStartPolicy(derived.spaces, 'TEST-SELECTED', {
 			skipPermissions: false,
 			profile: DEFAULT_RESOLVED_AGENT_PROFILE,
 		}),
@@ -243,7 +245,7 @@ for (const delayed of ['agent-gate', 'companion-create']) {
 		});
 		const select = async (key: string) =>
 			queue.run(async signal => {
-				await attachToSpace('%1', '%2', key, '%0', home, undefined, {
+				await attachToSpace(rail, '%1', '%2', key, '%0', home, undefined, {
 					configLoad: {kind: 'missing'},
 					run,
 					signal,
@@ -284,7 +286,7 @@ for (const delayed of ['agent-gate', 'companion-create']) {
 			args.some(arg => arg.includes('TEST-NEXT')),
 		);
 		expect(gate !== -1 && gate < nextStart).toBe(true);
-		expect(getCurrentlyViewingSpace()).toBe('TEST-NEXT');
+		expect(getCurrentlyViewingSpace(viewer)).toBe('TEST-NEXT');
 	});
 }
 
@@ -314,6 +316,7 @@ for (const delayed of ['%1', '%2']) {
 			const first = queue.run(async signal => {
 				expect(
 					await attachToSpace(
+						rail,
 						'%1',
 						'%2',
 						'TEST-COLD',
@@ -332,6 +335,7 @@ for (const delayed of ['%1', '%2']) {
 				recovering = true;
 				expect(
 					await attachToSpace(
+						rail,
 						'%1',
 						'%2',
 						'TEST-RECOVER',
@@ -347,7 +351,7 @@ for (const delayed of ['%1', '%2']) {
 			expect(recovering).toBe(false);
 			release();
 			await Promise.all([first, next]);
-			expect(getCurrentlyViewingSpace()).toBe('TEST-RECOVER');
+			expect(getCurrentlyViewingSpace(viewer)).toBe('TEST-RECOVER');
 		});
 	}
 }
@@ -384,7 +388,7 @@ for (const delayed of ['agent', 'companion']) {
 		});
 		const select = async (key: string) =>
 			task.run(async signal => {
-				await attachToSpace('%1', '%2', key, '%0', undefined, undefined, {
+				await attachToSpace(rail, '%1', '%2', key, '%0', undefined, undefined, {
 					configLoad: {kind: 'missing'},
 					run,
 					signal,
@@ -398,13 +402,13 @@ for (const delayed of ['agent', 'companion']) {
 		const second = select('TEST-B');
 		await nextTurn();
 		expect(firstFinished).toBe(false);
-		expect(getCurrentlyViewingSpace()).toBe(null);
+		expect(getCurrentlyViewingSpace(viewer)).toBe(null);
 		expect(
 			fake.calls.some(args => args.some(arg => arg.includes('TEST-B'))),
 		).toBe(false);
 		release();
 		await Promise.all([first, second]);
-		expect(getCurrentlyViewingSpace()).toBe('TEST-B');
+		expect(getCurrentlyViewingSpace(viewer)).toBe('TEST-B');
 		expect(
 			fake.calls.some(
 				args =>
@@ -453,6 +457,7 @@ for (const {delayed, cancel} of [
 			return fake.run(args);
 		});
 		const attaching = attachToSpace(
+			rail,
 			'%1',
 			'%2',
 			'TEST-FAIL',
@@ -467,7 +472,7 @@ for (const {delayed, cancel} of [
 		await until(() => started.size === 2);
 		if (cancel) controller.abort();
 		expect(finished).toBe(false);
-		expect(getCurrentlyViewingSpace()).toBe(null);
+		expect(getCurrentlyViewingSpace(viewer)).toBe(null);
 		release();
 		expect(await attaching).toBe(false);
 		expect(fake.calls.some(args => args.includes('@pappardelle_title'))).toBe(
@@ -476,6 +481,7 @@ for (const {delayed, cancel} of [
 		fake.calls.length = 0;
 		expect(
 			await attachToSpace(
+				rail,
 				'%1',
 				'%2',
 				'TEST-RECOVER',
@@ -486,12 +492,12 @@ for (const {delayed, cancel} of [
 			),
 		).toBe(true);
 		expect(fake.calls.some(args => isSwitchBatch(args))).toBe(false);
-		expect(getCurrentlyViewingSpace()).toBe('TEST-RECOVER');
+		expect(getCurrentlyViewingSpace(viewer)).toBe('TEST-RECOVER');
 	});
 }
 
 beforeEach(() => {
-	clearCurrentlyViewingSpace();
+	clearCurrentlyViewingSpace(viewer);
 });
 
 test('failed cold respawn discards cached ttys before a recycled pty can target the other viewer', async () => {
@@ -525,7 +531,7 @@ test('failed cold respawn discards cached ttys before a recycled pty can target 
 		return '';
 	});
 	const attach = async (key: string) =>
-		attachToSpace('%1', '%2', key, '%0', undefined, undefined, {
+		attachToSpace(rail, '%1', '%2', key, '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
 			run,
 		});
@@ -543,12 +549,10 @@ test('failed cold respawn discards cached ttys before a recycled pty can target 
 
 for (const selected of ['qa-custom', "/tmp/socket with ' quotes"]) {
 	test(`cold viewers attach to the selected socket ${selected}`, async () => {
-		const previous = process.env['PAPPARDELLE_TMUX_SOCKET'];
-		process.env['PAPPARDELLE_TMUX_SOCKET'] = selected;
-		teardown(() => {
-			if (previous === undefined) delete process.env['PAPPARDELLE_TMUX_SOCKET'];
-			else process.env['PAPPARDELLE_TMUX_SOCKET'] = previous;
-		});
+		const onSelected = {
+			viewer: tmuxViewer({...derived.spaces, innerSocket: selected}),
+			daos: derived.daos,
+		};
 		const fake = fakeTmux();
 		const run: AsyncTmuxRunner = answering(async args => {
 			if (args.includes('list-clients')) {
@@ -559,6 +563,7 @@ for (const selected of ['qa-custom', "/tmp/socket with ' quotes"]) {
 		});
 		expect(
 			await attachToSpace(
+				onSelected,
 				'%1',
 				'%2',
 				'TEST-SOCKET',
@@ -596,6 +601,7 @@ test('switching yields to input and sends both clients to the selected inner ses
 		return fake.run(args);
 	});
 	const attaching = attachToSpace(
+		rail,
 		'%1',
 		'%2',
 		'TEST-1',
@@ -624,10 +630,19 @@ test('switching yields to input and sends both clients to the selected inner ses
 test('a superseded partial switch can return to the previously viewed space', async () => {
 	const fake = fakeTmux();
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run: fake.run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-A',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run: fake.run,
+			},
+		),
 	).toBe(true);
 	fake.calls.length = 0;
 	const controller = new AbortController();
@@ -637,22 +652,40 @@ test('a superseded partial switch can return to the previously viewed space', as
 		return output;
 	});
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run,
-			signal: controller.signal,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-B',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run,
+				signal: controller.signal,
+			},
+		),
 	).toBe(false);
-	expect(getCurrentlyViewingSpace()).toBe(null);
+	expect(getCurrentlyViewingSpace(viewer)).toBe(null);
 	expect(fake.calls.filter(args => args.includes('switch-client')).length).toBe(
 		1,
 	);
 	fake.calls.length = 0;
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run: fake.run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-A',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run: fake.run,
+			},
+		),
 	).toBe(true);
 	expect(fake.calls.map(args => args.includes('switch-client'))).toStrictEqual([
 		true,
@@ -660,18 +693,18 @@ test('a superseded partial switch can return to the previously viewed space', as
 		true,
 	]);
 	expect(fake.calls[0]!.includes(';')).toBe(true);
-	expect(getCurrentlyViewingSpace()).toBe('TEST-A');
+	expect(getCurrentlyViewingSpace(viewer)).toBe('TEST-A');
 });
 
 test('a label titles the agent frame in place of the key', async () => {
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
 	fake.calls.length = 0;
 	expect(
-		await attachToSpace('%1', '%2', 'main', '%0', undefined, undefined, {
+		await attachToSpace(rail, '%1', '%2', 'main', '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
 			run: fake.run,
 			label: 'sous-chef',
@@ -687,16 +720,25 @@ test('a label titles the agent frame in place of the key', async () => {
 
 test('warm switches move the agent viewer, then the companion viewer, without setup probes', async () => {
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
 	fake.calls.length = 0;
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-WARM-B', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run: fake.run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-WARM-B',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run: fake.run,
+			},
+		),
 	).toBe(true);
 	expect(fake.calls.length).toBe(3);
 	const batch = fake.calls[0]!;
@@ -741,10 +783,10 @@ test('warm switches move the agent viewer, then the companion viewer, without se
 });
 
 test('a switch and a session start use the names stored for the space', async () => {
-	const stored = await testState({repo: getRepoName()});
+	const stored = await testTmuxState({repo: TEST_REPO});
 	for (const key of ['TEST-A', 'TEST-HAND']) {
 		await stored.daos.spaceIdentities.record({
-			repo: getRepoName(),
+			repo: TEST_REPO,
 			key,
 			worktreePath: '/tmp',
 			tmux: {
@@ -755,21 +797,27 @@ test('a switch and a session start use the names stored for the space', async ()
 		});
 	}
 
-	initTmuxState(stored.daos);
-	teardown(() => {
-		initTmuxState(derived.daos);
-	});
+	const rail = {viewer: tmuxViewer(stored.spaces), daos: stored.daos};
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
 	fake.calls.length = 0;
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-HAND', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run: fake.run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-HAND',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run: fake.run,
+			},
+		),
 	).toBe(true);
 	expect(
 		fake.calls
@@ -789,15 +837,20 @@ test('a switch and a session start use the names stored for the space', async ()
 	});
 	expect(
 		await ensureCompanionSession(
+			stored.spaces,
 			'TEST-HAND',
-			companionStartPolicy('TEST-HAND', {worktreePath: '/tmp', command: ''}),
+			companionStartPolicy(stored.spaces, 'TEST-HAND', {
+				worktreePath: '/tmp',
+				command: '',
+			}),
 			run,
 		),
 	).toEqual({kind: 'started'});
 	expect(
 		await ensureAgentSession(
+			stored.spaces,
 			'TEST-HAND',
-			agentStartPolicy('TEST-HAND', {
+			agentStartPolicy(stored.spaces, 'TEST-HAND', {
 				worktreePath: '/tmp',
 				skipPermissions: false,
 				profile: DEFAULT_RESOLVED_AGENT_PROFILE,
@@ -817,7 +870,7 @@ test('a switch and a session start use the names stored for the space', async ()
 
 test("a warm switch finds the space's splits in its own request's listing", async () => {
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
@@ -835,10 +888,19 @@ test("a warm switch finds the space's splits in its own request's listing", asyn
 	});
 
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-B',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run,
+			},
+		),
 	).toBe(true);
 	// The split it found sends it on to measure the window.
 	const measured = fake.calls.findIndex(
@@ -866,7 +928,7 @@ test("a warm switch finds the space's splits in its own request's listing", asyn
 
 test('a switch cancelled while its splits are arranged still moves the companion viewer off the placeholder', async () => {
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
@@ -882,7 +944,7 @@ test('a switch cancelled while its splits are arranged still moves the companion
 		return `${companion}~logs\tdown\t\t1\t%9\tsh\t80\t24\t0\t\t`;
 	});
 
-	await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-B', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run,
 		signal: controller.signal,
@@ -900,7 +962,7 @@ test('a switch cancelled while its splits are arranged still moves the companion
 
 test('an invalid warm cache falls back and retries both viewers after a partial batch', async () => {
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
@@ -920,10 +982,19 @@ test('an invalid warm cache falls back and retries both viewers after a partial 
 	});
 	clearRecentErrors();
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-B',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run,
+			},
+		),
 	).toBe(true);
 	const retries = fake.calls.filter(
 		args => args.includes('switch-client') && !args.includes(';'),
@@ -934,7 +1005,7 @@ test('an invalid warm cache falls back and retries both viewers after a partial 
 		'/dev/new-companion',
 	]);
 	expect(retries.every(args => args.at(-1)!.endsWith('-TEST-B:'))).toBe(true);
-	expect(getCurrentlyViewingSpace()).toBe('TEST-B');
+	expect(getCurrentlyViewingSpace(viewer)).toBe('TEST-B');
 	expect(
 		getRecentErrors().some(error =>
 			error.message.includes('Fast workspace switch to TEST-B failed'),
@@ -944,7 +1015,7 @@ test('an invalid warm cache falls back and retries both viewers after a partial 
 
 test('a first switch to a workspace without sessions falls back without reporting an error', async () => {
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
@@ -958,18 +1029,27 @@ test('a first switch to a workspace without sessions falls back without reportin
 	});
 	clearRecentErrors();
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-B',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run,
+			},
+		),
 	).toBe(true);
-	expect(getCurrentlyViewingSpace()).toBe('TEST-B');
+	expect(getCurrentlyViewingSpace(viewer)).toBe('TEST-B');
 	expect(getRecentErrors()).toStrictEqual([]);
 });
 
 test('a switch whose viewer client left with its ended session falls back without reporting an error', async () => {
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
@@ -983,17 +1063,59 @@ test('a switch whose viewer client left with its ended session falls back withou
 	});
 	clearRecentErrors();
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-B',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run,
+			},
+		),
 	).toBe(true);
 	expect(getRecentErrors()).toStrictEqual([]);
 });
 
+test("showing the space on screen again attaches it anew only when its viewer's client is gone", async () => {
+	const fake = fakeTmux();
+	let clientGone = false;
+	const run: AsyncTmuxRunner = answering(async args => {
+		const output = await fake.run(args);
+		if (!clientGone) return output;
+		if (isSwitchBatch(args))
+			return tmuxRefused("can't find client: /dev/claude\n");
+		return args.includes('list-clients') ? '/dev/companion\n' : output;
+	});
+	const show = async () => {
+		fake.calls.length = 0;
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-A',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run,
+			},
+		);
+		return fake.calls.some(args => ttyQueryPane(args) === '%1');
+	};
+	await show();
+	expect(await show()).toBe(false);
+	clientGone = true;
+	expect(await show()).toBe(true);
+});
+
 test('a missing companion session says the companion, not the agent, is not running', async () => {
 	const fake = fakeTmux();
-	const {companion} = sessionNamesFor('TEST-C', getRepoName());
+	const {companion} = sessionNamesFor('TEST-C', TEST_REPO);
 	const run: AsyncTmuxRunner = answering(async args => {
 		if (
 			(args.includes('has-session') || args.includes('new-session')) &&
@@ -1002,8 +1124,8 @@ test('a missing companion session says the companion, not the agent, is not runn
 			return tmuxRefused();
 		return fake.run(args);
 	});
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-C', '%0', '/tmp', undefined, {
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(rail, '%1', '%2', 'TEST-C', '%0', '/tmp', undefined, {
 		configLoad: {kind: 'missing'},
 		run,
 	});
@@ -1016,7 +1138,7 @@ test('a missing companion session says the companion, not the agent, is not runn
 	expect(
 		fake.calls.flat().some(arg => arg.includes('has no agent running')),
 	).toBe(false);
-	clearCurrentlyViewingSpace();
+	clearCurrentlyViewingSpace(viewer);
 });
 
 test('an absent inner server displays no-session state without hiding real client-query errors', async () => {
@@ -1029,6 +1151,7 @@ test('an absent inner server displays no-session state without hiding real clien
 	});
 	clearRecentErrors();
 	await attachToSpace(
+		rail,
 		'%1',
 		'',
 		'ABSENT-FIXTURE-999999',
@@ -1051,16 +1174,25 @@ test('an absent inner server displays no-session state without hiding real clien
 			error.message.includes('could not be shown'),
 		),
 	).toBe(false);
-	clearCurrentlyViewingSpace();
+	clearCurrentlyViewingSpace(viewer);
 	const denied: AsyncTmuxRunner = answering(async args => {
 		if (args.includes('list-clients')) return tmuxRefused('Permission denied');
 		return fake.run(args);
 	});
 	expect(
-		await attachToSpace('%1', '', 'TEST-DENIED', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run: denied,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'',
+			'TEST-DENIED',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run: denied,
+			},
+		),
 	).toBe(false);
 	expect(
 		getRecentErrors().some(
@@ -1073,10 +1205,19 @@ test('an absent inner server displays no-session state without hiding real clien
 
 test('companion teardown failure leaves Claude alive and reattachment sends no launch command', async () => {
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-KEEP', '%0', undefined, undefined, {
-		configLoad: {kind: 'missing'},
-		run: fake.run,
-	});
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-KEEP',
+		'%0',
+		undefined,
+		undefined,
+		{
+			configLoad: {kind: 'missing'},
+			run: fake.run,
+		},
+	);
 	fake.calls.length = 0;
 	const run: AsyncTmuxRunner = answering(async args => {
 		await fake.run(args);
@@ -1087,7 +1228,7 @@ test('companion teardown failure leaves Claude alive and reattachment sends no l
 			return tmuxRefused('companion kill failed');
 		return '';
 	});
-	const killed = await killSpaceSessions('TEST-KEEP', {run});
+	const killed = await killSpaceSessions(derived.spaces, 'TEST-KEEP', {run});
 	expect(killed.kind).not.toBe('killed');
 	expect(
 		fake.calls.some(
@@ -1096,10 +1237,19 @@ test('companion teardown failure leaves Claude alive and reattachment sends no l
 				args.some(arg => /^=(?:agent|claude)-/.test(arg)),
 		),
 	).toBe(false);
-	await attachToSpace('%1', '%2', 'TEST-KEEP', '%0', undefined, undefined, {
-		configLoad: {kind: 'missing'},
-		run: fake.run,
-	});
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-KEEP',
+		'%0',
+		undefined,
+		undefined,
+		{
+			configLoad: {kind: 'missing'},
+			run: fake.run,
+		},
+	);
 	expect(
 		fake.calls.some(
 			args =>
@@ -1111,13 +1261,13 @@ test('companion teardown failure leaves Claude alive and reattachment sends no l
 
 test('replaced viewer panes invalidate TTYs even for the same selected workspace', async () => {
 	const fake = fakeTmux();
-	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+	await attachToSpace(rail, '%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
 	fake.calls.length = 0;
 	expect(
-		await attachToSpace('%3', '', 'TEST-A', '%0', undefined, undefined, {
+		await attachToSpace(rail, '%3', '', 'TEST-A', '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
 			run: fake.run,
 		}),
@@ -1139,7 +1289,7 @@ test('rapid navigation skips stale selections while tmux is still responding', a
 	});
 	const select = async (key: string) =>
 		task.run(async signal => {
-			await attachToSpace('%1', '%2', key, '%0', undefined, undefined, {
+			await attachToSpace(rail, '%1', '%2', key, '%0', undefined, undefined, {
 				configLoad: {kind: 'missing'},
 				run,
 				signal,
@@ -1159,7 +1309,7 @@ test('rapid navigation skips stale selections while tmux is still responding', a
 	expect(
 		fake.calls.some(args => args.some(arg => arg.includes('-TEST-B'))),
 	).toBe(false);
-	expect(getCurrentlyViewingSpace()).toBe('TEST-C');
+	expect(getCurrentlyViewingSpace(viewer)).toBe('TEST-C');
 });
 
 test('a failed tmux switch is reported as failure and can be retried', async () => {
@@ -1170,17 +1320,35 @@ test('a failed tmux switch is reported as failure and can be retried', async () 
 		return fake.run(args);
 	});
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-FAIL', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-FAIL',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run,
+			},
+		),
 	).toBe(false);
-	expect(getCurrentlyViewingSpace()).toBe(null);
+	expect(getCurrentlyViewingSpace(viewer)).toBe(null);
 	expect(
-		await attachToSpace('%1', '%2', 'TEST-FAIL', '%0', undefined, undefined, {
-			configLoad: {kind: 'missing'},
-			run: fake.run,
-		}),
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-FAIL',
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run: fake.run,
+			},
+		),
 	).toBe(true);
 });
 
@@ -1193,8 +1361,9 @@ test('cold companion creation completes its command before reporting success', a
 	});
 	expect(
 		await ensureCompanionSession(
+			derived.spaces,
 			'TEST-NEW',
-			companionStartPolicy('TEST-NEW', {
+			companionStartPolicy(derived.spaces, 'TEST-NEW', {
 				worktreePath: '/tmp',
 				command: 'custom-ui',
 			}),
@@ -1238,8 +1407,9 @@ test('a new agent session stores the agent profile it was started with', async (
 	});
 	expect(
 		await ensureAgentSession(
+			derived.spaces,
 			'TEST-NEW',
-			agentStartPolicy('TEST-NEW', {
+			agentStartPolicy(derived.spaces, 'TEST-NEW', {
 				worktreePath: '/tmp',
 				skipPermissions: false,
 				profile: CODEX_PROFILE,
@@ -1272,8 +1442,9 @@ test('a new agent session starts when its agent profile cannot be stored', async
 	});
 	expect(
 		await ensureAgentSession(
+			derived.spaces,
 			'TEST-NEW',
-			agentStartPolicy('TEST-NEW', {
+			agentStartPolicy(derived.spaces, 'TEST-NEW', {
 				worktreePath: '/tmp',
 				skipPermissions: false,
 				profile: CODEX_PROFILE,
@@ -1292,8 +1463,9 @@ test("a new agent session carries its agent profile's env, one -e per variable",
 		return '';
 	});
 	await ensureAgentSession(
+		derived.spaces,
 		'TEST-ENV',
-		agentStartPolicy('TEST-ENV', {
+		agentStartPolicy(derived.spaces, 'TEST-ENV', {
 			worktreePath: '/tmp',
 			skipPermissions: false,
 			profile: {
@@ -1326,8 +1498,9 @@ test('ensureAgentSession pre-trusts agy and wrapped agy commands without touchin
 	});
 
 	await ensureAgentSession(
+		derived.spaces,
 		'TEST-NEW',
-		agentStartPolicy('TEST-NEW', {
+		agentStartPolicy(derived.spaces, 'TEST-NEW', {
 			worktreePath: '/tmp/wt-codex',
 			skipPermissions: false,
 			profile: CODEX_PROFILE,
@@ -1337,8 +1510,9 @@ test('ensureAgentSession pre-trusts agy and wrapped agy commands without touchin
 	expect(existsSync(settingsPath)).toBe(false);
 
 	await ensureAgentSession(
+		derived.spaces,
 		'TEST-NEW',
-		agentStartPolicy('TEST-NEW', {
+		agentStartPolicy(derived.spaces, 'TEST-NEW', {
 			worktreePath: '/tmp/wt-agy',
 			skipPermissions: false,
 			profile: {
@@ -1351,8 +1525,9 @@ test('ensureAgentSession pre-trusts agy and wrapped agy commands without touchin
 		run,
 	);
 	await ensureAgentSession(
+		derived.spaces,
 		'TEST-NEW',
-		agentStartPolicy('TEST-NEW', {
+		agentStartPolicy(derived.spaces, 'TEST-NEW', {
 			worktreePath: '/tmp/wt-agy-wrap',
 			skipPermissions: false,
 			profile: {
@@ -1371,7 +1546,7 @@ test('ensureAgentSession pre-trusts agy and wrapped agy commands without touchin
 });
 
 test('a frame started with its pane is handed its program, and a later start respawns it', async () => {
-	registerAwaitingFrame('%7');
+	registerAwaitingFrame(viewer, '%7');
 	const calls: string[][] = [];
 	let clientGone = false;
 	const run: AsyncTmuxRunner = answering(async args => {
@@ -1380,7 +1555,7 @@ test('a frame started with its pane is handed its program, and a later start res
 		return ttyQueryPane(args) === undefined ? '' : '/dev/frame';
 	});
 	const attach = async (key: string) =>
-		attachToSpace('%7', '', key, '%0', undefined, undefined, {
+		attachToSpace(rail, '%7', '', key, '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
 			run,
 		});
@@ -1389,7 +1564,7 @@ test('a frame started with its pane is handed its program, and a later start res
 	const handed = calls.find(args => args.includes(FRAME_COMMAND_OPTION))!;
 	const program = handed[handed.indexOf(FRAME_COMMAND_OPTION) + 1]!;
 	expect(
-		program.includes(`=${sessionNamesFor('TEST-WARM', getRepoName()).agent}:`),
+		program.includes(`=${sessionNamesFor('TEST-WARM', TEST_REPO).agent}:`),
 	).toBe(true);
 	expect(program.includes('claude · TEST-WARM')).toBe(true);
 	expect(handed.slice(-3)).toStrictEqual([
@@ -1415,7 +1590,7 @@ test('a started signal left by an earlier start does not stand in for the new fr
 		return '';
 	});
 	const attach = async (key: string) =>
-		attachToSpace('%8', '', key, '%0', undefined, undefined, {
+		attachToSpace(rail, '%8', '', key, '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
 			run,
 		});
@@ -1492,14 +1667,23 @@ const invalidConfigErrors = (issueKey: string) =>
 
 test('an invalid config holds back dead sessions and says why, once', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor('TEST-INVALID', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-INVALID', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(agent, companion);
 	clearRecentErrors();
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-INVALID', '%0', '/tmp', undefined, {
-		configLoad: {kind: 'missing'},
-		run,
-	});
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-INVALID',
+		'%0',
+		'/tmp',
+		undefined,
+		{
+			configLoad: {kind: 'missing'},
+			run,
+		},
+	);
 	expect(createsSession(calls, agent)).toBe(false);
 	expect(createsSession(calls, companion)).toBe(false);
 	expect(showsNoProgram(calls, 'TEST-INVALID', 'agent')).toBe(true);
@@ -1516,13 +1700,22 @@ test('an invalid config holds back dead sessions and says why, once', async () =
 		undefined,
 	);
 
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-INVALID', '%0', '/tmp', undefined, {
-		configLoad: {kind: 'missing'},
-		run,
-	});
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-INVALID',
+		'%0',
+		'/tmp',
+		undefined,
+		{
+			configLoad: {kind: 'missing'},
+			run,
+		},
+	);
 	expect(invalidConfigErrors('TEST-INVALID').length).toBe(1);
-	clearCurrentlyViewingSpace();
+	clearCurrentlyViewingSpace(viewer);
 });
 
 const agentFrameTitles = (calls: string[][]) =>
@@ -1532,13 +1725,11 @@ const agentFrameTitles = (calls: string[][]) =>
 
 test('an invalid config titles a cold agent frame agent, whatever name the caller has', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor(
-		'TEST-INVALID-NAME',
-		getRepoName(),
-	);
+	const {agent, companion} = sessionNamesFor('TEST-INVALID-NAME', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(agent, companion);
-	clearCurrentlyViewingSpace();
+	clearCurrentlyViewingSpace(viewer);
 	await attachToSpace(
+		rail,
 		'%1',
 		'%2',
 		'TEST-INVALID-NAME',
@@ -1571,13 +1762,22 @@ test('a recreated agent session relaunches the agent profile the space last ran,
 		'TEST-RELAUNCH',
 		{codex: 'thread-9', claude: 'conversation-1'},
 	);
-	const {agent} = sessionNamesFor('TEST-RELAUNCH', getRepoName());
+	const {agent} = sessionNamesFor('TEST-RELAUNCH', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(agent);
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-RELAUNCH', '%0', '/tmp', undefined, {
-		configLoad: {kind: 'missing'},
-		run,
-	});
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-RELAUNCH',
+		'%0',
+		'/tmp',
+		undefined,
+		{
+			configLoad: {kind: 'missing'},
+			run,
+		},
+	);
 	expect(createsSession(calls, agent)).toBe(true);
 	expect(agentFrameTitles(calls)).toStrictEqual(['codex · TEST-RELAUNCH']);
 	expect(calls.flat().some(arg => /codex.*resume thread-9/.test(arg))).toBe(
@@ -1598,14 +1798,23 @@ test("a dead agent stays down when the agent profile its space last ran can't be
 		rmSync(projectConfig(), {force: true});
 		spaceState.lookup = lookup;
 	});
-	const {agent} = sessionNamesFor('TEST-RELAUNCH', getRepoName());
+	const {agent} = sessionNamesFor('TEST-RELAUNCH', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(agent);
 	clearRecentErrors();
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-RELAUNCH', '%0', '/tmp', undefined, {
-		configLoad: {kind: 'missing'},
-		run,
-	});
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-RELAUNCH',
+		'%0',
+		'/tmp',
+		undefined,
+		{
+			configLoad: {kind: 'missing'},
+			run,
+		},
+	);
 	expect(createsSession(calls, agent)).toBe(false);
 	expect(getRecentErrors().map(error => error.message)).toContain(
 		"Agent of TEST-RELAUNCH not started: the agent profile it last ran can't be read",
@@ -1621,23 +1830,41 @@ test('a fast switch names the agent from the newest config read and the space as
 	teardown(() => {
 		rmSync(projectConfig(), {force: true});
 	});
-	const {agent, companion} = sessionNamesFor('TEST-SLOW-NAME', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-SLOW-NAME', TEST_REPO);
 	const cold = tmuxMissingSessions(agent, companion);
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-SLOW-NAME', '%0', '/tmp', undefined, {
-		configLoad: {kind: 'invalid', errors: []},
-		run: cold.run,
-	});
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-SLOW-NAME',
+		'%0',
+		'/tmp',
+		undefined,
+		{
+			configLoad: {kind: 'invalid', errors: []},
+			run: cold.run,
+		},
+	);
 	expect(agentFrameTitles(cold.calls)).toStrictEqual([
 		'codex · TEST-SLOW-NAME',
 	]);
 	const fake = fakeTmux();
 	const fastSwitch = async (issueKey: string) => {
 		fake.calls.length = 0;
-		await attachToSpace('%1', '%2', issueKey, '%0', undefined, undefined, {
-			configLoad: {kind: 'invalid', errors: []},
-			run: fake.run,
-		});
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			issueKey,
+			'%0',
+			undefined,
+			undefined,
+			{
+				configLoad: {kind: 'invalid', errors: []},
+				run: fake.run,
+			},
+		);
 		expect(fake.calls.some(args => args.includes('switch-client'))).toBe(true);
 		return agentFrameTitles(fake.calls);
 	};
@@ -1655,31 +1882,31 @@ test('a fast switch names the agent from the newest config read and the space as
 
 test('an invalid config reports again once the rail has dropped the error', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor('TEST-AGAIN', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-AGAIN', TEST_REPO);
 	const {run} = tmuxMissingSessions(agent, companion);
 	clearRecentErrors();
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-AGAIN', '%0', '/tmp', undefined, {
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(rail, '%1', '%2', 'TEST-AGAIN', '%0', '/tmp', undefined, {
 		configLoad: {kind: 'missing'},
 		run,
 	});
 	clearRecentErrors();
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-AGAIN', '%0', '/tmp', undefined, {
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(rail, '%1', '%2', 'TEST-AGAIN', '%0', '/tmp', undefined, {
 		configLoad: {kind: 'missing'},
 		run,
 	});
 	expect(invalidConfigErrors('TEST-AGAIN').length).toBe(1);
-	clearCurrentlyViewingSpace();
+	clearCurrentlyViewingSpace(viewer);
 });
 
 test('an invalid config still attaches sessions that are running', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor('TEST-LIVE', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-LIVE', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions();
 	clearRecentErrors();
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-LIVE', '%0', '/tmp', undefined, {
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(rail, '%1', '%2', 'TEST-LIVE', '%0', '/tmp', undefined, {
 		configLoad: {kind: 'missing'},
 		run,
 	});
@@ -1687,7 +1914,7 @@ test('an invalid config still attaches sessions that are running', async () => {
 	expect(createsSession(calls, companion)).toBe(false);
 	expect(showsNoProgram(calls, 'TEST-LIVE', 'agent')).toBe(false);
 	expect(invalidConfigErrors('TEST-LIVE')).toStrictEqual([]);
-	clearCurrentlyViewingSpace();
+	clearCurrentlyViewingSpace(viewer);
 });
 
 for (const [recovery, recover] of [
@@ -1696,67 +1923,112 @@ for (const [recovery, recover] of [
 ] as const) {
 	test(`a ${recovery} config starts the held-back sessions and clears the error`, async () => {
 		withInvalidConfig();
-		const {agent, companion} = sessionNamesFor('TEST-FIXED', getRepoName());
+		const {agent, companion} = sessionNamesFor('TEST-FIXED', TEST_REPO);
 		const {calls, run} = tmuxMissingSessions(agent, companion);
 		clearRecentErrors();
-		clearCurrentlyViewingSpace();
-		await attachToSpace('%1', '%2', 'TEST-FIXED', '%0', '/tmp', undefined, {
-			configLoad: {kind: 'missing'},
-			run,
-		});
+		clearCurrentlyViewingSpace(viewer);
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-FIXED',
+			'%0',
+			'/tmp',
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run,
+			},
+		);
 		expect(invalidConfigErrors('TEST-FIXED').length).toBe(1);
 
 		recover();
-		clearCurrentlyViewingSpace();
-		await attachToSpace('%1', '%2', 'TEST-FIXED', '%0', '/tmp', undefined, {
-			configLoad: {kind: 'missing'},
-			run,
-		});
+		clearCurrentlyViewingSpace(viewer);
+		await attachToSpace(
+			rail,
+			'%1',
+			'%2',
+			'TEST-FIXED',
+			'%0',
+			'/tmp',
+			undefined,
+			{
+				configLoad: {kind: 'missing'},
+				run,
+			},
+		);
 		expect(createsSession(calls, agent)).toBe(true);
 		expect(createsSession(calls, companion)).toBe(true);
 		expect(invalidConfigErrors('TEST-FIXED')).toStrictEqual([]);
 		expect(configStateLines()).toStrictEqual([]);
-		clearCurrentlyViewingSpace();
+		clearCurrentlyViewingSpace(viewer);
 	});
 }
 
 test('an invalid config explains a held-back companion whose agent is running', async () => {
 	withInvalidConfig();
-	const {companion} = sessionNamesFor('TEST-COMPANION', getRepoName());
+	const {companion} = sessionNamesFor('TEST-COMPANION', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(companion);
 	clearRecentErrors();
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-COMPANION', '%0', '/tmp', undefined, {
-		configLoad: {kind: 'missing'},
-		run,
-	});
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-COMPANION',
+		'%0',
+		'/tmp',
+		undefined,
+		{
+			configLoad: {kind: 'missing'},
+			run,
+		},
+	);
 	expect(createsSession(calls, companion)).toBe(false);
 	expect(invalidConfigErrors('TEST-COMPANION').length).toBe(1);
-	clearCurrentlyViewingSpace();
+	clearCurrentlyViewingSpace(viewer);
 });
 
 test('a config that is still invalid in another way replaces the earlier report', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor('TEST-EDITED', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-EDITED', TEST_REPO);
 	const {run} = tmuxMissingSessions(agent, companion);
 	clearRecentErrors();
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-EDITED', '%0', '/tmp', undefined, {
-		configLoad: {kind: 'missing'},
-		run,
-	});
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-EDITED',
+		'%0',
+		'/tmp',
+		undefined,
+		{
+			configLoad: {kind: 'missing'},
+			run,
+		},
+	);
 	writeFileSync(
 		projectConfig(),
 		'agent_profiles:\n  opus:\n    command: claude\n    effort: 7\n',
 	);
-	clearCurrentlyViewingSpace();
-	await attachToSpace('%1', '%2', 'TEST-EDITED', '%0', '/tmp', undefined, {
-		configLoad: {kind: 'missing'},
-		run,
-	});
+	clearCurrentlyViewingSpace(viewer);
+	await attachToSpace(
+		rail,
+		'%1',
+		'%2',
+		'TEST-EDITED',
+		'%0',
+		'/tmp',
+		undefined,
+		{
+			configLoad: {kind: 'missing'},
+			run,
+		},
+	);
 	expect(invalidConfigErrors('TEST-EDITED').length).toBe(1);
 	const [stateLine, ...staleLines] = configStateLines();
 	expect(staleLines).toStrictEqual([]);
 	expect(stateLine?.message.includes('agent_profiles.opus.effort')).toBe(true);
-	clearCurrentlyViewingSpace();
+	clearCurrentlyViewingSpace(viewer);
 });

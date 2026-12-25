@@ -5,9 +5,8 @@ import type {PipelineStatus, SpaceData} from '../types.ts';
 import {COLORS} from '../types.ts';
 import {programStatusDisplay} from '../program-status-display.ts';
 import {getMainWorktreeColor} from '../git-status.ts';
-import {getWorkflowStateColor} from '../tracker.ts';
 import {resolveStateColor} from '../state-color-override.ts';
-import {spaceAttention} from '../rail-groups.ts';
+import {spaceAttention, type StationPlace} from '../rail-groups.ts';
 import {shouldShowLoadingTitle} from '../space-utils.ts';
 import {
 	clipIssueKey,
@@ -22,24 +21,37 @@ import {resolveEmojiSlot} from '../emoji-rail-width.ts';
 import {maybeStripSkinTones, useTmuxSkinToneWide} from '../tmux-skin-tone.ts';
 import {truncateToWidth} from '../truncate-to-width.ts';
 import {displayWidth} from '../text-measure.ts';
-import type {ListLayout} from '../config.ts';
+import type {ListLayout, ListPrimary} from '../config.ts';
 import {resolveRowHighlight} from './row-highlight.ts';
 import ClaudeAnimation from './ClaudeAnimation.tsx';
 import {useWidthMethod} from './use-width-method.ts';
 import {useAttentionFrame} from '../animation-clock.ts';
 
+const REMOVED_MARK = ' removed';
+
 /** Cells of highlight kept at each end of a row. */
 export const ROW_PADDING_CELLS = 1;
+
+/** Cells the tree's lines take at the start of a child's row. */
+const TREE_CELLS = 2;
+
+const ALONE: StationPlace = {kind: 'alone'};
 
 interface Props {
 	space: SpaceData;
 	isSelected: boolean;
 	width: number;
 	layout: ListLayout;
+	primary?: ListPrimary;
 	/** Shown in place of the space's key. */
 	label?: string;
 	/** The agent finished a turn the user hasn't looked at (an unread space). */
 	isUnread?: boolean;
+	place?: StationPlace;
+	/** The config's `state_colors:`, by status name. */
+	stateColors?: Readonly<Record<string, string>>;
+	/** The tracker's color for a workflow state, once it has read one. */
+	trackerStateColor?: (stateName: string) => string | null;
 	onSelect?: (name: string) => void;
 }
 
@@ -59,13 +71,19 @@ const PIPELINE_SINGLE: Record<
 	progressing_clean: {color: 'yellow', icon: '◔'}, // ◔
 };
 
+const noTrackerColor = () => null;
+
 function SpaceListItem({
 	space,
 	isSelected,
 	width,
 	layout,
+	primary = 'key',
 	label,
 	isUnread = false,
+	place = ALONE,
+	stateColors,
+	trackerStateColor = noTrackerColor,
 	onSelect,
 }: Props) {
 	const handleClick = (event: MouseEvent) => {
@@ -138,13 +156,21 @@ function SpaceListItem({
 
 	// A highlighted cell at each end keeps the emoji and the rail icons off the
 	// edges of the selection bar.
-	const contentWidth = Math.max(0, width - 2 * ROW_PADDING_CELLS);
+	const isChild = place.kind === 'child';
+	const leftPadCells = ROW_PADDING_CELLS + (isChild ? TREE_CELLS : 0);
+	const contentWidth = Math.max(0, width - leftPadCells - ROW_PADDING_CELLS);
 
 	// The status icon must stay visible like the rail icons do, so on a rail
 	// too narrow for the emoji, the status icon and the rail icons together,
 	// the key line drops the emoji.
+	// A held partner's row drops it too where its removed mark would not fit.
+	const markFits =
+		!space.removedPartner ||
+		contentWidth - emojiPrefixCells - ROW_ICON_CELLS - prefixCells >
+			REMOVED_MARK.length;
 	const keyLineEmoji =
-		emojiPrefixCells + STATUS_ICON_CELLS + prefixCells <= contentWidth
+		emojiPrefixCells + STATUS_ICON_CELLS + prefixCells <= contentWidth &&
+		markFits
 			? emoji
 			: undefined;
 	const keyLineEmojiCells = keyLineEmoji ? emojiPrefixCells : 0;
@@ -157,22 +183,50 @@ function SpaceListItem({
 	// needs. The key is clipped to what is left after the emoji, the status
 	// icon and the rail icons, so it ends where the icons begin instead of
 	// running under them. At ordinary widths the clip changes nothing.
-	const issueKey = clipIssueKey(
-		label ?? space.name,
+	const twoLineIndent = twoLineTitleIndent(
+		keyLineEmoji ? {emoji: keyLineEmoji, width: emojiCells} : undefined,
+	);
+	// A space whose title has not loaded keeps its key first, or its first line
+	// would be empty.
+	const titleLeads =
+		primary === 'title' &&
+		!space.isPending &&
+		Boolean(space.linearIssue?.title);
+	const titleTakesKeyLine = titleLeads && !inlineTitle;
+	const firstLineCells = Math.max(
+		0,
 		contentWidth - keyLineEmojiCells - ROW_ICON_CELLS - prefixCells,
 	);
+	const secondLineCells = Math.max(0, contentWidth - twoLineIndent);
+	const keyCells = titleTakesKeyLine ? secondLineCells : firstLineCells;
+	const childCount = place.kind === 'parent' ? ` +${place.children}` : '';
+	// A held partner's name gives way to its mark, so the row never passes
+	// for a live partner; any other row's count gives way before its key.
+	// The count gives way before the mark, which keeps at least a cell of the name.
+	const heldSuffix = space.removedPartner
+		? [childCount + REMOVED_MARK, REMOVED_MARK].find(
+				suffix => suffix.length < keyCells,
+			)
+		: undefined;
+	const issueKey = clipIssueKey(
+		label ?? (place.kind === 'child' ? place.keyLabel : space.name),
+		heldSuffix === undefined ? keyCells : keyCells - heldSuffix.length,
+	);
 	const hasIssueKey = issueKey.length > 0;
+	const keySuffix =
+		heldSuffix ??
+		(issueKey.length + childCount.length <= keyCells ? childCount : '');
 	// emoji prefix + icon (1) + space (1) [+ issueKey (variable) + space (1)] + rail suffix
 	const fixedWidth =
 		keyLineEmojiCells +
 		(hasIssueKey ? 1 + 1 + issueKey.length + 1 : 1 + 1) +
+		keySuffix.length +
 		prefixCells;
-	const twoLineIndent = twoLineTitleIndent(
-		keyLineEmoji ? {emoji: keyLineEmoji, width: emojiCells} : undefined,
-	);
 	const availableTitleWidth = inlineTitle
 		? Math.max(0, contentWidth - fixedWidth)
-		: Math.max(0, contentWidth - twoLineIndent);
+		: titleTakesKeyLine
+			? firstLineCells
+			: secondLineCells;
 
 	// Truncate title (pending rows use their own title text)
 	// Show "Loading…" while the Linear issue title is being fetched
@@ -194,14 +248,14 @@ function SpaceListItem({
 		if (space.isMainWorktree) {
 			return getMainWorktreeColor(
 				space.isDirty ?? false,
-				getWorkflowStateColor('In Progress') ?? 'gray',
-				getWorkflowStateColor('Done') ?? 'gray',
+				trackerStateColor('In Progress') ?? 'gray',
+				trackerStateColor('Done') ?? 'gray',
 			);
 		}
 
 		const state = space.linearIssue?.state;
 		if (!state) return undefined;
-		return resolveStateColor(state.name, state.color);
+		return resolveStateColor(state.name, state.color, stateColors);
 	};
 	const stateColor = getStateColor();
 
@@ -216,12 +270,33 @@ function SpaceListItem({
 	// highlight to them, and gives way first when the row is narrower than
 	// `width`. Spaces past the room it is given are clipped.
 	const filler = <span {...gap}>{' '.repeat(width)}</span>;
-	const edgePad = <span {...gap}>{' '.repeat(ROW_PADDING_CELLS)}</span>;
-	const titleSpan = <span {...paint({dim: true})}>{truncatedTitle}</span>;
+	const dimPaint = paint({dim: true});
+	const leftPad =
+		place.kind === 'child' ? (
+			<>
+				<span {...gap}>{' '.repeat(ROW_PADDING_CELLS)}</span>
+				<span {...dimPaint}>{place.isLast ? '└─' : '├─'}</span>
+			</>
+		) : (
+			<span {...gap}>{' '.repeat(leftPadCells)}</span>
+		);
+	const rightPad = <span {...gap}>{' '.repeat(ROW_PADDING_CELLS)}</span>;
+	const leadPaint = paint({fg: stateColor, bold: !isChild});
+	const titleSpan = (
+		<span {...(titleLeads ? leadPaint : dimPaint)}>{truncatedTitle}</span>
+	);
+	const keySpans = (
+		<>
+			{hasIssueKey ? (
+				<span {...(titleLeads ? dimPaint : leadPaint)}>{issueKey}</span>
+			) : null}
+			{keySuffix ? <span {...dimPaint}>{keySuffix}</span> : null}
+		</>
+	);
 
 	const left = (
 		<text flexGrow={1} flexShrink={1} minWidth={0} wrapMode="none" height={1}>
-			{edgePad}
+			{leftPad}
 			{keyLineEmoji ? (
 				<span {...gap}>
 					{emojiNeedsSeparator ? `${keyLineEmoji} ` : keyLineEmoji}
@@ -240,12 +315,10 @@ function SpaceListItem({
 				</span>
 			)}
 			<span {...gap}> </span>
-			{hasIssueKey ? (
-				<span {...paint({fg: stateColor, bold: true})}>{issueKey}</span>
-			) : null}
+			{titleTakesKeyLine ? titleSpan : keySpans}
 			{inlineTitle && truncatedTitle.length > 0 ? (
 				<>
-					{hasIssueKey ? <span {...paint({dim: true})}> </span> : null}
+					{hasIssueKey ? <span {...dimPaint}> </span> : null}
 					{titleSpan}
 				</>
 			) : null}
@@ -285,7 +358,7 @@ function SpaceListItem({
 					</span>
 				</>
 			) : null}
-			{edgePad}
+			{rightPad}
 		</text>
 	);
 
@@ -316,8 +389,16 @@ function SpaceListItem({
 					wrapMode="none"
 					height={1}
 				>
-					<span {...gap}>{' '.repeat(ROW_PADDING_CELLS + twoLineIndent)}</span>
-					{inlineTitle ? null : titleSpan}
+					{place.kind === 'parent' ? (
+						<>
+							<span {...gap}>{' '.repeat(ROW_PADDING_CELLS)}</span>
+							<span {...dimPaint}>│</span>
+							<span {...gap}>{' '.repeat(twoLineIndent - 1)}</span>
+						</>
+					) : (
+						<span {...gap}>{' '.repeat(leftPadCells + twoLineIndent)}</span>
+					)}
+					{titleTakesKeyLine ? keySpans : inlineTitle ? null : titleSpan}
 					{filler}
 				</text>
 			</box>

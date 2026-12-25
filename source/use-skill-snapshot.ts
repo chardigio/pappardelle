@@ -1,6 +1,5 @@
 import {useEffect, useState} from 'react';
 import {
-	skillRoots,
 	skillSnapshot,
 	type SkillEntry,
 	type SkillRoots,
@@ -13,8 +12,8 @@ import {
  * rescan started here replaces it when it lands.
  */
 export function useSkillSnapshot(
+	roots: SkillRoots | null,
 	store: SkillSnapshot = skillSnapshot,
-	roots: SkillRoots | null = skillRoots(),
 ): SkillEntry[] {
 	const [skills, setSkills] = useState<SkillEntry[]>(() =>
 		roots ? (store.current(roots) ?? []) : [],

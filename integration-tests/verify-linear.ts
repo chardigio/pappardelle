@@ -9,7 +9,13 @@
  */
 
 import {LinearProvider} from '../source/providers/linear-provider.ts';
-import {loadConfig, matchProfileByProject} from '../source/config.ts';
+import {configPathsOf, matchProfileByProject} from '../source/config.ts';
+import {
+	fileConfigSource,
+	requireConfig,
+	readConfigOnce,
+} from '../source/config-repository.ts';
+import {readCheckout} from '../source/space-target.ts';
 
 const ISSUE_KEY = process.env['LINEAR_ISSUE'] ?? 'STA-683';
 const STATUSES = (process.env['LINEAR_STATUSES'] ?? 'Todo,In Progress')
@@ -81,7 +87,11 @@ async function main(): Promise<number> {
 
 		// Try to load config and match by project
 		try {
-			const config = await loadConfig();
+			const config = requireConfig(
+				await readConfigOnce(
+					fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+				),
+			);
 			const match = matchProfileByProject(config, issue.project.name);
 			if (match) {
 				pass(

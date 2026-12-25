@@ -1,4 +1,3 @@
-// Provider factory — creates and caches provider singletons
 import {BeadsProvider} from './beads-provider.ts';
 import {GitHubProvider} from './github-provider.ts';
 import {GitLabProvider} from './gitlab-provider.ts';
@@ -10,13 +9,15 @@ import type {PrLinkStampDao} from '../pr-link-stamp.ts';
 import type {SpaceStateDao} from '../space-state.ts';
 import {StateColorCache, type StateColorDao} from './state-color-cache.ts';
 import type {
+	IssueTrackerConfig,
 	IssueTrackerProvider,
 	TrackerIssue,
-	TrackerProviderName,
+	VcsHostConfig,
 	VcsHostProvider,
-	VcsProviderName,
 } from './types.ts';
 import type {RepositoryDiscovery} from './workspace-repositories.ts';
+
+const log = createLogger('providers');
 
 export type {
 	TrackerIssue,
@@ -24,67 +25,40 @@ export type {
 	PRLink,
 	PipelineStatus,
 	RailStatus,
+	IssueTrackerConfig,
 	IssueTrackerProvider,
 	TrackerProviderName,
+	VcsHostConfig,
 	VcsHostProvider,
 	VcsProviderName,
 } from './types.ts';
 
-export interface IssueTrackerConfig {
-	provider: TrackerProviderName;
-	base_url?: string; // Required for Jira
-}
+/** What the providers keep between runs, and how the VCS host finds a workspace's repositories. */
+export type ProviderStores = {
+	/** Workflow state colors; without it a tracker remembers them only while the process lives. */
+	stateColors?: StateColorDao;
+	/** When `pappardelle link-pr` last linked a PR, which ends GitHub's failure backoff early. */
+	prLinkStamp?: PrLinkStampDao;
+	/** What makes the rail follow a branch recorded by link-pr. */
+	workspaceDiscovery?: RepositoryDiscovery;
+	/** The main checkout, where beads runs `bd`. */
+	mainRoot?: string;
+};
 
-export interface VcsHostConfig {
-	provider: VcsProviderName;
-	host?: string; // For self-hosted GitLab
-}
+export type Providers = {
+	tracker: IssueTrackerProvider;
+	vcs: VcsHostProvider;
+};
 
-let issueTrackerInstance: IssueTrackerProvider | null = null;
-let issueTrackerConfigKey: string | null = null;
-let vcsHostInstance: VcsHostProvider | null = null;
-let vcsHostConfigKey: string | null = null;
-let workspaceDiscovery: RepositoryDiscovery | undefined;
-let stateColors: StateColorDao | undefined;
-let prLinkStamp: PrLinkStampDao | undefined;
-let issueTitles: SpaceStateDao | undefined;
-
-const log = createLogger('providers');
-
-/**
- * How the VCS host finds the repositories in a workspace. The host is built
- * on first use, wherever that is, so startup hands this over beforehand: it
- * is what makes the rail follow a branch recorded by link-pr.
- */
-export function setWorkspaceDiscovery(discover: RepositoryDiscovery): void {
-	workspaceDiscovery = discover;
-}
-
-/**
- * Where the issue tracker keeps workflow state colors between runs. Like the
- * discovery above, startup hands it over before the tracker is first built.
- * Without it a tracker remembers colors only while the process lives.
- */
-export function setStateColors(dao: StateColorDao): void {
-	stateColors = dao;
-}
-
-/**
- * Where `pappardelle link-pr` records that a PR was just linked, which ends
- * GitHub's failure backoff early. Handed over at startup like the two above.
- * Without it a failed lookup waits out its backoff.
- */
-export function setPrLinkStamp(dao: PrLinkStampDao): void {
-	prLinkStamp = dao;
-}
-
-/**
- * Where each space's issue title is kept, so that `pappardelle space get`
- * answers with it without calling the tracker. Handed over at startup like
- * the stores above. Without it titles are not kept.
- */
-export function setIssueTitles(dao: SpaceStateDao): void {
-	issueTitles = dao;
+/** The issue tracker and VCS host the settings name: Linear and GitHub when they name none. */
+export function createProviders(
+	settings: {issue_tracker?: IssueTrackerConfig; vcs_host?: VcsHostConfig},
+	stores: ProviderStores = {},
+): Providers {
+	return {
+		tracker: newIssueTracker(settings.issue_tracker, stores),
+		vcs: newVcsHost(settings.vcs_host, stores),
+	};
 }
 
 /**
@@ -93,10 +67,9 @@ export function setIssueTitles(dao: SpaceStateDao): void {
  * on each refresh. A failed read (null) leaves the stored title alone.
  */
 export async function recordIssueTitles(
+	dao: SpaceStateDao,
 	issues: Iterable<[key: string, issue: TrackerIssue | null]>,
 ): Promise<void> {
-	const dao = issueTitles;
-	if (!dao) return;
 	const changed = [...issues].flatMap(([key, issue]) => {
 		if (!issue) return [];
 		// A record that cannot be read is not overwritten: the write would
@@ -118,53 +91,12 @@ export async function recordIssueTitles(
 	}
 }
 
-function trackerKey(config?: IssueTrackerConfig): string {
-	const provider = config?.provider ?? 'linear';
-	if (provider === 'jira') return `jira:${config?.base_url ?? ''}`;
-	if (provider === 'beads') return 'beads';
-	return 'linear';
-}
-
-function vcsKey(config?: VcsHostConfig): string {
-	const provider = config?.provider ?? 'github';
-	return provider === 'gitlab' ? `gitlab:${config?.host ?? ''}` : 'github';
-}
-
-/**
- * Create (or return cached) issue tracker provider.
- * When called without config, returns the existing singleton if one was
- * already initialized (regardless of provider type). Only defaults to
- * Linear when no singleton exists and no config is provided.
- * Throws if called with an explicit config that differs from the cached instance.
- */
-export function createIssueTracker(
-	config?: IssueTrackerConfig,
-): IssueTrackerProvider {
-	// No config: return existing singleton without key checking
-	if (!config && issueTrackerInstance) {
-		return issueTrackerInstance;
-	}
-
-	const key = trackerKey(config);
-
-	if (issueTrackerInstance) {
-		if (issueTrackerConfigKey !== key) {
-			throw new Error(
-				`Issue tracker already initialized as "${issueTrackerConfigKey}" — cannot re-initialize as "${key}". Call resetProviders() first.`,
-			);
-		}
-
-		return issueTrackerInstance;
-	}
-
-	issueTrackerInstance = newIssueTracker(config);
-	issueTrackerConfigKey = key;
-	return issueTrackerInstance;
-}
-
 // The provider comes from YAML, so a value outside the type reaches here when
 // the config was not validated first.
-function newIssueTracker(config?: IssueTrackerConfig): IssueTrackerProvider {
+function newIssueTracker(
+	config: IssueTrackerConfig | undefined,
+	{stateColors, mainRoot}: ProviderStores,
+): IssueTrackerProvider {
 	const provider = config?.provider ?? 'linear';
 	switch (provider) {
 		case 'linear': {
@@ -194,6 +126,7 @@ function newIssueTracker(config?: IssueTrackerConfig): IssueTrackerProvider {
 		case 'beads': {
 			return new BeadsProvider({
 				stateColorCache: new StateColorCache(stateColors),
+				...(mainRoot === undefined ? {} : {resolveCwd: () => mainRoot}),
 			});
 		}
 	}
@@ -201,38 +134,12 @@ function newIssueTracker(config?: IssueTrackerConfig): IssueTrackerProvider {
 	throw new Error(`Unknown issue tracker provider: "${provider as string}"`);
 }
 
-/**
- * Create (or return cached) VCS host provider.
- * When called without config, returns the existing singleton if one was
- * already initialized. Only defaults to GitHub when no singleton exists
- * and no config is provided.
- * Throws if called with an explicit config that differs from the cached instance.
- */
-export function createVcsHost(config?: VcsHostConfig): VcsHostProvider {
-	// No config: return existing singleton without key checking
-	if (!config && vcsHostInstance) {
-		return vcsHostInstance;
-	}
-
-	const key = vcsKey(config);
-
-	if (vcsHostInstance) {
-		if (vcsHostConfigKey !== key) {
-			throw new Error(
-				`VCS host already initialized as "${vcsHostConfigKey}" — cannot re-initialize as "${key}". Call resetProviders() first.`,
-			);
-		}
-
-		return vcsHostInstance;
-	}
-
-	vcsHostInstance = newVcsHost(config);
-	vcsHostConfigKey = key;
-	return vcsHostInstance;
-}
-
 // From YAML too, like the issue tracker's provider.
-function newVcsHost(config?: VcsHostConfig): VcsHostProvider {
+function newVcsHost(
+	config: VcsHostConfig | undefined,
+	stores: ProviderStores,
+): VcsHostProvider {
+	const {workspaceDiscovery, prLinkStamp} = stores;
 	const provider = config?.provider ?? 'github';
 	switch (provider) {
 		case 'github': {
@@ -256,18 +163,4 @@ function newVcsHost(config?: VcsHostConfig): VcsHostProvider {
 	}
 
 	throw new Error(`Unknown VCS host provider: "${provider as string}"`);
-}
-
-/**
- * Reset all cached provider instances (useful for tests).
- */
-export function resetProviders(): void {
-	issueTrackerInstance = null;
-	issueTrackerConfigKey = null;
-	vcsHostInstance = null;
-	vcsHostConfigKey = null;
-	workspaceDiscovery = undefined;
-	stateColors = undefined;
-	prLinkStamp = undefined;
-	issueTitles = undefined;
 }

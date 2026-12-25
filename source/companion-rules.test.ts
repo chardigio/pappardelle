@@ -80,13 +80,13 @@ test("Codex's rules come before the resume subcommand, on both launch paths", ()
 	const rules = rulesFlagsFor('codex');
 	expect(rules).not.toBe('');
 	expect(command).toBe(
-		`codex${rules} resume --last || { printf '\\033[A\\033[2K'; false; } || codex${rules}`,
+		`codex${rules} resume --last || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || codex${rules}`,
 	);
 });
 
 test('an agent launched without workspace awareness gets no rules', () => {
 	expect(buildAgentResumeCommand('STA-1', false, codexProfile)).toBe(
-		"codex resume --last || { printf '\\033[A\\033[2K'; false; } || codex",
+		"codex resume --last || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || codex",
 	);
 });
 
@@ -184,7 +184,7 @@ test('wrapper commands still detect agy and write space identity and role-approp
 	expect(workerRule).toMatch(
 		/Message them too with `space_message` and the key/,
 	);
-	expect(workerRule).toMatch(/update it with `space_message` to `sous-chef`/);
+	expect(workerRule).toMatch(/Update `sous-chef` with `space_message` when/);
 	expect(workerRule).not.toMatch(/SendMessage|space_send/);
 
 	const {tree: mainTree} = worktree();
@@ -203,7 +203,7 @@ test('wrapper commands still detect agy and write space identity and role-approp
 	expect(mainRule).toMatch(/space_watch/);
 	expect(mainRule).toMatch(/space_answer/);
 	expect(mainRule).toMatch(/Message them too with `space_message` and the key/);
-	expect(mainRule).not.toMatch(/update it with `space_message` to `sous-chef`/);
+	expect(mainRule).not.toMatch(/Update `sous-chef` with `space_message` when/);
 	expect(mainRule).not.toMatch(/SendMessage|space_send/);
 
 	const script = path.join(

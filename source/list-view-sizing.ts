@@ -22,41 +22,44 @@ export type LinesPerItem = 1 | 2;
 /** Rows a rail box's frame takes: its top and bottom borders. */
 export const BOX_FRAME_ROWS = 2;
 
+/** Rows a native-border host's rail always draws of its own: the repo title and the rail divider. */
+export const NATIVE_CHROME_ROWS = 2;
+
 /** The status row, or the search row while searching. */
 export const STATUS_ROWS = 1;
 
-/**
- * The workspace box's rows while the selection is in the rail box. On a
- * phone, a long list of partner agents would otherwise leave the rail box a
- * few rows.
- */
-export const COLLAPSED_AGENT_ROWS = 3;
+/** A row of the list as the rail's sizing sees it. */
+type ListRow = {height: number; isSpace: boolean};
 
 /**
- * How many of the workspace box's rows show, from the top. A selection in the
- * box shows them all, so the selected row is always on screen.
+ * The lines the list takes down to its first space, a group header's among
+ * them. With no space, the lines one would take.
  */
-export function agentRowsShown(rows: number, cursorRow: number): number {
-	const isInBox = cursorRow >= 0 && cursorRow < rows;
-	return isInBox ? rows : Math.min(rows, COLLAPSED_AGENT_ROWS);
+export function firstSpaceLines(
+	rows: readonly ListRow[],
+	linesPerItem: LinesPerItem,
+): number {
+	const first = rows.findIndex(row => row.isSpace);
+	return Math.max(
+		linesPerItem,
+		rows.slice(0, first + 1).reduce((sum, row) => sum + row.height, 0),
+	);
 }
 
 /**
- * Whether the workspace box keeps its status row. In a pane too short for both
- * boxes, the agent rows and one space, the status row gives up its row so the
- * selected space stays on screen.
+ * Whether a split rail has a row for its status row, or for a native-border
+ * rail's agents divider. In a pane too short for the boxes, the agent rows and
+ * the list down to its first space, that row goes to the list, wherever the
+ * selection is.
  */
-export function statusLineFits(
+export function optionalRowFits(
 	paneRows: number,
 	bannerHeight: number,
 	agentRows: number,
-	linesPerItem: LinesPerItem = 1,
+	spaceLines: number,
 	frameRows: number = BOX_FRAME_ROWS,
 ): boolean {
-	return (
-		paneRows - bannerHeight >=
-		2 * frameRows + STATUS_ROWS + agentRows + linesPerItem
-	);
+	return paneRows - bannerHeight >= 2 * frameRows + 1 + agentRows + spaceLines;
 }
 
 /**
@@ -100,12 +103,11 @@ export function railListRows(
  * The window over the rows that scroll, and whether the status row keeps its
  * row. Merged (search and the stacked rail), the status or search row always
  * shows. Split, it gives way when the pane is too short for it (see
- * `statusLineFits`) or when keeping it would leave the rail box without a
- * space, such as a group header taking the only row.
+ * `optionalRowFits`).
  */
 export function railWindow(layout: {
 	merged: boolean;
-	rows: ReadonlyArray<{height: number; isSpace: boolean}>;
+	rows: readonly ListRow[];
 	cursorRow: number;
 	paneRows: number;
 	bannerHeight: number;
@@ -132,19 +134,6 @@ export function railWindow(layout: {
 		listRows,
 		...calculateRowWindow(heights, cursorRow, listRows),
 	});
-	const splitWindow = (statusFits: boolean) =>
-		windowFor(
-			statusFits,
-			railListRows({
-				merged: false,
-				paneRows,
-				bannerHeight,
-				statusRows: statusFits ? STATUS_ROWS : 0,
-				agentRows,
-				frameRows,
-			}),
-		);
-
 	if (layout.merged) {
 		const statusShown = layout.statusShown ?? true;
 		return windowFor(
@@ -159,28 +148,106 @@ export function railWindow(layout: {
 		);
 	}
 
-	if (layout.statusShown === false) return splitWindow(false);
-	if (
-		!statusLineFits(
+	const statusFits =
+		layout.statusShown !== false &&
+		optionalRowFits(
 			paneRows,
 			bannerHeight,
 			agentRows,
-			layout.linesPerItem,
+			firstSpaceLines(rows, layout.linesPerItem),
 			frameRows,
-		)
-	)
-		return splitWindow(false);
-	const kept = splitWindow(true);
-	const showsSpace = rows
-		.slice(kept.scrollOffset, kept.scrollOffset + kept.visibleCount)
-		.some(row => row.isSpace);
-	return showsSpace || !rows.some(row => row.isSpace)
-		? kept
-		: splitWindow(false);
+		);
+	return windowFor(
+		statusFits,
+		railListRows({
+			merged: false,
+			paneRows,
+			bannerHeight,
+			statusRows: statusFits ? STATUS_ROWS : 0,
+			agentRows,
+			frameRows,
+		}),
+	);
+}
+
+type RowWindow = {
+	scrollOffset: number;
+	visibleCount: number;
+	/** Cut to its first rows because the selection is in the rail box. */
+	collapsed?: true;
+};
+
+/**
+ * The workspace box's rows while the selection is in the rail box. On a
+ * phone, a long list of partner agents would otherwise leave the rail box a
+ * few rows (STA-3426).
+ */
+export const COLLAPSED_AGENT_ROWS = 3;
+
+/**
+ * The window over the workspace box's rows. The box shows every row while it
+ * holds only main and the partner agents. A partner's children can outnumber
+ * the pane's rows, so with them the box takes at most half the rows the two
+ * boxes share, or what the rail box has no use for, and scrolls with a
+ * selection inside it. With the selection in the rail box it shows only its
+ * first `COLLAPSED_AGENT_ROWS`, so the rail box keeps the rows; a selection
+ * that moves up into the box shows every row again.
+ */
+export function agentWindow(layout: {
+	/** The box's rows: main, the partner agents and their children. */
+	rows: number;
+	/** How many of them are main and the partner agents. */
+	agents: number;
+	cursorRow: number;
+	/** Terminal lines the rail box's rows take. */
+	railLines: number;
+	paneRows: number;
+	bannerHeight: number;
+	/**
+	 * Rows of the two boxes' borders, or of the title and dividers a
+	 * native-border host's rail draws.
+	 */
+	chromeRows: number;
+}): RowWindow {
+	const {rows, cursorRow} = layout;
+	const inBox = cursorRow >= 0 && cursorRow < rows;
+	if (!inBox && rows > COLLAPSED_AGENT_ROWS)
+		return {
+			scrollOffset: 0,
+			visibleCount: COLLAPSED_AGENT_ROWS,
+			collapsed: true,
+		};
+	const shared =
+		layout.paneRows - layout.bannerHeight - layout.chromeRows - STATUS_ROWS;
+	const budget = Math.max(
+		layout.agents,
+		Math.floor(shared / 2),
+		shared - Math.max(layout.railLines, 1),
+	);
+	return calculateRowWindow(
+		Array.from({length: rows}, () => 1),
+		inBox ? cursorRow : 0,
+		budget,
+	);
 }
 
 /**
- * The rail's count of the spaces it lists: `12 spaces`, or `4-9 of 12` while
+ * The workspace box's count: its agents (`3 agents`), or the rows on screen
+ * while a partner's children scroll (`4-9/23`). A collapsed box counts its
+ * agents: its rows are the top of the list, so a range would only repeat it.
+ */
+export function agentCountLabel(
+	agents: number,
+	window: RowWindow,
+	rows: number,
+): string | undefined {
+	if (window.visibleCount < rows && !window.collapsed)
+		return `${window.scrollOffset + 1}-${window.scrollOffset + window.visibleCount}/${rows}`;
+	return agents > 1 ? `${agents} agents` : undefined;
+}
+
+/**
+ * The rail's count of the spaces it lists: `12 spaces`, or `4-9/12` while
  * only some are on screen. Nothing when there are none.
  */
 export function spaceCountLabel(
@@ -191,8 +258,8 @@ export function spaceCountLabel(
 	if (total === 0) return undefined;
 	if (shown === 0 || shown === total)
 		return `${total} space${total === 1 ? '' : 's'}`;
-	if (shown === 1) return `${firstShown} of ${total}`;
-	return `${firstShown}-${firstShown + shown - 1} of ${total}`;
+	if (shown === 1) return `${firstShown}/${total}`;
+	return `${firstShown}-${firstShown + shown - 1}/${total}`;
 }
 
 /**

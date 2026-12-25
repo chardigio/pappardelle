@@ -6,6 +6,10 @@ export function workspaceRefreshDeps(
 ): WorkspaceRefreshDeps {
 	return {
 		readRegistry: async () => [],
+		readStations: () => ({
+			kind: 'stations',
+			stations: {open: new Set(), starting: new Set(), parents: new Map()},
+		}),
 		statusReader: () => async () => ({status: 'idle'}),
 		readWorktreePath: async key => `/worktrees/${key}`,
 		readMainWorktree: async () => ({path: '/repo', branch: 'main'}),
@@ -14,6 +18,7 @@ export function workspaceRefreshDeps(
 		getCachedIssue: () => null,
 		async fetchIssues() {},
 		readEmoji: async () => undefined,
+		readMainEmoji: () => undefined,
 		setSpaces() {},
 		onLoaded() {},
 		onError(error) {

@@ -123,6 +123,7 @@ setInterval(() => {}, 1000);`,
 				innerCalls.push([...args]);
 				return {status: 0, stdout: ''};
 			},
+			innerSocket: 'pappardelle_inner',
 			repoStateRoot,
 			knownRepos: async () => ['itest'],
 			tuiMarker: repo => daosFor(repo).tuiMarker,

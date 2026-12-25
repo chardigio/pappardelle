@@ -125,19 +125,20 @@ function fixture(python: boolean, staleNode = false) {
 			worker,
 			`
 import {execFileSync} from 'node:child_process';
-import {agentStartPolicy, ensureAgentSession, initTmuxState} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/tmux.ts')).href)};
+import {ensureAgentSession, tmuxSpaces} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/tmux.ts')).href)};
+import {agentStartPolicy} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'test/helpers/tmux-attach.ts')).href)};
 import {createStateDaos} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/state-daos.ts')).href)};
 import {prepareStateDb} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/state-prepare.ts')).href)};
 import {buildSpawnEnv} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/spawn-env.ts')).href)};
 import {newSpaceIdentity} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/space-identity.ts')).href)};
-import {statusSocket} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/program-status-monitor.ts')).href)};
+import {readInnerSocket} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/state-env.ts')).href)};
 const profile = ${JSON.stringify(profile)};
 await prepareStateDb({stateDir: ${JSON.stringify(stateDir)}});
 const daos = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(stateDir)}});
-initTmuxState(daos);
-await daos.spaceIdentities.record(newSpaceIdentity({repo: 'repo', key: 'TEST-1', worktreePath: process.cwd(), socket: statusSocket()}));
+const spaces = tmuxSpaces({daos, config: undefined, checkout: {repoName: 'repo', mainRoot: process.cwd()}, innerSocket: readInnerSocket(process.env)});
+await daos.spaceIdentities.record(newSpaceIdentity({repo: 'repo', key: 'TEST-1', worktreePath: process.cwd(), socket: readInnerSocket(process.env)}));
 if (${JSON.stringify(launcher)} === 'tui') {
-  const launched = await ensureAgentSession('TEST-1', agentStartPolicy('TEST-1', {worktreePath: process.cwd(), skipPermissions: false, profile}));
+  const launched = await ensureAgentSession(spaces, 'TEST-1', agentStartPolicy(spaces, 'TEST-1', {worktreePath: process.cwd(), skipPermissions: false, profile}));
   if (launched.kind !== 'started' && launched.kind !== 'running') throw new Error('Launch failed');
 } else {
   // idow records the agent profile before it starts the session.

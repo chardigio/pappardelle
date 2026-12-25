@@ -5,6 +5,7 @@ import {renderTui} from '../render-tui.ts';
 import PopupRoot from '../components/PopupRoot.tsx';
 import type {PopupActions, PopupSpec} from './spec.ts';
 import type {PopupTerminal} from './terminal.ts';
+import type {TuiServices} from '../tui-services.tsx';
 
 // The popup's PTY counts as remote to OpenTUI, which then forwards no
 // environment; without TERM and COLORTERM it converts palette colors to RGB.
@@ -65,6 +66,7 @@ export function presentPopup(
 	spec: PopupSpec,
 	actions: PopupActions,
 	terminal: PopupTerminal,
+	services: TuiServices,
 ): () => void {
 	let renderer: CliRenderer | undefined;
 	let closing = false;
@@ -94,13 +96,16 @@ export function presentPopup(
 	void renderTui(
 		<SizedPopupRoot spec={spec} actions={actions} output={terminal.output} />,
 		{
-			stdin: terminal.input,
-			stdout: terminal.output,
-			forwardEnvKeys: popupEnvKeys,
-			// Ctrl+C destroys only this renderer; it does not exit the rail process.
-			exitOnCtrlC: true,
-			exitSignals: [],
-			useMouse: false,
+			services,
+			renderer: {
+				stdin: terminal.input,
+				stdout: terminal.output,
+				forwardEnvKeys: popupEnvKeys,
+				// Ctrl+C destroys only this renderer; it does not exit the rail process.
+				exitOnCtrlC: true,
+				exitSignals: [],
+				useMouse: false,
+			},
 		},
 	)
 		.then(view => {

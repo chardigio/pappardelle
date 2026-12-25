@@ -352,7 +352,7 @@ if [[ -n "$AGENT_RESUME_ARGS" ]]; then
     if [[ -n "$INIT_CMD" ]]; then
         RESUME_CMD="${RESUME_CMD}${PROMPT_WORDS:+ $PROMPT_WORDS}"
     fi
-    FINAL_CMD="${RESUME_CMD} || { printf '\\033[A\\033[2K'; false; } || ${LAUNCH_CMD}"
+    FINAL_CMD="${RESUME_CMD} || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || ${LAUNCH_CMD}"
 else
     FINAL_CMD="${LAUNCH_CMD}"
 fi

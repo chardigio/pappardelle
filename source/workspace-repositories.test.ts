@@ -79,10 +79,14 @@ test('discovers root and nested clones/worktrees, skips dependencies and symlink
 		'sd-worktree',
 		path.join(root, 'src/worktree'),
 	]);
-	const first = await discoverWorkspaceRepositories(root, 'gitlab.example.com');
-	expect(await discoverWorkspaceRepositories(root, 'github.com')).toStrictEqual(
-		[{project: 'rex/other', branch: 'sd-actual-branch'}],
+	const first = await discoverWorkspaceRepositories(
+		root,
+		'gitlab.example.com',
+		'K-1',
 	);
+	expect(
+		await discoverWorkspaceRepositories(root, 'github.com', 'K-1'),
+	).toStrictEqual([{project: 'rex/other', branch: 'sd-actual-branch'}]);
 	expect(first).toStrictEqual([
 		{project: 'user/workspace', branch: 'sd-actual-branch'},
 		{project: 'rex/agent', branch: 'sd-actual-branch'},
@@ -92,6 +96,7 @@ test('discovers root and nested clones/worktrees, skips dependencies and symlink
 	const second = await discoverWorkspaceRepositories(
 		root,
 		'gitlab.example.com',
+		'K-1',
 	);
 	expect(second.some(repo => repo.branch === 'sd-new-branch')).toBe(true);
 	expect(

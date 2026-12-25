@@ -1,3 +1,4 @@
+import {stripVTControlCharacters} from 'node:util';
 import {expect, test} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import type {ShownPrompt} from './agent-prompts.ts';
@@ -190,7 +191,7 @@ test('the screen reads a plan approval and its plan file', () => {
 	});
 });
 
-test('the screen reads the open question, its header only when it is the only tab', () => {
+test('the screen reads the open question, headed by the tab it shows', () => {
 	expect(promptFromScreen(shown('claude-question-one'), 'x')).toEqual({
 		kind: 'question',
 		source: screen('x'),
@@ -211,18 +212,60 @@ test('the screen reads the open question, its header only when it is the only ta
 	expect(promptFromScreen(shown('claude-341-ask-tab2'), 'x')).toMatchObject({
 		questions: [
 			{
-				header: '',
+				header: 'Effort',
 				question: effort.question,
 				options: [{label: 'medium'}, {label: 'high'}, {label: 'xhigh'}],
 			},
 		],
 	});
+	// Without styles a question tab doesn't say which it is.
+	const plain = parseAgentScreen(
+		stripVTControlCharacters(agentScreenFixture('claude-341-ask-tab2')),
+		new Date(0),
+		{styled: false},
+	);
+	expect(
+		promptFromScreen({permission: null, question: plain.question}, 'x'),
+	).toMatchObject({questions: [{header: '', question: effort.question}]});
 	expect(promptFromScreen(shown('claude-341-ask-review'), 'x')).toEqual({
 		kind: 'question',
 		source: screen('x'),
 		questions: [],
 	});
 	expect(promptFromScreen(nothing, 'x')).toBe(null);
+});
+
+const question = (header: string, text: string): AskedQuestion => ({
+	header,
+	question: text,
+	options: [{label: 'Yes'}, {label: 'No'}],
+	multiSelect: false,
+	other: true,
+});
+
+test('recorded questions fit a dialog whose tabs Claude cut short or headed Submit', () => {
+	const long = asked([
+		question(
+			'Configuration reload behaviour for partners',
+			'Reload partners on config change?',
+		),
+		question('Ok', 'Is this ok?'),
+		question('Viewer', 'Attach the viewer?'),
+	]);
+	expect(fitsScreen(long, shown('claude-353-ask-long-header-30'))).toBe(true);
+	const other = asked([
+		question('Cache policy for partners', 'Reload partners on config change?'),
+		question('Ok', 'Is this ok?'),
+		question('Viewer', 'Attach the viewer?'),
+	]);
+	expect(fitsScreen(other, shown('claude-353-ask-long-header-30'))).toBe(false);
+	const submit = asked([
+		question('Alpha', 'First paragraph here.\n\nSecond paragraph: pick alpha?'),
+		question('Beta', 'Pick beta?'),
+		question('Submit', 'Pick gamma?'),
+		question('Delta', 'Pick delta?'),
+	]);
+	expect(fitsScreen(submit, shown('claude-353-ask-submit-tab-80'))).toBe(true);
 });
 
 test('a recorded command fits the screen however it wraps, and a cut-off one by the lines that show', () => {

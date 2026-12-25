@@ -1,6 +1,7 @@
 import {expect, test} from 'bun:test';
+import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {testState} from '../test/helpers/state.ts';
-import {processBackendDeps, readBackendEnv} from './backends.ts';
+import {processBackendDeps, readBackendEnv, readSettings} from './backends.ts';
 
 async function sockets(env: NodeJS.ProcessEnv) {
 	const {core, herdr} = await readBackendEnv(env);
@@ -33,7 +34,12 @@ test('the herdr socket follows HERDR_SOCKET_PATH, else the named session, else t
 
 test('a supervised backend never ends a tmux server or session, on any server it reaches', async () => {
 	const {daos} = await testState();
-	const {tmux} = await processBackendDeps(daos, {supervised: true});
+	const {tmux} = await processBackendDeps(daos, {
+		supervised: true,
+		settings: await readSettings({}),
+		config: fixedConfig(),
+		checkout: {repoName: 'repo'},
+	});
 	for (const run of [tmux.inner, tmux.outer, tmux.server!]) {
 		for (const verb of ['kill-server', 'kill-session']) {
 			expect(() => run([verb])).toThrow(`Supervision never runs tmux ${verb}`);

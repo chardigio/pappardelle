@@ -2,6 +2,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {isAlive, stopPids} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {
@@ -272,6 +273,41 @@ test('an aborted command reads as signaled, whether or not it had started', asyn
 	controller.abort();
 	expect(await running).toStrictEqual(aborted);
 	expect(performance.now() - started).toBeLessThan(5000);
+});
+
+test('a detached command that times out or is aborted takes what it started with it, even what ignores SIGTERM', async () => {
+	for (const stop of ['timeout', 'abort'] as const) {
+		const pidFile = path.join(
+			tempDir('pappardelle-subprocess-group-'),
+			'grandchild',
+		);
+		const abort = new AbortController();
+		const outcome = runProcess(
+			'sh',
+			[
+				'-c',
+				`sh -c 'trap "" TERM; echo $$ > ${pidFile}; while :; do sleep 0.1; done' & wait`,
+			],
+			{
+				detached: true,
+				...(stop === 'timeout' ? {timeoutMs: 300} : {signal: abort.signal}),
+			},
+		);
+		await until(
+			() =>
+				fs.existsSync(pidFile) &&
+				fs.readFileSync(pidFile, 'utf8').trim() !== '',
+			{
+				what: 'the grandchild pid',
+			},
+		);
+		const grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim());
+		teardown(async () => stopPids([grandchild], 0));
+		if (stop === 'abort') abort.abort();
+		const ended = await outcome;
+		expect(ended.kind).toBe(stop === 'timeout' ? 'timed-out' : 'signaled');
+		await until(() => !isAlive(grandchild), {what: 'the grandchild to end'});
+	}
 });
 
 test('a detached command leads a session of its own', async () => {
@@ -697,9 +733,6 @@ const sourceOf = (file: string) =>
 // as it runs, so one is allowed only where nothing is drawn or the child has
 // the terminal. A new one belongs here with its reason, or on runProcess.
 const BLOCKING_CALLS: Record<string, number> = {
-	// git rev-parse for the repo root, run once and cached before any verb or
-	// the renderer starts.
-	'config.ts': 1,
 	// Hands the terminal to the herdr client and waits for it.
 	'herdr/launch.ts': 1,
 	// `pappardelle mcp install`: a verb that prints and exits.
@@ -714,6 +747,9 @@ const BLOCKING_CALLS: Record<string, number> = {
 	// Also the pane monitor's process, which draws nothing.
 	'resume-monitor.ts': 1,
 	// The approval policy of the supervise verbs.
+	// git rev-parse for the checkout, read once by each entry point before any
+	// verb or the renderer starts.
+	'space-target.ts': 1,
 	'supervise-runtime.ts': 1,
 	// Hands the terminal to tmux, or waits on a key with the renderer suspended.
 	'tmux-host.ts': 2,
