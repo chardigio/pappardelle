@@ -125,6 +125,32 @@ async function expectFrame(
 	return frame.split('\n');
 }
 
+/**
+ * Unmount, and end the agents the TUI started on the test server: a partner
+ * row the selection passed, or one a fresh mount selected before main was
+ * listed. A start still in flight can outlive one kill, so kill until the
+ * server stays down.
+ */
+async function endAgentSessions() {
+	view?.unmount();
+	view = undefined;
+	let quiet = 0;
+	for (let tries = 0; quiet < 3 && tries < 50; tries++) {
+		let running = true;
+		try {
+			await harness.tmux(['list-sessions']);
+		} catch {
+			running = false;
+		}
+
+		if (running) {
+			quiet = 0;
+			await harness.tmux(['kill-server']).catch(() => undefined);
+		} else quiet++;
+		await Bun.sleep(200);
+	}
+}
+
 const topBorder = (lines: string[], title: string) =>
 	lines.findIndex(line => line.startsWith(`╭─ ${title}`));
 
@@ -493,6 +519,115 @@ try {
 		lines => lines[0]!.endsWith(' 1-17/32 ─╮') && railRange(lines),
 	);
 
+	// Many partner agents: the workspace box shows its first 3 rows while a
+	// ticket is selected, so a phone's rail box keeps its rows, and every row
+	// again with main selected. PgUp and PgDown move between the boxes.
+	// Unmounted first: a partner added to a running TUI's config starts. The
+	// j presses above passed ops, which started its agent.
+	await endAgentSessions();
+	for (let n = 1; n <= 30; n++) await daos.spaceParents.remove(`fixture-${n}`);
+	const bots = ['b1', 'b2', 'b3', 'b4', 'b5']
+		.map(name => `  ${name}:\n    description: Bot ${name}\n`)
+		.join('');
+	await seed(6);
+	const pageUp = '\u001B[5~';
+	const pageDown = '\u001B[6~';
+	const shownBots = (lines: string[]) =>
+		['b1', 'b2', 'b3', 'b4', 'b5'].filter(name =>
+			lines.some(line => new RegExp(` ${name}\\b`).test(line)),
+		);
+	for (const grouping of ['grouped', 'flat']) {
+		await endAgentSessions();
+		writeFileSync(
+			path.join(harness.root, '.pappardelle.yml'),
+			grouping === 'grouped'
+				? withAgents(bots)
+				: withAgents(bots).replace('list_view:\n  group_by: status\n', ''),
+		);
+		await services!.config.refresh();
+		for (const nativeBorders of [false, true]) {
+			const box = `${grouping}, ${nativeBorders ? 'native-border' : 'framed'}`;
+			await mount({height: 20, nativeBorders});
+			// PgUp, not k: selecting a launched partner would start it.
+			await view!.stdin.write(pageUp);
+			await expectFrame(
+				`${box}: with main selected, the workspace box shows every agent`,
+				lines => shownBots(lines).length === 5,
+			);
+			await view!.stdin.write(pageDown);
+			const collapsed = await expectFrame(
+				`${box}: PgDown selects a ticket and the workspace box keeps its first 3 rows`,
+				lines =>
+					shownBots(lines).join(',') === 'b1,b2' &&
+					lines.some(line => /[ ━]6[ ━]agents[ ━]/.test(line)),
+			);
+			assert.ok(
+				collapsed.filter(line => line.includes('fixture-')).length >= 6,
+				'the rail box takes the rows the agents gave up',
+			);
+			await view!.stdin.write('j');
+			await view!.stdin.write('x');
+			const dialog = await expectFrame(`${box}: a ticket is selected`, lines =>
+				lines.some(line => line.includes('Close space fixture-')),
+			);
+			const ticket = /Close space (fixture-\d+)\?/.exec(dialog.join('\n'))![1]!;
+			await view!.stdin.write('\u001B');
+			await expectFrame(`${box}: the dialog closes`, lines =>
+				lines.every(line => !line.includes('Close space')),
+			);
+			await view!.stdin.write(pageUp);
+			await expectFrame(
+				`${box}: PgUp goes back to main and shows every agent again`,
+				lines => shownBots(lines).length === 5,
+			);
+			await view!.stdin.write(pageDown);
+			await expectSelected(
+				`${box}: PgDown goes back to the ticket selected last`,
+				ticket,
+			);
+			// The count is the only sign of the hidden agents, so a narrow rail keeps it.
+			await mount({width: 22, height: 20, nativeBorders});
+			await view!.stdin.write(pageDown);
+			await expectFrame(
+				`${box}: a 22-column rail keeps the count of a collapsed box`,
+				lines =>
+					shownBots(lines).join(',') === 'b1,b2' &&
+					lines.some(line => /[ ━]6[ ━]agents[ ━]/.test(line)),
+			);
+		}
+	}
+
+	// A partner's child is a row of the workspace box: PgDown leaves it for the
+	// tickets, and PgUp goes back to it.
+	await endAgentSessions();
+	for (const key of ['fixture-1', 'fixture-2'])
+		await daos.spaceParents.record({key, parent: 'b1', kind: 'partner'});
+	await mount({height: 30});
+	await expectFrame("b1's children are listed under its row", lines =>
+		lines.some(line => line.includes('b1 +2')),
+	);
+	await view!.stdin.write('jj');
+	await expectSelected("b1's first child is selected", 'fixture-2');
+	await view!.stdin.write(pageDown);
+	await expectFrame(
+		"PgDown from a partner's child selects a ticket, and the box counts the agents without the children",
+		lines =>
+			shownBots(lines).join(',') === 'b1' &&
+			lines.some(line => line.includes(' 6 agents ')),
+	);
+	await view!.stdin.write(pageUp);
+	await expectFrame(
+		"PgUp from a ticket shows a partner's children and every agent again",
+		lines =>
+			shownBots(lines).length === 5 &&
+			topBorder(lines, 'rail') > 0 &&
+			['1', '2'].every(n =>
+				lines.some(line => line.includes(`Rail fixture ${n}`)),
+			),
+	);
+	await expectSelected("PgUp goes back to the partner's child", 'fixture-2');
+
+	await endAgentSessions();
 	writeFileSync(
 		path.join(harness.root, 'rail-boxes.json'),
 		JSON.stringify({frames}, null, 2),
