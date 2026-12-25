@@ -917,3 +917,32 @@ test('the workspace box counts its agents, or the rows on screen while it scroll
 		'11-20/22',
 	);
 });
+
+test('with the selection in the rail box, the workspace box shows only its first 3 rows', () => {
+	expect(station({cursorRow: 30})).toStrictEqual({
+		scrollOffset: 0,
+		visibleCount: 3,
+		collapsed: true,
+	});
+	expect(station({cursorRow: -1}).visibleCount).toBe(3);
+	// Nine partner agents and no children: all nine with one highlighted.
+	expect(station({rows: 9, agents: 9, cursorRow: 4}).visibleCount).toBe(9);
+	expect(station({rows: 9, agents: 9, cursorRow: 9}).visibleCount).toBe(3);
+});
+
+test('a workspace box of 3 rows or fewer shows them all wherever the selection is', () => {
+	for (const rows of [1, 2, 3]) {
+		expect(
+			station({rows, agents: rows, cursorRow: 10, paneRows: 8}),
+		).toStrictEqual({scrollOffset: 0, visibleCount: rows});
+	}
+});
+
+test('a collapsed workspace box counts all its agents, not the rows on screen', () => {
+	expect(
+		agentCountLabel(9, {scrollOffset: 0, visibleCount: 3, collapsed: true}, 9),
+	).toBe('9 agents');
+	expect(
+		agentCountLabel(3, {scrollOffset: 0, visibleCount: 3, collapsed: true}, 22),
+	).toBe('3 agents');
+});
