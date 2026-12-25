@@ -284,18 +284,20 @@ storeTest(
 	},
 );
 
-storeTest(
-	'a one-shot whose text stays unsubmitted in the input box is done, so a retry never sends it twice',
-	async state => {
-		const h = harness(state, [report('idle')], 'unsubmitted');
-		await h.store.save(afterLimit);
-		await h.store.queue('STA-1', 'the next step');
-		expect(await h.fire(afterLimit)).toBe('unsubmitted');
-		expect(h.store.list()).toStrictEqual([]);
-		expect(h.removed).toStrictEqual(['al']);
-		expect(h.store.queued('STA-1')).toBe(null);
-	},
-);
+for (const outcome of ['unsubmitted', 'unconfirmed'] as const) {
+	storeTest(
+		`a one-shot whose text may be in the input box (${outcome}) is done, so a retry never sends it twice`,
+		async state => {
+			const h = harness(state, [report('idle')], outcome);
+			await h.store.save(afterLimit);
+			await h.store.queue('STA-1', 'the next step');
+			expect(await h.fire(afterLimit)).toBe(outcome);
+			expect(h.store.list()).toStrictEqual([]);
+			expect(h.removed).toStrictEqual(['al']);
+			expect(h.store.queued('STA-1')).toBe(null);
+		},
+	);
+}
 
 storeTest(
 	'a one-shot for a space with no agent session is dropped',

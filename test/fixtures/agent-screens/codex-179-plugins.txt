@@ -1,0 +1,40 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.179.0)[0m  
+     [2m/tmp/claude-1000/s/105639814341/scratchpad/q/repo
+[0m                              
+[2m• [0mNo previous message to edit.
+ 
+[2m• [0mNo previous message to edit.
+                             
+[2m• [0mNo previous message to edit.         
+ 
+[2m• [0mNo previous message to edit.                                                                              
+                                                       
+[2m• [0mNo previous message to edit.                                  
+                                                                   
+[2m• [0mNo previous message to edit.                                                                                
+                                                                     
+                                                                     
+                                                                      
+                                                                       
+                                                                       
+                                                                                                              
+                                                                                                              
+  [1mPlugins[0m                                                                                 
+  [2mBrowse plugins from available marketplaces.[0m                                               
+  [2mInstalled 0 of 54 available plugins.[0m                             
+                                                                                                       
+  [1;4m All Plugins [0m [2m Installed (0) [0m [2m OpenAI Curated [0m [2m Workspace [0m [2m Shared with me [0m [2m Add Marketplace 
+[0m                                                               
+  [2mType to search plugins[0m                                                   
+                                                                                                              
+[1;7m› [-] Atlassian Rovo                [0;7mAvailable   Press Enter to install or view plugin details[1m                 
+[0m  [-] AWS Core                      [2mAvailable · OpenAI Curated[0m                                            
+  [-] Boltz                         [2mAvailable · OpenAI Curated · Predict structures, screen molecules and pro…
+[0m  [-] Build iOS Apps                [2mAvailable · OpenAI Curated · Build, refine, and debug iOS apps with App I…
+[0m  [-] Build macOS Apps              [2mAvailable · OpenAI Curated · Build, debug, instrument, and implement macO…
+[0m  [-] Build Web Apps                [2mAvailable · OpenAI Curated · Build frontend-focused web apps with generat…
+[0m  [-] Build Web Data Visualization  [2mAvailable · OpenAI Curated · Design, build, test, and export web data vis…
+[0m  [-] Canva                         [2mAvailable · OpenAI Curated · Create, review, edit designs[0m                 
+[38;2;99;168;248m↓[39m                                                                                                             
+  [2m←/→ tabs · enter details · tab toggle · esc close                                                           

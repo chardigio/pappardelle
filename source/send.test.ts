@@ -18,7 +18,10 @@ import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxCommands} from '../test/helpers/tmux-command-list.ts';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
-import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
+import {
+	agyBlockedSnapshot,
+	snapshotOf,
+} from '../test/helpers/program-status.ts';
 import {testTmuxSpaces, type TestTmuxState} from '../test/helpers/state.ts';
 import {terminalLabels, terminalName} from './herdr/terminals.ts';
 import {resolveSpaceKey} from './issue-utils.ts';
@@ -98,6 +101,21 @@ function makeRunner(options: {
 	};
 
 	return {runner, calls, inputs};
+}
+
+type Screen = NonNullable<Parameters<typeof makeRunner>[0]['screen']>;
+
+/** A runner whose agent pane runs `command`. */
+function makeAgentRunner(command: string, screen: Screen) {
+	const {runner, calls} = makeRunner({sessions: ['agent-r-STA-1'], screen});
+	const listing = `agent-r-STA-1\t1\t\t%1\t42\t0\t1\t42.marker\t${command}\t/w\t0\n`;
+	return {
+		calls,
+		runner: (async (args, input) =>
+			args[0] === 'list-panes'
+				? {status: 0, stdout: listing}
+				: runner(args, input)) satisfies SendTmuxRunner,
+	};
 }
 
 const sleep = async () => {};
@@ -393,6 +411,110 @@ test('a forced send pastes only once the cleared box reads empty', async () => {
 	expect(enters(calls)).toBe(1);
 });
 
+/**
+ * Claude with `draft` in a box that shows its last 10 rows. As Claude 2.1.357
+ * does, it takes the first 6 presses that arrive between two draws and drops
+ * the rest.
+ */
+function claudeWithDraft(draft: readonly string[]) {
+	const rows = [...draft];
+	let waiting = 0;
+	const rule = '─'.repeat(40);
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen({pasted, enters}) {
+			rows.length = Math.max(0, rows.length - 4 * Math.min(waiting, 6));
+			waiting = 0;
+			const typed = pasted && enters === 0 ? ['hi'] : rows;
+			const above = typed.length - 10;
+			return [
+				above > 0 ? `─── ↑ ${above} more ${rule}` : rule,
+				...typed
+					.slice(-10)
+					.map((row, i) => `${i === 0 && above <= 0 ? '❯' : ' '} ${row}`),
+				...(typed.length === 0 ? ['❯ '] : []),
+				rule,
+			].join('\n');
+		},
+	});
+	return {
+		rows,
+		calls,
+		runner: ((args, input) => {
+			if (args.includes('C-u')) waiting++;
+			return runner(args, input);
+		}) satisfies SendTmuxRunner,
+	};
+}
+
+// pappardelle-r10m.5
+test.each([
+	['rows', (row: number) => `row ${row}`],
+	['rows that read the same', () => 'again'],
+])(
+	'a forced send clears all of a long draft of %s, though Claude drops presses that pile up',
+	async (_, rowText) => {
+		const {runner, rows, calls} = claudeWithDraft(
+			Array.from({length: 60}, (_, row) => rowText(row + 1)),
+		);
+		expect(
+			await sendToSpaceAgent('STA-1', 'hi', {
+				runner,
+				lockDir,
+				sleep,
+				force: true,
+			}),
+		).toBe('sent');
+		expect(rows).toStrictEqual([]);
+		expect(enters(calls)).toBe(1);
+	},
+);
+
+test('a forced send leaves none of the blank rows a draft began with', async () => {
+	const {runner, rows} = claudeWithDraft(['', '', '', 'foo', 'bar']);
+	expect(
+		await sendToSpaceAgent('STA-1', '/compact', {
+			runner,
+			lockDir,
+			sleep,
+			force: true,
+		}),
+	).toBe('sent');
+	expect(rows).toStrictEqual([]);
+});
+
+test('a paste that fails with text in the box is unconfirmed', async () => {
+	const {runner} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		failOn: args => args[0] === 'paste-buffer',
+		screen: ({pasted}) =>
+			agentScreenFixture(pasted ? 'claude-357-draft-scrolled' : 'codex-sent'),
+	});
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'unconfirmed',
+	);
+});
+
+test('no clearing key goes to a dialog that replaces the box while a forced send clears it', async () => {
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen: ({cleared}) =>
+			agentScreenFixture(
+				cleared ? 'claude-357-model-picker' : 'claude-357-draft-scrolled',
+			),
+	});
+	expect(
+		await sendToSpaceAgent('STA-1', 'hi', {
+			runner,
+			lockDir,
+			sleep,
+			force: true,
+		}),
+	).toBe('failed');
+	expect(calls.filter(args => args.includes('C-u'))).toHaveLength(1);
+	expect(calls.some(args => args[0] === 'paste-buffer')).toBe(false);
+});
+
 // The draft left by an unsubmitted send, sent again with --force.
 test('a forced send of the same text as the draft is sent', async () => {
 	const {runner, calls} = makeRunner({
@@ -430,6 +552,18 @@ test("a send clears Claude's empty shell-mode box, so the prompt is not run as a
 		'sent',
 	);
 	expect(calls.some(args => args.includes('C-u'))).toBe(true);
+});
+
+test("a send leaves a command typed while it clears Claude's empty shell-mode box", async () => {
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen: ({cleared}) =>
+			agentScreenFixture(cleared ? 'claude-shell-draft' : 'claude-shell-empty'),
+	});
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'draft',
+	);
+	expect(calls.filter(args => args.includes('C-u'))).toHaveLength(1);
 });
 
 test('a send presses Enter again when the first leaves the text in the box', async () => {
@@ -558,13 +692,13 @@ test('a send whose text stays in the box after two Enters is unsubmitted', async
 	expect(enters(calls)).toBe(2);
 });
 
-test('a send presses no Enter when the pasted text never shows in the box', async () => {
+test('a send whose pasted text never shows in the box is unconfirmed, and gets no Enter', async () => {
 	const {runner, calls} = makeRunner({
 		sessions: ['agent-r-STA-1'],
 		screen: agentScreenFixture('codex-sent'),
 	});
 	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
-		'failed',
+		'unconfirmed',
 	);
 	expect(enters(calls)).toBe(0);
 });
@@ -578,7 +712,7 @@ test('a send presses nothing more when a dialog replaces the box before the past
 				: agentScreenFixture('claude-placeholder'),
 	});
 	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
-		'failed',
+		'unconfirmed',
 	);
 	expect(enters(calls)).toBe(0);
 });
@@ -612,6 +746,107 @@ test('an agent whose input box is not read gets the paste and one Enter, unwatch
 	).toBe('sent');
 	expect(enters(calls)).toBe(1);
 	expect(reads).toBe(1);
+});
+
+// pappardelle-d3rp: Enter in Claude's /model picker saves a default model.
+test("a send into a dialog Pappardelle doesn't recognise types nothing, even forced", async () => {
+	const picker = agentScreenFixture('claude-357-model-picker');
+	for (const [command, screen] of [
+		['claude', picker],
+		// macOS names the native install's process by its version.
+		['2.1.357', picker],
+		['claude', `› Message from @sous-chef: hi\n\n● Hello.\n\n${picker}`],
+		['codex', agentScreenFixture('codex-179-status-after-turn')],
+		// Enter in Codex's /rename makes the message the thread's name.
+		['codex', agentScreenFixture('codex-179-rename')],
+		// A permission prompt whose question a 24x12 pane cuts off.
+		['claude', agentScreenFixture('claude-357-permission-cut-24x12')],
+	] as const) {
+		for (const force of [false, true]) {
+			const {runner, calls} = makeAgentRunner(command, screen);
+			expect(
+				await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep, force}),
+				command,
+			).toBe('no-composer');
+			expect(calls, command).toStrictEqual([]);
+		}
+	}
+});
+
+// pappardelle-r10m.4: the `❯` of a draft taller than its box is off the screen.
+test('a send leaves a scrolled Claude draft alone', async () => {
+	const {runner, calls} = makeAgentRunner(
+		'claude',
+		agentScreenFixture('claude-357-draft-scrolled'),
+	);
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'draft',
+	);
+	expect(calls).toStrictEqual([]);
+});
+
+test('an agent that reports its app is known under any launcher', async () => {
+	const {runner, calls} = makeAgentRunner('node', 'a dialog');
+	expect(
+		await sendToSpaceAgent('STA-1', 'hi', {
+			runner,
+			lockDir,
+			sleep,
+			readSnapshot: async (key, pane) =>
+				snapshotOf({repo: 'r', key, pane}, [
+					{state: 'idle', id: '', app: 'codex'},
+				]),
+		}),
+	).toBe('no-composer');
+	expect(calls).toStrictEqual([]);
+});
+
+test('an agent whose input box Pappardelle cannot read still takes a send', async () => {
+	const {runner, calls} = makeAgentRunner(
+		'pi',
+		agentScreenFixture('claude-357-model-picker'),
+	);
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'sent',
+	);
+	expect(enters(calls)).toBe(1);
+});
+
+/** Claude drawing nothing for its first reads, then `shown`. */
+function startingClaude(shown: Exclude<Screen, string>) {
+	let reads = 0;
+	return makeAgentRunner('claude', sent => (reads++ < 3 ? '' : shown(sent)));
+}
+
+// Claude's SessionStart hook, which `space_open` waits for, runs before the
+// box is drawn.
+test('a send to an agent that is still drawing its input box waits for it', async () => {
+	const {runner, calls} = startingClaude(submitsOnEnter(1));
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'sent',
+	);
+	expect(enters(calls)).toBe(1);
+});
+
+test('a prompt that opens while a send waits for the input box is not typed into', async () => {
+	const {runner, calls} = startingClaude(() =>
+		agentScreenFixture('claude-permission-bash'),
+	);
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'prompt',
+	);
+	expect(calls).toStrictEqual([]);
+});
+
+test("Escape still reaches a dialog Pappardelle doesn't recognise", async () => {
+	const {runner, calls} = makeAgentRunner(
+		'claude',
+		agentScreenFixture('claude-357-model-picker'),
+	);
+	expect(await sendKeysToSpaceAgent('STA-1', ['Escape'], {runner})).toBe(
+		'sent',
+	);
+	expect(calls.at(-1)?.at(-1)).toBe('Escape');
 });
 
 test('sendToSpaceAgent stops before pasting or pressing Enter when load-buffer fails', async () => {
@@ -1010,21 +1245,7 @@ test('sendToSpaceAgent blocks on agy trust dialog, /artifact review, /config, /m
 		expect(calls, name).toStrictEqual([]);
 	}
 
-	const paneListing =
-		'agent-r-STA-1\t1\t\t%1\t42\t0\t1\t42.marker\tagy\t/w\t0\n';
-	const makeOscSendRunner = (
-		screen:
-			| string
-			| ((sent: {cleared: boolean; pasted: boolean; enters: number}) => string),
-	) => {
-		const base = makeRunner({sessions: ['agent-r-STA-1'], screen});
-		const runner: SendTmuxRunner = async (args, input) => {
-			if (args[0] === 'list-panes') return {status: 0, stdout: paneListing};
-			return base.runner(args, input);
-		};
-
-		return {runner, calls: base.calls};
-	};
+	const makeOscSendRunner = (screen: Screen) => makeAgentRunner('agy', screen);
 
 	const blockedSnapshot = async (message: string, authoritative = true) =>
 		agyBlockedSnapshot(message, {repo: 'r', authoritative});

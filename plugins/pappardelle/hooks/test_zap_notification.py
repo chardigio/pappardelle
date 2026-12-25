@@ -6,9 +6,14 @@ Run with: uv run pytest plugins/pappardelle/hooks/test_zap_notification.py -v
 """
 
 import importlib.util
+import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 _module_path = Path(__file__).parent / "zap-notification.py"
 _spec = importlib.util.spec_from_file_location("zap_notification", _module_path)
@@ -19,6 +24,9 @@ sys.modules["zap_notification"] = zap_mod
 _spec.loader.exec_module(zap_mod)
 
 send_zap = zap_mod.send_zap
+
+FIXTURES = Path(__file__).resolve().parents[3] / "test" / "fixtures" / "agent-prompts"
+NAMELESS_PROMPT = json.loads((FIXTURES / "claude-notification-permission.json").read_text())
 
 
 W_OUTPUT_WITHOUT_REMOTE_LOGIN = """\
@@ -52,7 +60,6 @@ class TestMainLogic:
     def _run_main(self, input_data: dict, ntfy_topic: str | None = "test-topic") -> MagicMock:
         """Helper to run main() with mocked stdin and env."""
         import io
-        import json
 
         stdin_mock = io.StringIO(json.dumps(input_data))
         with (
@@ -75,8 +82,37 @@ class TestMainLogic:
         mock_zap = self._run_main(self._permission_prompt())
         mock_zap.assert_called_once_with("Claude needs permission for Bash")
 
-    def test_permission_prompt_without_tool_name(self):
-        mock_zap = self._run_main(self._permission_prompt("Claude needs your permission"))
+    def _start_call(self, monkeypatch: pytest.MonkeyPatch, fixture: str) -> None:
+        """Run update-status.py on a call Claude started, as its PreToolUse hook does."""
+        monkeypatch.setenv("PAPPARDELLE_REPO", "repo")
+        monkeypatch.setenv("PAPPARDELLE_SPACE", "STA-1")
+        subprocess.run(
+            [sys.executable, str(_module_path.parent / "update-status.py")],
+            input=(FIXTURES / fixture).read_text(),
+            text=True,
+            check=True,
+            env=os.environ,
+        )
+
+    def test_the_tool_comes_from_the_pending_call_when_the_message_names_none(self, monkeypatch):
+        self._start_call(monkeypatch, "claude-pre-bash.json")
+        mock_zap = self._run_main(NAMELESS_PROMPT)
+        mock_zap.assert_called_once_with("Claude needs permission for Bash")
+
+    def test_a_pending_question_is_not_sent_again_as_a_permission(self, monkeypatch):
+        self._start_call(monkeypatch, "claude-pre-ask-user-question.json")
+        mock_zap = self._run_main(NAMELESS_PROMPT)
+        mock_zap.assert_not_called()
+
+    def test_a_permission_beside_a_pending_question_is_sent_without_a_tool(self, monkeypatch):
+        """A background subagent's prompt can come up while the main agent asks."""
+        self._start_call(monkeypatch, "claude-pre-ask-user-question.json")
+        self._start_call(monkeypatch, "claude-pre-bash.json")
+        mock_zap = self._run_main(NAMELESS_PROMPT)
+        mock_zap.assert_called_once_with("Claude needs permission")
+
+    def test_permission_prompt_with_no_pending_call(self):
+        mock_zap = self._run_main(NAMELESS_PROMPT)
         mock_zap.assert_called_once_with("Claude needs permission")
 
     def test_permission_prompt_skips_ask_user_question(self):
