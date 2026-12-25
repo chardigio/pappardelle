@@ -1,7 +1,11 @@
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {isAlive} from '../../test/helpers/processes.ts';
+import {isAlive, stopPids} from '../../test/helpers/processes.ts';
+import {
+	stubbornCommand,
+	writtenPid,
+} from '../../test/helpers/stubborn-command.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {teardown} from '../../test/helpers/teardown.ts';
 import {until} from '../../test/helpers/wait.ts';
@@ -54,18 +58,20 @@ test('a failed command keeps its output up until Enter, even one that left the t
 	expect(await program.exited).toBe(3);
 });
 
-const never = new Promise<void>(() => {});
+/** A quit, with the popup still open. */
+const quit = {
+	signal: AbortSignal.abort(),
+	gone: new Promise<void>(() => {}),
+	close() {},
+};
 
 test('ending a command ends one that ignores being hung up', async () => {
-	const pidPath = path.join(tempDir('held-command-'), 'pid');
-	const {held, program} = await runHeld(
-		`trap '' HUP TERM; echo $$ > ${pidPath}; while :; do sleep 0.1; done`,
-	);
-	await until(() => existsSync(pidPath) && readFileSync(pidPath).length > 0);
-	const pid = Number(readFileSync(pidPath, 'utf8'));
+	const stubborn = stubbornCommand(path.join(tempDir('held-command-'), 'pid'));
+	const {held, program} = await runHeld(stubborn.command);
+	const pid = await stubborn.pid();
 	expect(await held.exitCode()).toBeUndefined();
 
-	await held.end(never, () => {});
+	await held.end(quit);
 	await program.exited;
 	expect(isAlive(pid)).toBe(false);
 });
@@ -75,7 +81,7 @@ test('ending a failed command ends the wait for Enter', async () => {
 	await until(() => output().includes('press Enter to close'), {
 		frame: output,
 	});
-	await held.end(never, () => {});
+	await held.end(quit);
 	// Enter would have ended it with 3.
 	expect(await program.exited).not.toBe(3);
 });
@@ -95,12 +101,37 @@ test('a command cancelled before its popup opened never runs', async () => {
 	expect(existsSync(ranPath)).toBe(false);
 });
 
+test('a command whose popup opens after the TUI gave up on it never runs', async () => {
+	const ranPath = path.join(tempDir('held-command-'), 'ran');
+	const held = await holdCommand(`echo ran > '${ranPath}'`);
+	await held.dispose();
+	const shell = Bun.spawn(['/bin/sh', '-c', held.script], {stderr: 'ignore'});
+	await shell.exited;
+	expect(existsSync(ranPath)).toBe(false);
+});
+
+test('what a command left running when it ended by itself is left alone', async () => {
+	const pidPath = path.join(tempDir('held-command-'), 'pid');
+	const {held, program} = await runHeld(
+		`(trap '' HUP; exec sleep 60) & echo $! > '${pidPath}'`,
+	);
+	await program.exited;
+	const pid = await writtenPid(pidPath);
+	teardown(async () => stopPids([pid], 0));
+	await held.end({...quit, signal: new AbortController().signal});
+	expect(isAlive(pid)).toBe(true);
+});
+
 test('ending a command whose popup never opened ends at once', async () => {
 	const held = await holdCommand('true');
 	teardown(held.dispose);
-	let timeouts = 0;
-	await held.end(Promise.resolve(), () => {
-		timeouts++;
+	let closes = 0;
+	await held.end({
+		...quit,
+		gone: Promise.resolve(),
+		close() {
+			closes++;
+		},
 	});
-	expect(timeouts).toBe(0);
+	expect(closes).toBe(0);
 });

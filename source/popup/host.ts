@@ -161,22 +161,18 @@ async function runInTmuxPopup(
 		});
 		const gone = running.then(() => {});
 		await Promise.race([gone, aborted(signal)]);
-		// Also for a popup closed under its command, whose hangup the command may
-		// have ignored.
-		if (signal.aborted || (await held.exitCode()) === undefined) {
-			const close = () => {
-				closePopupOnClient(client.args);
-			};
+		const close = () => {
+			closePopupOnClient(client.args);
+		};
 
-			await held.end(gone, close);
-			// tmux closes the popup itself once its shell has ended. A -C sent
-			// meanwhile could close one opened since.
+		await held.end({signal, gone, close});
+		// tmux closes the popup itself once its shell has ended. A -C sent
+		// meanwhile could close one opened since.
+		if ((await raceTimeout(gone, POPUP_CLOSE_MS)) === TIMED_OUT) {
+			close();
 			if ((await raceTimeout(gone, POPUP_CLOSE_MS)) === TIMED_OUT) {
-				close();
-				if ((await raceTimeout(gone, POPUP_CLOSE_MS)) === TIMED_OUT) {
-					log.warn(`tmux did not close the popup for ${title}`);
-					waiting.abort();
-				}
+				log.warn(`tmux did not close the popup for ${title}`);
+				waiting.abort();
 			}
 		}
 

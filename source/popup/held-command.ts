@@ -12,12 +12,17 @@ export type HeldCommand = {
 	/** What the command exited with, from when it ends, held or not. */
 	exitCode(): Promise<number | undefined>;
 	/**
-	 * Ends the command, the wait for Enter and all they started. A popup still
-	 * opening would outlive a close sent too early, so its shell is waited for,
-	 * and never starts the command. `gone` resolves when the popup has closed,
-	 * and `onTimeout` closes one whose shell never starts.
+	 * Ends the process tree of the command and of its wait for Enter when
+	 * `signal` aborted, or when the popup closed under the command, which may
+	 * have ignored the hangup. Leaves alone what a command that ended by itself
+	 * left running.
 	 */
-	end(gone: Promise<void>, onTimeout: () => void): Promise<void>;
+	end(popup: {
+		signal: AbortSignal;
+		/** Resolves when the popup has closed. */
+		gone: Promise<void>;
+		close: () => void;
+	}): Promise<void>;
 	/** Removes the files the script reports through. */
 	dispose(): Promise<void>;
 };
@@ -36,21 +41,26 @@ export async function holdCommand(command: string): Promise<HeldCommand> {
 		}
 	};
 
+	const exitCode = async () => {
+		const code = await read(statusPath);
+		return code ? Number(code) : undefined;
+	};
+
 	return {
 		script: heldCommandScript(command, {
 			readyPath,
 			cancelPath,
 			statusPath,
 		}),
-		async exitCode() {
-			const code = await read(statusPath);
-			return code ? Number(code) : undefined;
-		},
-		async end(gone, onTimeout) {
+		exitCode,
+		async end({signal, gone, close}) {
+			if (!signal.aborted && (await exitCode()) !== undefined) return;
+			// A popup still opening would outlive a close sent now, so its shell is
+			// waited for. It never starts the command.
 			await Bun.write(cancelPath, '');
 			const ready =
 				(await read(readyPath)) ??
-				(await waitForPopupReady(dir, readyPath, gone, onTimeout));
+				(await waitForPopupReady(dir, readyPath, gone, close));
 			if (ready) await endProcessTree(Number.parseInt(ready, 10));
 		},
 		dispose: async () => rm(dir, {recursive: true, force: true}),
@@ -64,9 +74,9 @@ export async function holdCommand(command: string): Promise<HeldCommand> {
  * closes from tmux 3.9 on. `stty sane` because a program that died in raw mode
  * leaves Enter sending a carriage return, which ends no `read`.
  *
- * The shell reports itself at `readyPath` first, runs nothing when
- * `cancelPath` exists by then, and writes the exit code to `statusPath` before
- * the wait.
+ * The shell reports itself at `readyPath` first and writes the exit code to
+ * `statusPath` before the wait. It runs nothing when `cancelPath` exists, or
+ * when it can't report: the TUI has given up on it and removed the directory.
  */
 export function heldCommandScript(
 	command: string,
@@ -77,7 +87,7 @@ export function heldCommandScript(
 	}: {readyPath: string; cancelPath: string; statusPath: string},
 ): string {
 	return [
-		reportPopupShell(readyPath),
+		`${reportPopupShell(readyPath)} || exit`,
 		`if [ -e ${shellQuote(cancelPath)} ]; then exit; fi`,
 		`sh -c ${shellQuote(command)}`,
 		'code=$?',

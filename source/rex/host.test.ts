@@ -4,7 +4,7 @@
 // detection, Rex floating-layer popups, and end-to-end tests against a live
 // isolated Rex server.
 
-import {existsSync, readFileSync, rmSync} from 'node:fs';
+import {rmSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {
@@ -20,13 +20,17 @@ import {
 } from '../../test/helpers/host-contract.ts';
 import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
 import {isAlive} from '../../test/helpers/processes.ts';
+import {
+	stubbornCommand,
+	writtenPid,
+} from '../../test/helpers/stubborn-command.ts';
 import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
 import {readStatus} from '../../test/helpers/tmux-status.ts';
 import {spacesNamedBy} from '../../test/helpers/state.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
-import {until, untilValue} from '../../test/helpers/wait.ts';
+import {until} from '../../test/helpers/wait.ts';
 import type {ShowRequest, SpaceRef, StartPolicy} from '../backend-port.ts';
 import {createBackend, readBackendEnv, readSettings} from '../backends.ts';
 import {layoutInputs} from '../layout-plan.ts';
@@ -1974,7 +1978,6 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 			});
 		}
 
-		// runCommand executes in a floating layer and returns exit code 0.
 		const popupLayers = async () => {
 			const view = await iso.client.call<RexSessionView>(
 				'session.view',
@@ -1994,22 +1997,19 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 
 		// Aborted, it ends what it runs, a failed command's wait for Enter
 		// included, and leaves no layer behind.
+		const pidPath = path.join(iso.dir, 'pid');
 		for (const command of [
-			"trap '' HUP TERM; echo $$ > pid; while :; do sleep 0.1; done",
+			stubbornCommand(pidPath).command,
 			'echo $$ > pid; exit 3',
 		]) {
 			const quitting = new AbortController();
-			const pidPath = path.join(iso.dir, 'pid');
 			rmSync(pidPath, {force: true});
 			const running = session.popup!.runCommand(command, {
 				cwd: iso.dir,
 				title: 'check',
 				signal: quitting.signal,
 			});
-			const pid = await untilValue(
-				() => (existsSync(pidPath) ? Number(readFileSync(pidPath, 'utf8')) : 0),
-				value => value > 0,
-			);
+			const pid = await writtenPid(pidPath);
 			expect(await popupLayers()).toBe(1);
 			quitting.abort();
 			expect(await running).toBeUndefined();

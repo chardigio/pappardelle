@@ -267,7 +267,8 @@ const TREE_POLL_MS = 50;
  * Ends what a terminal's first process started, and nothing else: its session,
  * and whatever descends from that in sessions of its own, as the commands
  * claude runs do. SIGTERM once each, then SIGKILL for what is left after the
- * grace.
+ * grace. A process in a session of its own whose parent ended before this was
+ * called is not found: nothing links it to the terminal any more.
  */
 export async function endProcessTree(leader: number): Promise<void> {
 	// By start time as well: a process whose parent has gone is still known,
@@ -281,9 +282,8 @@ export async function endProcessTree(leader: number): Promise<void> {
 			known.get(pid) === started ||
 			(known.size === 0 && pid === leader) ||
 			systemProcesses.session(pid) === leader;
-		const left = [...processes.values()]
-			.filter(info => hasAncestor(processes, info, isKnown))
-			.map(info => info.pid)
+		const left = [...processes.keys()]
+			.filter(pid => [...ancestry(processes, pid)].some(info => isKnown(info)))
 			.sort(parentsFirst(processes, leader));
 		if (left.length === 0) return;
 
@@ -307,23 +307,20 @@ export async function endProcessTree(leader: number): Promise<void> {
 	}
 }
 
-/** Whether `matches` is true of a process or of any above it. */
-function hasAncestor(
+/** A process, its parent, and so on up. */
+function* ancestry(
 	processes: Map<number, ProcessInfo>,
-	info: ProcessInfo,
-	matches: (info: ProcessInfo) => boolean,
-): boolean {
+	pid: number,
+): Generator<ProcessInfo> {
 	const seen = new Set<number>();
 	for (
-		let current: ProcessInfo | undefined = info;
+		let current = processes.get(pid);
 		current && !seen.has(current.pid);
 		current = processes.get(current.ppid)
 	) {
-		if (matches(current)) return true;
 		seen.add(current.pid);
+		yield current;
 	}
-
-	return false;
 }
 
 /**
@@ -335,14 +332,10 @@ export function depthBelow(
 	pid: number,
 	root: number,
 ): number | undefined {
-	let depth = 0;
-	for (let current = processes.get(pid); current; depth++) {
-		if (current.pid === root) return depth;
-		if (current.ppid === current.pid || depth > processes.size)
-			return undefined;
-		current = processes.get(current.ppid);
-	}
-	return undefined;
+	const depth = [...ancestry(processes, pid)].findIndex(
+		info => info.pid === root,
+	);
+	return depth === -1 ? undefined : depth;
 }
 
 /**

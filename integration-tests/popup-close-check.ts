@@ -4,7 +4,6 @@ import {
 	existsSync,
 	mkdtempSync,
 	readdirSync,
-	readFileSync,
 	readlinkSync,
 	rmSync,
 	writeFileSync,
@@ -19,8 +18,9 @@ import {runCommandPopup} from '../source/popup/host.ts';
 import {closePopupLayer, createPopupLayer} from '../source/popup/layer.ts';
 import {shellQuote} from '../source/shell-quote.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
-import {until, untilValue} from '../test/helpers/wait.ts';
+import {until} from '../test/helpers/wait.ts';
 import {isAlive} from '../test/helpers/processes.ts';
+import {stubbornCommand} from '../test/helpers/stubborn-command.ts';
 
 requireTmuxGuard();
 
@@ -154,6 +154,8 @@ try {
 	assert.ok(await settles(second.closed, 3000), 'second popup stayed open');
 	console.log('PASS a popup opened right after a close stays open');
 
+	const lastOutput = () => JSON.stringify(clientOutput.slice(-600));
+
 	// A command popup runs whatever the user's default-shell is.
 	tmux(['set-option', '-g', 'default-shell', Bun.which('false')!]);
 	const failing = runCommandPopup(
@@ -164,7 +166,7 @@ try {
 	const shown = (text: string) => async () => clientOutput.includes(text);
 	await until(shown('press Enter to close'), {
 		what: 'the failed command to wait for Enter',
-		frame: () => JSON.stringify(clientOutput.slice(-600)),
+		frame: lastOutput,
 	});
 	assert.ok(clientOutput.includes('no such model'));
 	assert.equal(
@@ -180,26 +182,20 @@ try {
 		() => tmux(['capture-pane', '-p', '-t', 'host']).includes('typed after'),
 		{
 			what: 'a key to reach the pane once the popup has closed',
-			frame: () => JSON.stringify(clientOutput.slice(-600)),
+			frame: lastOutput,
 		},
 	);
 	console.log("PASS a failed command's popup closes on Enter");
 
 	// A quit closes a command popup wherever it is, and ends what it runs.
 	const pidPath = path.join(root, 'pid');
-	const lastOutput = () => JSON.stringify(clientOutput.slice(-600));
-	const commandPid = async () =>
-		untilValue(
-			() => (existsSync(pidPath) ? Number(readFileSync(pidPath, 'utf8')) : 0),
-			pid => pid > 0,
-			{what: 'the command to start', timeoutMs: 10_000},
-		);
+	const stubborn = stubbornCommand(pidPath);
 	const quits = [
 		{
 			name: 'a running command, one that ignores a hangup',
-			command: `trap '' HUP TERM; echo $$ > '${pidPath}'; while :; do sleep 0.1; done`,
+			command: stubborn.command,
 			starts: true,
-			quitWhen: commandPid,
+			quitWhen: stubborn.pid,
 		},
 		{
 			name: 'a failed command that waits for Enter',
@@ -208,7 +204,7 @@ try {
 			async quitWhen() {
 				await until(shown('gone wrong'), {
 					what: 'the failed command to print',
-					frame: () => JSON.stringify(clientOutput.slice(-600)),
+					frame: lastOutput,
 				});
 				await Bun.sleep(200);
 			},
@@ -224,7 +220,7 @@ try {
 			},
 		},
 	];
-	for (const {name, command, starts, quitWhen} of quits) {
+	for (const [index, {name, command, starts, quitWhen}] of quits.entries()) {
 		rmSync(pidPath, {force: true});
 		rmSync(openingPath, {force: true});
 		const popups = createPopupLayer(null);
@@ -239,9 +235,9 @@ try {
 		const isStarted = existsSync(pidPath);
 		assert.equal(isStarted, starts, `${name}: started ${isStarted}`);
 		if (isStarted)
-			assert.equal(isAlive(await commandPid()), false, `a quit left ${name}`);
+			assert.equal(isAlive(await stubborn.pid()), false, `a quit left ${name}`);
 
-		const typed = `typed after ${quits.findIndex(quit => quit.name === name)}`;
+		const typed = `typed after ${index}`;
 		client.terminal!.write(`${typed}\r`);
 		await until(
 			() => tmux(['capture-pane', '-p', '-t', 'host']).includes(typed),

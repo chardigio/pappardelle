@@ -425,12 +425,13 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 					}
 
 					exitCode ??= await held.exitCode();
-					// Also for a layer closed under its command, whose hangup the
-					// command may have ignored.
-					if (signal.aborted || exitCode === undefined)
-						await held.end(gone, () => {
+					await held.end({
+						signal,
+						gone,
+						close() {
 							void closeLayer(layerId);
-						});
+						},
+					});
 				} finally {
 					unsub?.();
 				}

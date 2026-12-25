@@ -5,6 +5,7 @@ import {closePopupLayer, type PopupLayer} from './popup/layer.ts';
 import {rendererOutput} from './renderer-output.ts';
 import {raceTimeout, TIMED_OUT} from './sleep.ts';
 import type {StatusReporter} from './status-report.ts';
+import {KILL_GRACE_MS} from './subprocess.ts';
 
 const log = createLogger('tui-quit');
 
@@ -14,8 +15,8 @@ const QUIT_REPORT_DRAIN_MS = 200;
 // A host that stopped answering must not keep the process from exiting.
 export const LAYOUT_CLOSE_TIMEOUT_MS = 5000;
 
-// A popup's command has 1 s to end before it is killed, and as long after.
-const POPUPS_CLOSE_TIMEOUT_MS = 3000;
+// The two graces endProcessTree gives a popup's command, and one to close it.
+const POPUPS_CLOSE_TIMEOUT_MS = 3 * KILL_GRACE_MS;
 
 const quits = new WeakMap<CliRenderer, Promise<void>>();
 

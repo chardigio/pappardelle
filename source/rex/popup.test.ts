@@ -1,11 +1,11 @@
-import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {isAlive} from '../../test/helpers/processes.ts';
+import {stubbornCommand} from '../../test/helpers/stubborn-command.ts';
 import {teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
-import {until, untilValue} from '../../test/helpers/wait.ts';
+import {until} from '../../test/helpers/wait.ts';
 import {loadPty, PtyProcess} from '../pty.ts';
 import type {RexClient} from './client.ts';
 import {rexPopupHost} from './popup.ts';
@@ -84,25 +84,11 @@ async function commandServer({opening = Promise.resolve()} = {}) {
 	};
 }
 
-/** A command that ignores being hung up, and its pid once it runs. */
-function stubbornCommand() {
-	const pidPath = path.join(tempDir('rex-popup-'), 'pid');
-	return {
-		command: `trap '' HUP TERM; echo $$ > '${pidPath}'; while :; do sleep 0.1; done`,
-		pid: async () =>
-			untilValue(
-				() => (existsSync(pidPath) ? Number(readFileSync(pidPath, 'utf8')) : 0),
-				pid => pid > 0,
-				{what: 'the command to start'},
-			),
-	};
-}
-
 const options = {cwd: '/', title: 'check'};
 
 test('aborting a command popup ends its command and closes the layer', async () => {
 	const server = await commandServer();
-	const stubborn = stubbornCommand();
+	const stubborn = stubbornCommand(path.join(tempDir('rex-popup-'), 'pid'));
 	const quitting = new AbortController();
 	const running = server.popups.runCommand(stubborn.command, {
 		...options,
@@ -152,7 +138,7 @@ test('a command popup aborted while Rex opens it is ended once it has opened', a
 
 test('a layer closed under its command ends the command', async () => {
 	const server = await commandServer();
-	const stubborn = stubbornCommand();
+	const stubborn = stubbornCommand(path.join(tempDir('rex-popup-'), 'pid'));
 	const running = server.popups.runCommand(stubborn.command, {
 		...options,
 		signal: new AbortController().signal,
