@@ -113,7 +113,7 @@ test('a command whose popup opens after the TUI gave up on it never runs', async
 test('what a command left running when it ended by itself is left alone', async () => {
 	const pidPath = path.join(tempDir('held-command-'), 'pid');
 	const {held, program} = await runHeld(
-		`(trap '' HUP; exec sleep 60) & echo $! > '${pidPath}'`,
+		`trap '' HUP; sleep 60 & echo $! > '${pidPath}'`,
 	);
 	await program.exited;
 	const pid = await writtenPid(pidPath);

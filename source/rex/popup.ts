@@ -417,6 +417,7 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 							if (proc.value.last_exit !== null) {
 								// Rex omits exit_code when 0 (Go omitempty), so default to 0.
 								exitCode = proc.value.last_exit.exit_code ?? 0;
+								markGone();
 								break;
 							}
 						}

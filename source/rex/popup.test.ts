@@ -7,6 +7,7 @@ import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import {until} from '../../test/helpers/wait.ts';
 import {loadPty, PtyProcess} from '../pty.ts';
+import {raceTimeout} from '../sleep.ts';
 import type {RexClient} from './client.ts';
 import {rexPopupHost} from './popup.ts';
 
@@ -14,7 +15,10 @@ import {rexPopupHost} from './popup.ts';
  * A Rex server that has only what a command popup asks for, and runs the
  * command in a pty of its own as a real one does.
  */
-async function commandServer({opening = Promise.resolve()} = {}) {
+async function commandServer({
+	opening = Promise.resolve(),
+	starts = true,
+} = {}) {
 	await loadPty();
 	let program: PtyProcess | undefined;
 	let output = '';
@@ -27,6 +31,8 @@ async function commandServer({opening = Promise.resolve()} = {}) {
 			switch (method) {
 				case 'session.new_layer': {
 					await opening;
+					if (!starts)
+						return reply({layer_id: 'layer-1', block_ids: ['block-1']});
 					const {layout} = args as {
 						layout: {block: {options: {command: string[]}}};
 					};
@@ -42,7 +48,7 @@ async function commandServer({opening = Promise.resolve()} = {}) {
 				}
 
 				case 'com.superlogical.terminal.process': {
-					return reply({last_exit: null});
+					return reply({last_exit: starts ? null : {exit_code: 127}});
 				}
 
 				case 'session.close_layer': {
@@ -133,6 +139,16 @@ test('a command popup aborted while Rex opens it is ended once it has opened', a
 	quitting.abort();
 	open();
 	expect(await running).toBeUndefined();
+	expect(server.closes()).toBe(1);
+});
+
+test('a command popup whose shell never started closes without waiting for it', async () => {
+	const server = await commandServer({starts: false});
+	const running = server.popups.runCommand('true', {
+		...options,
+		signal: new AbortController().signal,
+	});
+	expect(await raceTimeout(running, 2000)).toBe(127);
 	expect(server.closes()).toBe(1);
 });
 
