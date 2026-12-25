@@ -5,6 +5,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {
 	depthBelow,
 	parsePsListing,
+	shareNextRun,
 	systemProcesses,
 	parseChildForeground,
 } from './process-tree.ts';
@@ -27,6 +28,55 @@ test('a child process is found with its parent, user, start time and directory',
 	expect(depthBelow(systemProcesses.processes(), child.pid!, process.pid)).toBe(
 		1,
 	);
+});
+
+test('a listing of some processes holds those alone, and none for one that is gone', async () => {
+	const child = spawn('true');
+	const gone = child.pid!;
+	await new Promise(resolve => {
+		child.once('exit', resolve);
+	});
+	const listed = systemProcesses.processes([process.pid, gone]);
+	expect([...listed.keys()]).toStrictEqual([process.pid]);
+	expect(listed.get(process.pid)).toStrictEqual(
+		systemProcesses.processes().get(process.pid),
+	);
+	expect(systemProcesses.processes([gone]).size).toBe(0);
+	expect(systemProcesses.processes([]).size).toBe(0);
+});
+
+test('callers that come while a listing runs share the one after it', async () => {
+	const runs: Array<PromiseWithResolvers<string>> = [];
+	const list = shareNextRun(async () => {
+		const run = Promise.withResolvers<string>();
+		runs.push(run);
+		return run.promise;
+	});
+	const first = list();
+	const waiting = [list(), list(), list()];
+	expect(runs).toHaveLength(1);
+	runs[0]!.resolve('old');
+	expect(await first).toBe('old');
+	await Bun.sleep(0);
+	// What the first run read may predate these calls, so they get a new one.
+	expect(runs).toHaveLength(2);
+	runs[1]!.resolve('new');
+	expect(await Promise.all(waiting)).toStrictEqual(['new', 'new', 'new']);
+	void list();
+	expect(runs).toHaveLength(3);
+});
+
+test('a listing that fails does not stop the next one', async () => {
+	let calls = 0;
+	const list = shareNextRun(async () => {
+		calls++;
+		if (calls === 1) throw new Error('ps');
+		return calls;
+	});
+	const first = list();
+	const second = list();
+	await expect(first).rejects.toThrow('ps');
+	expect(await second).toBe(2);
 });
 
 test('a process that is gone has no directory', async () => {

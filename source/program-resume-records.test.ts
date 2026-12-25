@@ -19,8 +19,14 @@ function fakeTree(
 	const cwds = new Map<number, string>();
 	// Directories are not read until this resolves.
 	let lookups: Promise<void> = Promise.resolve();
+	const asked: Array<readonly number[] | undefined> = [];
 	const inspector: ProcessInspector = {
-		processes: () => new Map(tree),
+		processes(pids) {
+			asked.push(pids);
+			return new Map(
+				[...tree].filter(([pid]) => pids === undefined || pids.includes(pid)),
+			);
+		},
 		async cwd(pid) {
 			await lookups;
 			return cwds.get(pid);
@@ -30,6 +36,7 @@ function fakeTree(
 	return {
 		tree,
 		cwds,
+		asked,
 		inspector,
 		holdLookups() {
 			const {promise, resolve} = Promise.withResolvers<void>();
@@ -59,7 +66,7 @@ function manualTimers() {
 }
 
 function setup(initial?: ResumeState) {
-	const {tree, cwds, inspector, holdLookups} = fakeTree([
+	const {tree, cwds, asked, inspector, holdLookups} = fakeTree([
 		[PANE, 1],
 		[200, PANE],
 		[300, 200],
@@ -74,7 +81,7 @@ function setup(initial?: ResumeState) {
 		save: state => saves.push(structuredClone(state)),
 		initial,
 	});
-	return {tree, cwds, timers, saves, records, holdLookups};
+	return {asked, tree, cwds, timers, saves, records, holdLookups};
 }
 
 /** `records.handle`, once what it started has settled. */
@@ -199,6 +206,15 @@ test('an owner that exits is dropped after the grace window, a reused pid counts
 	expect(saves.at(-1)!.records).toHaveLength(2);
 	timers.fire();
 	expect(saves.at(-1)!.records).toStrictEqual([]);
+});
+
+test('the owner check, which runs on a timer in every pane, asks for the owners only', async () => {
+	const {records, asked} = setup();
+	await handled(records, set(300, 10));
+	await handled(records, set(200, 11));
+	asked.length = 0;
+	records.checkOwners();
+	expect(asked).toStrictEqual([[300, 200]]);
 });
 
 test('stopping cancels pending drops so the records outlive a dead server', async () => {

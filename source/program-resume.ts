@@ -346,7 +346,9 @@ export class ResumeRecords {
 
 	checkOwners(): void {
 		if (this.records.size === 0) return;
-		const processes = this.options.inspector.processes();
+		const processes = this.options.inspector.processes([
+			...this.records.keys(),
+		]);
 		for (const record of this.records.values()) {
 			const owner = processes.get(record.pid);
 			if (owner?.started === record.started || this.drops.has(record.pid))
