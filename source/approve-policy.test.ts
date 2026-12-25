@@ -1211,3 +1211,61 @@ test('a long loop of copies is judged without following every pair', async () =>
 		),
 	).toBe(false);
 });
+
+test('an option, an alias or a rename hides no link', async () => {
+	for (const command of [
+		'ln -s -tdist /home/u/work; rm -rf dist/work/x',
+		'rsync -a ./ /tmp/q-a/w/ --exclude node_modules; rm -rf /tmp/q-a/w/h/x',
+		'rsync -aS ./ /tmp/q-a/w/; rm -rf /tmp/q-a/w/h/x',
+		'git -C packages clone https://x/r.git && rm -rf packages/r/a/b',
+		'ln -s /home/u/main/src l; git -C l/.. push origin sd-x',
+		'ln -s /tmp/q-a/s a; ln -s /home/u a/../l; rm -rf /tmp/q-a/l/x',
+		'ln -s /home/u/main $L; git -C l push origin sd-x',
+		'ln -s . $L; cp x l/.mcp.json',
+		'ln -sr . sub/l; cp x sub/l/.mcp.json',
+		'git restore --staged -W -s other packages/a; rm -rf packages/a/dist',
+		'cp -a --parents packages/h /tmp/q-a/; rm -rf /tmp/q-a/packages/h/x',
+		'ln -s /home/u/f l; shred l',
+		'docker container cp c:/x /tmp/q-a/r; rm -rf /tmp/q-a/r/a/b',
+		'7z -y x a.7z; rm -rf p/x',
+		'git apply --stat --apply x.diff; rm -rf packages/a/dist',
+		'ln --sy /home/u l; rm -rf l/x',
+		'tar --ext -f a.tgz; rm -rf p/x',
+		'link h l; rm -rf l/x',
+		'rename h l h; rm -rf l/x',
+		`find sub -name h -exec mv {} l \\; ; rm -rf l/x`,
+		'find sub -name h -exec mv -t /tmp/q-a {} + ; rm -rf /tmp/q-a/h/x',
+		'ln /tmp/tmux-1000/default /tmp/q-a/s2; tmux -S /tmp/q-a/s2 kill-server',
+		'cp -l .claude/settings.json s.json; echo x > s.json',
+		'cp -al .claude c; echo x > c/settings.json',
+		'gh co 5 && rm -rf packages/a/dist',
+		'gh pr co 5 && rm -rf packages/a/dist',
+		'glab -R o/r mr co 5 && rm -rf packages/a/dist',
+		'rsync -aR sub/h /tmp/q-a/; rm -rf /tmp/q-a/sub/h/x',
+	])
+		expect(await approved(command), command).toBe(false);
+	const many = Array.from({length: 501}, (_, index) => `z${index}`).join(' ');
+	expect(
+		await approved(
+			`ln -s ${many} /tmp/q-a/d/; ln -s /home/u l; git -C l push origin sd-x`,
+		),
+	).toBe(false);
+});
+
+test('a command that only looks like one that makes links holds nothing', async () => {
+	for (const command of [
+		'constructor foo',
+		'git worktree add /tmp/q-a/w x && rm -rf dist/assets',
+		'git clone https://x/r.git /tmp/q-a/r && rm -rf dist/assets',
+		'gh pr create --title "Fix checkout" --body x && rm -rf packages/a/dist',
+		'gh pr list --search "checkout" && rm -rf packages/a/dist',
+		'git checkout -q -b x && rm -rf packages/a/dist',
+		'git switch --create x && rm -rf packages/a/dist',
+		'git bisect log; rm -rf packages/a/dist',
+		'npm version patch --no-git-tag-version && rm -rf packages/a/dist',
+		'pip install patch requests && rm -rf packages/a/dist',
+		'rsync -a src/ /tmp/q-a/s/ && rm -rf /tmp/q-a/s/x',
+		'ln -s a l && git push origin sd-x',
+	])
+		expect(await approved(command), command).toBe(true);
+});

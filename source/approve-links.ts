@@ -15,22 +15,23 @@ import type {ExpandedWord, Values} from './shell-walk.ts';
 /** What a command puts at a path. */
 type Made = {
 	at: string;
-	/** It is there only when a directory is, or else its `twin` is instead. */
+	/** Another entry says the same of a path this one is in. */
 	twin?: boolean;
 } & (
 	| {kind: 'link'; to: string | null}
 	/** What is at a path, or only what is in it, with its links kept. */
 	| {kind: 'copy'; from: string; contents?: boolean}
 	/**
-	 * Files in a directory whose names aren't known. The directories in `kept`
-	 * and the way to them are in use, so they stay directories.
+	 * Files in a directory whose names aren't known. The directories in `inUse`
+	 * and the way to them stay directories.
 	 */
-	| {kind: 'unpacked'; kept: Values}
+	| {kind: 'unpacked'; inUse: Values}
 );
 
 /** A link that a path goes through. */
 type Passed = {
-	made: Made;
+	/** What put it there; none for a link that can be anywhere. */
+	made?: Made;
 	at: string;
 	/** The path from there on; '' when the link is all of it. */
 	rest: string;
@@ -62,8 +63,9 @@ export class WrittenLinks {
 	private readonly made = new Map<string, Made>();
 	/** What was made, by the path it was put at. */
 	private readonly places = new Map<string, Made[]>();
-	/** Whether a link can be anywhere. */
+	/** Whether a link can be anywhere, and whether the command names one. */
 	private anywhere = false;
+	private namedAnywhere = false;
 	/** Whether everything made is known, so that paths can be judged. */
 	private complete = false;
 	/** Directories that only a link put right at them can replace. */
@@ -78,7 +80,9 @@ export class WrittenLinks {
 
 	/** Records the links a program and its arguments may make. */
 	async add(words: readonly ExpandedWord[], cwd: Values) {
-		if (!this.complete) this.record(await linksMade(words, cwd, this.policy));
+		if (this.complete) return;
+		const made = await linksMade(words, cwd, this.policy);
+		this.record(made, PLACES.has(linkMaker(words[0]!.spelled)));
 	}
 
 	/** Records that anything in `directories` may be a link. */
@@ -93,18 +97,20 @@ export class WrittenLinks {
 			for (const place of await this.spellings(directory ?? '/'))
 				for (const at of wayTo(place)) this.kept.add(keyOf(at));
 		for (const made of this.made.values())
-			for (const at of await this.spellings(made.at)) {
-				const key = keyOf(at);
-				this.places.set(key, [...this.madeAt(at), {...made, at}]);
-			}
-
+			for (const at of await this.spellings(made.at))
+				this.places.set(keyOf(at), [...this.madeAt(at), {...made, at}]);
 		this.complete = true;
 		// What is put through one of these links can be anywhere.
-		for (const made of [...this.places.values()].flat()) {
-			if (this.anywhere) break;
+		for (const made of this.made.values()) {
+			if (this.namedAnywhere) break;
 			if (made.twin) continue;
 			const passed = await this.passed(made.at, true);
-			this.anywhere = passed.some(each => each.made !== made);
+			const through = passed.some(
+				each =>
+					JSON.stringify({...each.made, at: made.at}) !== JSON.stringify(made),
+			);
+			this.anywhere ||= through;
+			this.namedAnywhere ||= through && made.kind !== 'unpacked';
 		}
 	}
 
@@ -123,7 +129,17 @@ export class WrittenLinks {
 					this.copied.set(source, isLink);
 					if (await isLink) passed.push({made, at, rest, to: null});
 				}
+
+				if (this.namedAnywhere && !this.kept.has(keyOf(at)))
+					passed.push({at, rest, to: null});
 			}
+		}
+
+		// l/.. is where l leads, not where l is.
+		for (const {index} of target.matchAll(/\/\.\.(?=\/|$)/g)) {
+			const before = await this.passed(target.slice(0, index), true);
+			const rest = target.slice(index + '/../'.length);
+			passed.push(...before.map(each => ({...each, rest, to: null})));
 		}
 
 		return passed;
@@ -144,22 +160,23 @@ export class WrittenLinks {
 		return null;
 	}
 
-	private record(made: readonly Made[] | null) {
+	private record(made: readonly Made[] | null, named = false): void {
 		for (const each of made ?? []) {
 			// The shell writes at what a glob matches.
-			const kept: Made = isGlob(each.at)
+			const known: Made = isGlob(each.at)
 				? {
 						kind: 'unpacked',
 						at: wayTo(each.at).findLast(at => !isGlob(at)) || '/',
-						kept: null,
+						inUse: null,
 					}
 				: each;
-			this.made.set(JSON.stringify(kept), kept);
-			this.anywhere ||= !kept.at.startsWith('/');
+			if (this.made.size >= MAX_MADE) return this.record(null, true);
+			this.made.set(JSON.stringify(known), known);
+			this.anywhere ||= !known.at.startsWith('/');
 		}
 
-		this.anywhere ||= made === null || this.made.size > MAX_MADE;
-		if (this.made.size > MAX_MADE) this.made.clear();
+		this.anywhere ||= made === null;
+		this.namedAnywhere ||= made === null && named;
 	}
 
 	private madeAt(at: string): readonly Made[] {
@@ -177,7 +194,7 @@ export class WrittenLinks {
 				.some(
 					made =>
 						made.kind === 'unpacked' &&
-						!made.kept?.some(from => wayTo(keyOf(normal(from))).includes(key)),
+						!made.inUse?.some(from => wayTo(keyOf(normal(from))).includes(key)),
 				)
 		);
 	}
@@ -282,8 +299,8 @@ const valuesAfter = (
 		return [{...word, spelled: word.spelled.slice(length), values}];
 	});
 
-const unpackedIn = (directories: Values, kept: Values): Made[] | null =>
-	directories?.map(at => ({kind: 'unpacked', at, kept})) ?? null;
+const unpackedIn = (directories: Values, inUse: Values): Made[] | null =>
+	directories?.map(at => ({kind: 'unpacked', at, inUse})) ?? null;
 
 /** What all of `made` made, or null when one of them can be anywhere. */
 const together = (
@@ -297,7 +314,14 @@ const SUFFIX = /^(?:-[A-Za-z]*S|--suffix)$/;
 function placed(
 	args: readonly ExpandedWord[],
 	cwd: Values,
-	{links, into}: {links: boolean; into?: ExpandedWord | undefined},
+	{
+		links,
+		into,
+	}: {
+		/** Links to the operands as written, or from where it runs, or copies. */
+		links: 'written' | 'resolved' | null;
+		into?: ExpandedWord | undefined;
+	},
 ): Made[] | null {
 	const operands = args.filter(
 		(word, index) =>
@@ -321,17 +345,18 @@ function placed(
 						sources.filter(word => !word.several).length > 1 ||
 						isDirectory(at);
 					// A link holds its target as written.
-					const names = links ? source.values : pathsOf(source, cwd);
+					const names =
+						links === 'written' ? source.values : pathsOf(source, cwd);
 					if (!names || /^[^/]+:/.test(source.spelled))
 						return [
 							...(inside ? [] : [{kind: 'link', at, to: null} as const]),
-							{kind: 'unpacked', at, kept: null, twin: !inside},
+							{kind: 'unpacked', at, inUse: null, twin: !inside},
 						];
 					return names.flatMap((name): Made[] => {
 						const from = links ? name : normal(name);
 						if (!links && isGlob(from))
 							return isGlob(path.posix.dirname(from))
-								? [{kind: 'unpacked', at, kept: null}]
+								? [{kind: 'unpacked', at, inUse: null}]
 								: [
 										{
 											kind: 'copy',
@@ -403,39 +428,46 @@ async function repository(
 const GIT_WRITES =
 	/^(?:am|apply|bisect|checkout|cherry-pick|merge|pull|read-tree|rebase|reset|restore|revert|sparse-checkout|stash|submodule|subtree|switch)$/;
 const GIT_LEAVES_FILES =
-	/^(?:reset(?!.* --(?:hard|merge|keep)\b)|stash (?:list|show|drop|clear|create|store)\b|submodule (?:status|summary|foreach)\b|apply .*--(?:check|stat|numstat|cached)\b|restore (?!.*--worktree).*--staged\b|(?:checkout|switch) -[bBcC] \S+$)/;
+	/^(?:reset(?!.* --(?:hard|merge|keep)\b)|stash (?:list|show|drop|clear|create|store)\b|submodule (?:status|summary|foreach)\b|bisect log\b|apply (?!.*--apply).*--(?:check|stat|numstat|cached)\b|restore (?!.*(?:--worktree| -\w*W)).*--staged\b|(?:checkout|switch) (?:-q |--quiet )?(?:-[bBcC]|--create) \S+$)/;
 
 /** Whether tar's arguments, in any of its styles, extract. */
 export const extracts = (args: readonly ExpandedWord[]): boolean =>
 	args.some(({spelled}, index) =>
 		(index === 0
-			? /^(?:-?[A-Za-z]*x[A-Za-z]*|--(?:extract|get))$/
-			: /^(?:-[A-Za-z]*x[A-Za-z]*|--(?:extract|get))$/
+			? /^(?:-?[A-Za-z]*x[A-Za-z]*|--(?:ext\w*|get?))$/
+			: /^(?:-[A-Za-z]*x[A-Za-z]*|--(?:ext\w*|get?))$/
 		).test(spelled),
 	);
 
+/** gh pr checkout, gh repo clone, also after gh's options. */
+const GH_CHECKOUT =
+	/^(?:-\S+ (?:\S+\/\S+ )?)*(?:\w+ (?:-\S+ (?:\S+\/\S+ )?)*)?(?:checkout|clone|co|fork)\b/;
 /** The programs that unpack files, and the arguments they do it with. */
-const UNPACKS: Readonly<Record<string, RegExp>> = {
-	'7z': /^[ex] /,
-	'7za': /^[ex] /,
-	'7zz': /^[ex] /,
-	bsdtar: /./,
-	cpio: /./,
-	docker: /^cp /,
-	gh: /\b(?:checkout|clone|fork)\b/,
-	glab: /\b(?:checkout|clone|fork)\b/,
-	patch: /^(?!.*--dry-run)/,
-	pax: /./,
-	podman: /^cp /,
-	tar: /./,
-	unrar: /^[ex] /,
-	unzip: /^(?!-[A-Za-z]*[lptvzZ])/,
-};
+const UNPACKS: ReadonlyMap<string, RegExp> = new Map([
+	['7z', /(?:^| )[ex] /],
+	['7za', /(?:^| )[ex] /],
+	['7zr', /(?:^| )[ex] /],
+	['7zz', /(?:^| )[ex] /],
+	['bsdtar', /./],
+	['cpio', /./],
+	['docker', /\bcp /],
+	['gh', GH_CHECKOUT],
+	['glab', GH_CHECKOUT],
+	['patch', /^(?!.*--dry-run)/],
+	['pax', /./],
+	['podman', /\bcp /],
+	['rename', /./],
+	['tar', /./],
+	['unar', /./],
+	['unrar', /(?:^| )[ex] /],
+	['unzip', /^(?!-[A-Za-z]*[lptvzZ])/],
+]);
 const INTO = /^(?:-[A-Za-z]*C|--directory)/;
-const PLACES = new Set(['cp', 'ditto', 'ln', 'mv', 'rsync']);
-const SYMBOLIC = /^(?:-[A-Za-z]*s|--sym)/;
-/** Without one of these, cp and rsync copy what a link leads to. */
-const KEEPS_LINKS = /^(?:-[A-Za-z]*[adlPrR]|--(?:arch|link|no-d|pre|rec))/;
+const PLACES = new Set(['cp', 'ditto', 'link', 'ln', 'mv', 'rsync']);
+// GNU's long options can be shortened: --sy, --ar.
+const SYMBOLIC = /^(?:-[A-Za-z]*s|--sy)/;
+/** Without one of these, cp and rsync put no link anywhere. */
+const KEEPS_LINKS = /^(?:-[A-Za-z]*[adlPrR]|--(?:ar|l|no-d|p|r))/;
 
 /** The links a program may make, or null when they can be anywhere. */
 async function linksMade(
@@ -446,33 +478,42 @@ async function linksMade(
 	const name = linkMaker(first!.spelled);
 	const args = separate(given);
 	const words = args.map(word => word.spelled);
-	/** Files put in any directory the arguments name, or else where it runs. */
-	const unpacked = (from: Values) =>
+	/** Files put in any directory `operands` names, or else where it runs. */
+	const unpacked = (from: Values, operands: readonly ExpandedWord[]) =>
 		together(
-			args.some(word => mayBe(word, INTO))
+			operands.some(word => mayBe(word, INTO))
 				? []
 				: unpackedIn(from ?? ['.'], cwd),
-			...args.map(word => {
+			...operands.map(word => {
 				const [option = ''] = /^(?:-\w|--[\w-]+=)/.exec(word.spelled) ?? [];
 				const values =
 					word.values?.map(value => value.slice(option.length)) ?? null;
 				return unpackedIn(pathsOf({...word, values}, from), cwd);
 			}),
 		);
+	const has = (option: RegExp) => args.some(word => mayBe(word, option));
+	// They can keep the whole path of what they copy, or only what is in it.
+	if (name === 'rsync' || (name === 'cp' && has(/^--pa/)))
+		return has(KEEPS_LINKS) ? unpacked(cwd, args) : [];
 	if (PLACES.has(name)) {
-		const has = (option: RegExp) => args.some(word => mayBe(word, option));
-		const symbolic = /^(?:cp|ln)$/.test(name) && has(SYMBOLIC);
-		const [into] = /^(?:cp|ln|mv)$/.test(name)
-			? valuesAfter(args, /^(?:-[A-Za-z]*t|--t[\w-]*(?:=|$))/)
-			: [];
-		// A hard link to a link is that link.
-		const keeps =
-			name === 'ln'
-				? !words.some(word => SYMBOLIC.test(word))
-				: !/^(?:cp|rsync)$/.test(name) || has(KEEPS_LINKS);
+		const [into] = valuesAfter(args, /^(?:-[A-Za-su-z]*t|--t[\w-]*(?:=|$))/);
+		const symbolic = has(SYMBOLIC);
+		// A hard link is the same file, and a link when that is one.
+		const hard =
+			name === 'link' ||
+			(name === 'ln' && !words.some(word => SYMBOLIC.test(word))) ||
+			(name === 'cp' && has(/^(?:-[A-Za-z]*l|--l)/));
 		return together(
-			symbolic ? placed(args, cwd, {links: true, into}) : [],
-			keeps ? placed(args, cwd, {links: false, into}) : [],
+			symbolic
+				? placed(args, cwd, {
+						links: has(/^(?:-[A-Za-z]*r|--r)/) ? 'resolved' : 'written',
+						into,
+					})
+				: [],
+			hard ? placed(args, cwd, {links: 'resolved', into}) : [],
+			hard || name === 'mv' || name === 'ditto' || has(KEEPS_LINKS)
+				? placed(args, cwd, {links: null, into})
+				: [],
 		);
 	}
 
@@ -480,11 +521,22 @@ async function linksMade(
 		const rest = gitSubcommand([name, ...words]);
 		const from = gitDirectory([first!, ...args], cwd);
 		const operands = args.slice(args.length - rest.length + 1);
-		if (rest[0] === 'mv') return placed(operands, from, {links: false});
-		if (
-			/^(?:clone|checkout-index|worktree (?:add|move))\b/.test(rest.join(' '))
-		)
-			return unpacked(from);
+		if (rest[0] === 'mv') return placed(operands, from, {links: null});
+		if (rest[0] === 'clone' || rest[0] === 'worktree')
+			return together(
+				...operands.map(word => {
+					// git clone x/r.git makes r.
+					const names = word.values?.flatMap(value => [
+						value,
+						/([^/:]*?)(?:\/?\.git)?\/*$/.exec(value)![1]!,
+					]);
+					return unpackedIn(
+						pathsOf({...word, values: names ?? null}, from),
+						cwd,
+					);
+				}),
+			);
+		if (rest[0] === 'checkout-index') return unpacked(from, operands);
 		if (
 			!GIT_WRITES.test(rest[0] ?? '') ||
 			GIT_LEAVES_FILES.test(rest.join(' '))
@@ -514,7 +566,7 @@ async function linksMade(
 			: repository(from, policy);
 	}
 
-	if (!UNPACKS[name]?.test(words.join(' '))) return [];
+	if (!UNPACKS.get(name)?.test(words.join(' '))) return [];
 	if (
 		name.endsWith('tar') &&
 		!extracts(args) &&
@@ -522,8 +574,8 @@ async function linksMade(
 	)
 		return [];
 	return /^(?:gh|glab)$/.test(name)
-		? together(unpacked(cwd), await repository(cwd, policy))
-		: unpacked(cwd);
+		? together(unpacked(cwd, args), await repository(cwd, policy))
+		: unpacked(cwd, args);
 }
 
 /** A program's name, where gln, gcp, gmv and gtar are GNU's on macOS. */
@@ -533,5 +585,5 @@ const linkMaker = (program: string) =>
 /** Whether a program can put a link on the disk. */
 export function makesLinks(program: string): boolean {
 	const name = linkMaker(program);
-	return name === 'git' || PLACES.has(name) || Object.hasOwn(UNPACKS, name);
+	return name === 'git' || PLACES.has(name) || UNPACKS.has(name);
 }

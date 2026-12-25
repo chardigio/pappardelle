@@ -436,7 +436,12 @@ class Check {
 				const verdict = await anywhere.program(words.slice(index), chain + 1);
 				// That read the words after it too, unless they are its text.
 				if (verdict.kind === 'hold' || !TAKES_TEXT.has(named)) return verdict;
-			} else if (makesLinks(named) && index < words.length - 1) {
+			} else if (
+				makesLinks(named) &&
+				// npm version patch --no-git-tag-version
+				!/^(?:link|patch|rename)$/.test(named) &&
+				index < words.length - 1
+			) {
 				await this.links.add(words.slice(index), null);
 			}
 		}
@@ -524,7 +529,8 @@ class Check {
 				return hold(
 					`${what} of ${source}, a glob that can pass through a link`,
 				);
-			const followLast = entersLink(target);
+			// rm deletes a link itself, but shred writes over what it leads to.
+			const followLast = entersLink(target) || what === 'shred';
 			const place = await placeOf(target, this.policy, {followLast});
 			if (place.kind === 'hold') return hold(`${what}: ${place.reason}`);
 			const link = await this.links.reach(target, followLast);
@@ -583,10 +589,17 @@ class Check {
 				: names.findIndex(name => DELETES.has(name));
 			if (at === -1) {
 				const from: Check = inPlace ? this : this.anywhere;
-				// {} is anything under a start.
-				if (names.some(name => makesLinks(name)))
-					for (const {values} of starts)
-						this.links.addIn(values && this.absolute(values));
+				// {} may be a link, or in any directory under a start.
+				const links = names.findIndex(name => makesLinks(name));
+				if (links !== -1)
+					await this.links.add(
+						command
+							.slice(links)
+							.map(word =>
+								word.spelled.includes('{}') ? {...word, values: null} : word,
+							),
+						from.cwd,
+					);
 				for (const found of [
 					...starts.map(start => ({at: from, word: start})),
 					...patterns.map(pattern => ({at: this.anywhere, word: pattern})),
