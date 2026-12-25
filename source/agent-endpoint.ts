@@ -2,7 +2,6 @@
 // it recorded, and the command its side tools run as. Space messages and
 // prompt lookups both start here.
 
-import {homedir} from 'node:os';
 import path from 'node:path';
 import {isOwnerAlive, type AgentSession} from './agent-sessions.ts';
 import {
@@ -13,7 +12,11 @@ import {
 	hasOwnOpencodeServer,
 } from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
-import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
+import {
+	agentHome,
+	profileSideCommand,
+	sideCommandSpawn,
+} from './side-command.ts';
 import {commandFailedMessage, runProcess} from './subprocess.ts';
 
 /** How a side command, such as `codex queue`, runs for the space's agent. */
@@ -107,7 +110,7 @@ export function agentEndpoint(target: {
 }): AgentEndpoint {
 	const {command: program} = target.profile;
 	if (isClaudeCommand(program)) return {kind: 'claude'};
-	const side = profileSideCommand(target.profile);
+	const side = profileSideCommand(target.profile, target.baseEnv);
 	if (!side) return {kind: 'other'};
 	const {executable, env} = sideCommandSpawn(side, target.baseEnv);
 	const command = {executable, env, cwd: target.cwd};
@@ -130,7 +133,7 @@ export function agentEndpoint(target: {
 	if (isAgyCommand(program))
 		return {
 			kind: 'agy',
-			brainDir: agyBrainDir(env['HOME'] || homedir()),
+			brainDir: agyBrainDir(agentHome(env, target.cwd)),
 			conversationId: ownedSession(),
 		};
 	return {kind: 'other'};

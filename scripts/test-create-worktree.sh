@@ -522,6 +522,14 @@ teardown_repo
 
 # ==========================================================================
 
+section "a key git allows no branch for is refused"
+setup_repo
+OUTPUT=$(create_worktree --issue-key "-eird-1" --project-key "test" --worktree "$TMPDIR_ROOT/dash-led" 2>&1 >/dev/null || true)
+assert_contains "the error names the key" "Error: git allows no branch named -eird-1" "$OUTPUT"
+teardown_repo
+
+# ==========================================================================
+
 # idow exports PAPPARDELLE_PROJECT_ROOT and runs the script from wherever it
 # was started, which need not be inside the repository.
 section "PAPPARDELLE_PROJECT_ROOT names the repository when MAIN_REPO is unset"

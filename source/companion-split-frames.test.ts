@@ -1,18 +1,17 @@
 // Companion splits shown as framed outer panes, on isolated tmux servers.
 // Both servers run on sockets in a temp directory and are killed through
 // those sockets only.
-import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
-import fs from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {sessionNamesFor} from './space-identity.ts';
-import {expect, afterAll} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {expect} from 'bun:test';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {LatestTask} from './latest-task.ts';
 import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {companionLayout} from './companion-splits.ts';
 import {testTmuxState, TEST_REPO} from '../test/helpers/state.ts';
-import {teardown} from '../test/helpers/teardown.ts';
+import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
 import {
 	companionSplitPaneIds,
@@ -26,29 +25,21 @@ import {
 	reconcilePaneLayout,
 	syncCompanionSplits,
 	takePendingSplitSync,
-	type AsyncTmuxRunner,
 	tmuxViewer,
 	type TmuxViewer,
 } from './tmux.ts';
 import {innerSendRunner} from './tmux-send.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 
-const dir = fs.realpathSync(fs.mkdtempSync(`${tmpdir()}/pcs-`));
+const cleanup = fileTeardown();
+const dir = tempDir('pcs-', cleanup);
 const outer = `${dir}/o`;
 const inner = `${dir}/i`;
-const env = {...process.env, SHELL: '/bin/sh'};
 process.env['SHELL'] = '/bin/sh';
 
 // Inner calls already carry `-S inner` from innerTmuxArgs, which wins over
 // the leading `-S outer`.
-const tmuxRun: AsyncTmuxRunner = async args =>
-	tmuxResult(
-		await runProcess('tmux', ['-S', outer, ...args], {
-			env,
-			timeoutMs: 10_000,
-		}),
-	);
+const tmuxRun = tmuxRunnerOn(outer, {timeoutMs: 10_000});
 const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
 const out = async (...args: string[]) => {
@@ -123,10 +114,9 @@ async function startSpace(
 const option = async (session: string, name: string) =>
 	innerTmux('show-options', '-qv', '-t', `=${session}:`, name);
 
-afterAll(() => {
+cleanup(() => {
 	for (const socket of [outer, inner])
-		spawnSync('tmux', ['-S', socket, 'kill-server'], {env});
-	fs.rmSync(dir, {recursive: true, force: true});
+		spawnSync('tmux', ['-S', socket, 'kill-server']);
 });
 
 tmuxTest(

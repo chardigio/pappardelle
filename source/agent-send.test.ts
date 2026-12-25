@@ -27,7 +27,7 @@ const plain = (fixture: string) =>
 async function herdrAgent(
 	options: {
 		screen?: string;
-		status?: {state: string; kind?: string};
+		status?: {state: string; kind?: string; app?: string};
 		reported?: boolean;
 	} = {},
 ) {
@@ -85,6 +85,50 @@ test('a key press without answering is refused while the agent reports itself bl
 		await pressAgentKeys(agent.runtime, space, keys('Escape')),
 	).toStrictEqual({kind: 'sent'});
 	expect(agent.pressed).toStrictEqual([{name, keys: ['esc']}]);
+});
+
+test('Claude reporting itself blocked refuses a send only while its input box is off the screen', async () => {
+	const send = async (screen: string, app: string) => {
+		const agent = await herdrAgent({screen: plain(screen)});
+		const runtime = {
+			...agent.runtime,
+			agentFacts: async () =>
+				({
+					kind: 'agent',
+					facts: {
+						reported: {
+							info: {status: 'blocked', kind: 'permission', app},
+							authoritative: true,
+							exited: false,
+							atShell: false,
+							generation: 'g1',
+							updatedAt: 0,
+						},
+						cwd: null,
+						currentCommand: 'claude',
+						exited: false,
+						startedAtMs: null,
+						pid: null,
+					},
+				}) as const,
+		};
+		const result = await submitPrompt(runtime, space, 'hello', {lock: lock()});
+		return {result, sent: agent.sent.length};
+	};
+
+	expect(await send('claude-357-approved-running', 'claude-code')).toEqual({
+		result: 'sent',
+		sent: 1,
+	});
+	expect(await send('claude-357-model-picker', 'claude-code')).toEqual({
+		result: 'prompt',
+		sent: 0,
+	});
+	// Codex's box can stay up while it is blocked.
+	expect(await send('codex-draft', 'codex')).toEqual({
+		result: 'prompt',
+		sent: 0,
+	});
 });
 
 test("when the agent's status cannot be asked, a send or a key press types nothing and says so", async () => {
@@ -229,6 +273,31 @@ test('a plain-text box is never taken for a draft: hc waits out a person typing'
 	expect(
 		await submitPrompt(agent.runtime, space, 'hello', {lock: lock()}),
 	).toBe('sent');
+});
+
+// hc types and submits in one call, and its captures carry no styles.
+test("under herdr-core too, a send into Claude's /model picker types nothing", async () => {
+	const claude = async (screen: string) => {
+		const agent = await herdrAgent({
+			screen,
+			status: {state: 'idle', app: 'claude-code'},
+			reported: true,
+		});
+		const result = await submitPrompt(agent.runtime, space, 'hello', {
+			lock: lock(),
+			async sleep() {},
+		});
+		return {result, sent: agent.sent.map(({text}) => text)};
+	};
+
+	expect(await claude(plain('claude-357-model-picker'))).toStrictEqual({
+		result: 'no-composer',
+		sent: [],
+	});
+	expect(await claude(plain('claude-idle'))).toStrictEqual({
+		result: 'sent',
+		sent: ['hello'],
+	});
 });
 
 test('two sends to one agent at once go one after the other', async () => {

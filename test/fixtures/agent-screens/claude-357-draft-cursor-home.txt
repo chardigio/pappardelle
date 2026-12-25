@@ -1,0 +1,40 @@
+
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude Code[0m [38;2;168;168;168mv2.1.357
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;168;168;168mOpus 5.6 · API Usage Billing
+[38;2;215;119;87m ▝▝   ▝▝ [39m  [38;2;168;168;168m/tmp/claude-1000/s/105639814341/scratchpad/q/repo
+
+
+[48;2;50;50;50m❯ [38;2;255;255;255mfirst message[39m                                                                                               
+[38;2;168;168;168m[49m  ⎿  [38;2;255;107;128mNot logged in · Please run /login
+[39m     [38;2;168;168;168mANTHROPIC_API_KEY not used here · turn on "Use custom API key" in /config
+
+[48;2;50;50;50m❯ [38;2;255;255;255msecond message[39m                                                                                              
+[38;2;168;168;168m[49m  ⎿  [38;2;255;107;128mNot logged in · Please run /login
+[39m     [38;2;168;168;168mANTHROPIC_API_KEY not used here · turn on "Use custom API key" in /config
+
+[48;2;50;50;50m❯ [38;2;255;255;255mthird message[39m                                                                                               
+[38;2;168;168;168m[49m  ⎿  [38;2;255;107;128mNot logged in · Please run /login
+[39m     [38;2;168;168;168mANTHROPIC_API_KEY not used here · turn on "Use custom API key" in /config
+
+
+
+
+[39m                                                                                                            
+
+
+                                                                                                              
+                                                                                                              
+                                                                                                              
+                                                                                                              
+                                                                                                              
+                                                                                                              
+                                                                                                              
+                                                                                                              
+                                                                                                              
+
+
+                                              [38;2;255;193;7mscroll wheel is sending arrow keys · pageup/pagedown to scroll[39m  
+[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7mt[0myped over the hint       
+[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;255;193;7m⏵⏵ auto mode on[38;2;168;168;168m (shift+tab to cycle)[39m                   

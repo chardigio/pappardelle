@@ -219,6 +219,20 @@ test('a failing required command still stops setup before Claude starts', async 
 	expect(fs.existsSync(path.join(fixture.workspace, 'unexpected'))).toBe(false);
 });
 
+test('an issue bd cannot give stops setup with its reason', async () => {
+	const fixture = setup();
+	writeScript(
+		path.join(fixture.bin, 'bd'),
+		`echo 'database is locked' >&2
+echo '{"data":{"error":"database is locked"},"schema_version":1}'
+exit 1`,
+	);
+	const {message} = await rejectionOf(fixture.run());
+	expect(message).toContain('Failed to fetch issue test-abc: ');
+	expect(message).toContain('database is locked');
+	expect(fs.existsSync(fixture.workspace)).toBe(false);
+});
+
 test('adding commands does not add YAML parser processes', async () => {
 	const fixture = setup();
 	// Reopening an existing space reads its saved profile, which the first run
@@ -390,11 +404,11 @@ function stateCli(fixture: ReturnType<typeof setup>, exitCode: number) {
 	const executable = path.join(fixture.bin, 'pappardelle-state-stub');
 	writeScript(
 		executable,
-		`if [[ "$2" != space && "$2" != worktree-path && "$2" != check-config && "$2" != backend && "$2" != resume-agent-profile ]]; then
+		`if [[ "$2" != space && "$2" != worktree-path && "$2" != check-config && "$2" != backend && "$2" != resume-agent-profile && "$2" != tracker-issue ]]; then
     test ! -f "$IDOW_TEST_LAUNCH_ARGS" || echo "after sessions" >> ${JSON.stringify(calls)}
     printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
 fi
-${exitCode === 0 ? '' : `if [[ "$2" != space && "$2" != worktree-path && "$2" != check-config && "$2" != backend && "$2" != resume-agent-profile ]]; then\n    echo "no state for you" >&2\n    exit ${exitCode}\nfi\n`}exec ${JSON.stringify(path.join(fixture.bin, 'pappardelle-state'))} "$@"`,
+${exitCode === 0 ? '' : `if [[ "$2" != space && "$2" != worktree-path && "$2" != check-config && "$2" != backend && "$2" != resume-agent-profile && "$2" != tracker-issue ]]; then\n    echo "no state for you" >&2\n    exit ${exitCode}\nfi\n`}exec ${JSON.stringify(path.join(fixture.bin, 'pappardelle-state'))} "$@"`,
 	);
 	return {
 		calls: () => fs.readFileSync(calls, 'utf8').trim().split('\n'),
@@ -412,11 +426,11 @@ test('idow started by Pappardelle records the space under its own pid before sta
 	const [call, ...rest] = state.calls();
 	// The agent's hook records its session id under this agent profile.
 	expect(rest).toStrictEqual([
-		`--internal-state launch-agent --repo ${path.basename(fixture.main)} --agent-profile claude --claude test-abc`,
+		`--internal-state launch-agent --repo ${path.basename(fixture.main)} --agent-profile claude --claude -- test-abc`,
 	]);
 	expect(call!).toMatch(
 		new RegExp(
-			`^--internal-state prepare-space --repo ${path.basename(fixture.main)} --title=Test issue --worktree ${escapeRegExp(fixture.workspace)} --main-root ${escapeRegExp(fixture.main)} --register --owner \\d+ --profile dev test-abc$`,
+			`^--internal-state prepare-space --repo ${path.basename(fixture.main)} --title=Test issue --worktree ${escapeRegExp(fixture.workspace)} --main-root ${escapeRegExp(fixture.main)} --register --owner \\d+ --profile dev -- test-abc$`,
 		),
 	);
 	expect(fs.existsSync(fixture.launchArgs)).toBe(true);
@@ -439,14 +453,14 @@ test('idow run by hand saves the profile of a new workspace without registering 
 	const repo = path.basename(fixture.main);
 	await fixture.run({extraEnv});
 	expect(state.calls()).toStrictEqual([
-		`--internal-state prepare-space --repo ${repo} --title=Test issue --worktree ${fixture.workspace} --main-root ${fixture.main} --profile dev test-abc`,
-		`--internal-state launch-agent --repo ${repo} --agent-profile claude --claude test-abc`,
+		`--internal-state prepare-space --repo ${repo} --title=Test issue --worktree ${fixture.workspace} --main-root ${fixture.main} --profile dev -- test-abc`,
+		`--internal-state launch-agent --repo ${repo} --agent-profile claude --claude -- test-abc`,
 	]);
 	expect(fs.existsSync(fixture.launchArgs)).toBe(true);
 
 	await fixture.run({extraEnv});
 	expect(state.calls().at(-3)).toBe(
-		`--internal-state prepare-space --repo ${repo} --title=Test issue --worktree ${fixture.workspace} --main-root ${fixture.main} test-abc`,
+		`--internal-state prepare-space --repo ${repo} --title=Test issue --worktree ${fixture.workspace} --main-root ${fixture.main} -- test-abc`,
 	);
 });
 

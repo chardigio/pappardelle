@@ -68,16 +68,19 @@ export async function terminalView(
 		});
 		return bytes;
 	};
-	await flush();
+	const update = async (next: React.ReactNode) => {
+		flushSync(() => view.rerender(next));
+		return flush();
+	};
+	// React commits a first render from a task of its own, which on a busy
+	// machine can come after the wait in flush() is over.
+	await update(node);
 	return {
 		...view,
 		terminal,
 		stdin,
 		flush,
-		async update(next: React.ReactNode) {
-			flushSync(() => view.rerender(next));
-			return flush();
-		},
+		update,
 		line: (row: number) =>
 			terminal.buffer.active.getLine(row)?.translateToString(true).trimEnd(),
 		async dispose() {

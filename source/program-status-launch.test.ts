@@ -9,11 +9,10 @@ import {
 	writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {isAlive, stopProcessesNaming} from '../test/helpers/processes.ts';
+import {stopPids, stopProcessesNaming} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {
@@ -95,10 +94,7 @@ function fixture(python: boolean, staleNode = false) {
 		} catch {}
 		// kill-server returns before pane processes exit, and an exiting pane can
 		// still write under the directory while it is being removed.
-		const deadline = Date.now() + 5000;
-		while (panePids.some(pid => isAlive(pid)) && Date.now() < deadline) {
-			await delay(50);
-		}
+		await stopPids(panePids, 5000);
 
 		// A monitor that outlived its pane would start a daemon once the hub
 		// served here is gone, and one still stopping writes under the root.

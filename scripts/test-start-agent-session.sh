@@ -14,10 +14,7 @@ source "$SCRIPT_DIR/../test/helpers/shell-asserts.sh"
 source "$SCRIPT_DIR/../test/helpers/shell-fixtures.sh"
 run_under_tmux_guard "$0" "$@"
 
-# A run inside a space inherits that space's PAPPARDELLE_*, and the state ones
-# (PAPPARDELLE_STATE_DB, PAPPARDELLE_STATUS_SOCKET) would point the hooks past
-# the throwaway HOME below.
-for name in $(compgen -e | grep '^PAPPARDELLE_' | grep -v '^PAPPARDELLE_TEST_'); do unset "$name"; done
+drop_space_env
 
 # Unique prefix to avoid collisions with real sessions
 TEST_PREFIX="test-$$"
@@ -56,6 +53,33 @@ exec sleep 600
 SHIM
 chmod +x "$CLAUDE_SHIM_DIR/claude"
 export PATH="$CLAUDE_SHIM_DIR:$PATH"
+
+# Holds the argv-logging shims. Only the cases that use them put it on PATH.
+SHIM_DIR="$TMPDIR_ROOT/shim"
+mkdir -p "$SHIM_DIR"
+
+# make_argv_shim <agent> <log>: each run of the shim logs its argv as one line
+# of <arg><arg>, so an argument that was split shows; a run whose args hold
+# RESUME_FAIL exits 1, so the chain falls through to the fresh launch. A codex
+# daemon start fails, so codex launches without one.
+make_argv_shim() {
+    local name="$1" log="$2"
+    cat > "$SHIM_DIR/$name" <<SHIM
+#!/bin/bash
+[[ "\$1" == app-server ]] && exit 1
+[[ \$# -gt 0 ]] && printf '<%s>' "\$@" >> "$log"
+printf '\n' >> "$log"
+[[ "\$*" == *RESUME_FAIL* ]] && exit 1
+exit 0
+SHIM
+    chmod +x "$SHIM_DIR/$name"
+}
+
+# has_lines <file> <count>: the file has at least count lines.
+# shellcheck disable=SC2329  # invoked through wait_until
+has_lines() {
+    [[ -f "$1" && $(wc -l < "$1") -ge "$2" ]]
+}
 
 # assert_session <name> <session> [socket]: the session exists on the socket,
 # the run's inner socket when none is given. assert_no_session: it does not.
@@ -345,9 +369,9 @@ tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "companion-${TEST_REPO}-${ISS
 # ==========================================================================
 
 # STA-1829: the rendered model/effort flags reach the real claude invocation.
-# A shim named `claude` on PATH records its argv, so these assertions read the
-# actual command line claude was launched with rather than a pane transcript.
-# The shim exits 0, so the `--continue` branch succeeds and runs exactly once.
+# These assertions read the argv a `claude` shim on PATH got rather than a pane
+# transcript. The shim exits 0, so the `--continue` branch succeeds and runs
+# exactly once.
 #
 # These two cases get a HOME of their own, apart from the run's: the pre-trust
 # check further down reads $SHIM_HOME/.claude.json to see that only the claude
@@ -355,19 +379,13 @@ tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "companion-${TEST_REPO}-${ISS
 section "launch flags reach the claude command line"
 ISSUE_KEY7="${TEST_PREFIX}-700"
 WORKTREE_PATH7="$TMPDIR_ROOT/worktree7"
-SHIM_DIR="$TMPDIR_ROOT/shim"
 SHIM_HOME="$TMPDIR_ROOT/shim-home"
 ARGV_LOG="$TMPDIR_ROOT/claude-argv.log"
-mkdir -p "$WORKTREE_PATH7" "$SHIM_DIR" "$SHIM_HOME"
+mkdir -p "$WORKTREE_PATH7" "$SHIM_HOME"
 # An empty rc keeps zsh's first-run wizard from taking over the interactive
 # shell that runs the launch.
 touch "$SHIM_HOME/.zshrc"
-cat > "$SHIM_DIR/claude" <<SHIM
-#!/bin/bash
-printf '%s\n' "\$*" >> "$ARGV_LOG"
-exit 0
-SHIM
-chmod +x "$SHIM_DIR/claude"
+make_argv_shim claude "$ARGV_LOG"
 
 # The sessions below need a server whose environment already has the shim on
 # PATH, so they get their own socket (the shared one may already be running).
@@ -380,10 +398,8 @@ PATH="$SHIM_DIR:$PATH" HOME="$SHIM_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET" 
 wait_until test -s "$ARGV_LOG" || true
 ARGV=$(head -1 "$ARGV_LOG" 2>/dev/null || echo "")
 
-assert_contains "--model reached claude" "--model sonnet" "$ARGV"
-assert_contains "--effort reached claude" "--effort high" "$ARGV"
-
-assert_eq "exact flag order: model → effort → name" "--model sonnet --effort high --name $ISSUE_KEY7 --continue" "$ARGV"
+assert_eq "exact flag order: model → effort → name" \
+    "<--model><sonnet><--effort><high><--name><$ISSUE_KEY7><--continue>" "$ARGV"
 
 tmux -L "$SHIM_SOCKET" kill-server 2>/dev/null || true
 
@@ -396,12 +412,7 @@ ISSUE_KEY8="${TEST_PREFIX}-800"
 WORKTREE_PATH8="$TMPDIR_ROOT/worktree8"
 ARGV_LOG8="$TMPDIR_ROOT/claude-argv-8.log"
 mkdir -p "$WORKTREE_PATH8"
-cat > "$SHIM_DIR/claude" <<SHIM
-#!/bin/bash
-printf '%s\n' "\$*" >> "$ARGV_LOG8"
-exit 0
-SHIM
-chmod +x "$SHIM_DIR/claude"
+make_argv_shim claude "$ARGV_LOG8"
 
 SHIM_SOCKET8="pappardelle_inner_shim8_$$"
 PATH="$SHIM_DIR:$PATH" HOME="$SHIM_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET8" \
@@ -411,7 +422,7 @@ PATH="$SHIM_DIR:$PATH" HOME="$SHIM_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET8"
 
 wait_until test -s "$ARGV_LOG8" || true
 ARGV8=$(head -1 "$ARGV_LOG8" 2>/dev/null || echo "")
-assert_eq "bare launch is --name + --continue only" "--name $ISSUE_KEY8 --continue" "$ARGV8"
+assert_eq "bare launch is --name + --continue only" "<--name><$ISSUE_KEY8><--continue>" "$ARGV8"
 
 tmux -L "$SHIM_SOCKET8" kill-server 2>/dev/null || true
 
@@ -419,20 +430,13 @@ tmux -L "$SHIM_SOCKET8" kill-server 2>/dev/null || true
 
 # STA-2663: claude.extra_args arrive inside the rendered launch flags, quoted
 # by resolve-agent-config.sh, and each reaches claude as one argument after
-# --effort and before --name. The shim brackets every argument so a value with
-# spaces or JSON braces shows whether it was split.
+# --effort and before --name.
 section "rendered extra args reach claude as separate arguments"
 ISSUE_KEY9="${TEST_PREFIX}-900"
 WORKTREE_PATH9="$TMPDIR_ROOT/worktree9"
 ARGV_LOG9="$TMPDIR_ROOT/claude-argv-9.log"
 mkdir -p "$WORKTREE_PATH9"
-cat > "$SHIM_DIR/claude" <<SHIM
-#!/bin/bash
-printf '[%s]' "\$@" >> "$ARGV_LOG9"
-printf '\n' >> "$ARGV_LOG9"
-exit 0
-SHIM
-chmod +x "$SHIM_DIR/claude"
+make_argv_shim claude "$ARGV_LOG9"
 
 SHIM_SOCKET9="pappardelle_inner_shim9_$$"
 PATH="$SHIM_DIR:$PATH" HOME="$SHIM_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET9" \
@@ -443,8 +447,8 @@ PATH="$SHIM_DIR:$PATH" HOME="$SHIM_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET9"
 wait_until test -s "$ARGV_LOG9" || true
 ARGV9=$(head -1 "$ARGV_LOG9" 2>/dev/null || echo "")
 assert_eq "extra args keep their boundaries and order" \
-    "[--effort][high][--strict-mcp-config][--tools][Bash,Read][--mcpServers-placeholder]" \
-    "$(echo "$ARGV9" | sed 's/\[{"mcpServers": {}}\]/[--mcpServers-placeholder]/; s/\[--name\].*//')"
+    "<--effort><high><--strict-mcp-config><--tools><Bash,Read><{\"mcpServers\": {}}><--name><$ISSUE_KEY9><--continue>" \
+    "$ARGV9"
 
 tmux -L "$SHIM_SOCKET9" kill-server 2>/dev/null || true
 
@@ -455,13 +459,7 @@ ISSUE_KEY10="${TEST_PREFIX}-1000"
 WORKTREE_PATH10="$TMPDIR_ROOT/worktree10"
 ARGV_LOG10="$TMPDIR_ROOT/claude-argv-10.log"
 mkdir -p "$WORKTREE_PATH10"
-cat > "$SHIM_DIR/claude" <<SHIM
-#!/bin/bash
-printf '[%s]' "\$@" >> "$ARGV_LOG10"
-printf '\n' >> "$ARGV_LOG10"
-exit 0
-SHIM
-chmod +x "$SHIM_DIR/claude"
+make_argv_shim claude "$ARGV_LOG10"
 
 SHIM_SOCKET10="pappardelle_inner_shim10_$$"
 PATH="$SHIM_DIR:$PATH" HOME="$SHIM_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET10" \
@@ -472,7 +470,7 @@ PATH="$SHIM_DIR:$PATH" HOME="$SHIM_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET10
 wait_until test -s "$ARGV_LOG10" || true
 ARGV10=$(cat "$ARGV_LOG10" 2>/dev/null || echo "")
 assert_eq "continued conversation receives initialization as one argument without a fresh fallback" \
-    "[--name][$ISSUE_KEY10][--continue][/test-skill --mode \"strict\" $ISSUE_KEY10]" "$ARGV10"
+    "<--name><$ISSUE_KEY10><--continue></test-skill --mode \"strict\" $ISSUE_KEY10>" "$ARGV10"
 
 tmux -L "$SHIM_SOCKET10" kill-server 2>/dev/null || true
 
@@ -569,13 +567,7 @@ mkdir -p "$WORKTREE_PATH9" "$CODEX_HOME"
 # An empty rc keeps zsh's first-run wizard from taking over the interactive
 # shell that runs the launch.
 touch "$CODEX_HOME/.zshrc"
-cat > "$SHIM_DIR/codex" <<SHIM
-#!/bin/bash
-[[ "\$1" == app-server ]] && exit 1
-printf '%s\n' "\$*" >> "$ARGV_LOG9"
-exit 0
-SHIM
-chmod +x "$SHIM_DIR/codex"
+make_argv_shim codex "$ARGV_LOG9"
 
 SHIM_SOCKET9="pappardelle_inner_shim9_$$"
 PATH="$SHIM_DIR:$PATH" HOME="$CODEX_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET9" \
@@ -587,7 +579,7 @@ PATH="$SHIM_DIR:$PATH" HOME="$CODEX_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET9
 
 wait_until test -s "$ARGV_LOG9" || true
 ARGV9=$(head -1 "$ARGV_LOG9" 2>/dev/null || echo "")
-assert_eq "codex argv is args + resume args only" "--yolo resume --last" "$ARGV9"
+assert_eq "codex argv is args + resume args only" "<--yolo><resume><--last>" "$ARGV9"
 
 if [[ -f "$CODEX_HOME/.claude.json" ]]; then
     fail "codex launch must not pre-trust ~/.claude.json"
@@ -608,13 +600,7 @@ ISSUE_KEY10="${TEST_PREFIX}-1000"
 WORKTREE_PATH10="$TMPDIR_ROOT/worktree10"
 ARGV_LOG10="$TMPDIR_ROOT/codex-argv-10.log"
 mkdir -p "$WORKTREE_PATH10"
-cat > "$SHIM_DIR/codex" <<SHIM
-#!/bin/bash
-[[ "\$1" == app-server ]] && exit 1
-printf '%s\n' "\$*" >> "$ARGV_LOG10"
-exit 0
-SHIM
-chmod +x "$SHIM_DIR/codex"
+make_argv_shim codex "$ARGV_LOG10"
 
 SHIM_SOCKET10="pappardelle_inner_shim10_$$"
 PATH="$SHIM_DIR:$PATH" HOME="$CODEX_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET10" \
@@ -626,7 +612,7 @@ PATH="$SHIM_DIR:$PATH" HOME="$CODEX_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET1
 
 wait_until test -s "$ARGV_LOG10" || true
 ARGV10=$(head -1 "$ARGV_LOG10" 2>/dev/null || echo "")
-assert_eq "codex launch-only argv is args + prompt" "--yolo /idow $ISSUE_KEY10" "$ARGV10"
+assert_eq "codex launch-only argv is args + prompt" "<--yolo></idow $ISSUE_KEY10>" "$ARGV10"
 
 tmux -L "$SHIM_SOCKET10" kill-server 2>/dev/null || true
 
@@ -694,14 +680,7 @@ ISSUE_KEY_LF="${TEST_PREFIX}-1050"
 WORKTREE_PATH_LF="$TMPDIR_ROOT/worktree-launch-flags"
 ARGV_LOG_LF="$TMPDIR_ROOT/codex-argv-launch-flags.log"
 mkdir -p "$WORKTREE_PATH_LF"
-cat > "$SHIM_DIR/codex" <<SHIM
-#!/bin/bash
-[[ "\$1" == app-server ]] && exit 1
-printf '<%s>' "\$@" >> "$ARGV_LOG_LF"
-printf '\n' >> "$ARGV_LOG_LF"
-exit 0
-SHIM
-chmod +x "$SHIM_DIR/codex"
+make_argv_shim codex "$ARGV_LOG_LF"
 
 SHIM_SOCKET_LF="pappardelle_inner_shim_lf_$$"
 PATH="$SHIM_DIR:$PATH" HOME="$CODEX_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET_LF" \
@@ -727,12 +706,7 @@ ISSUE_KEY11="${TEST_PREFIX}-1100"
 WORKTREE_PATH11="$TMPDIR_ROOT/worktree11"
 ARGV_LOG11="$TMPDIR_ROOT/wrapper-argv.log"
 mkdir -p "$WORKTREE_PATH11"
-cat > "$SHIM_DIR/claude-local" <<SHIM
-#!/bin/bash
-printf '%s\n' "\$*" >> "$ARGV_LOG11"
-exit 0
-SHIM
-chmod +x "$SHIM_DIR/claude-local"
+make_argv_shim claude-local "$ARGV_LOG11"
 
 SHIM_SOCKET11="pappardelle_inner_shim11_$$"
 PATH="$SHIM_DIR:$PATH" HOME="$SHIM_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET11" \
@@ -744,7 +718,7 @@ PATH="$SHIM_DIR:$PATH" HOME="$SHIM_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET11
 
 wait_until test -s "$ARGV_LOG11" || true
 ARGV11=$(head -1 "$ARGV_LOG11" 2>/dev/null || echo "")
-assert_eq "wrapper argv gets model/name/continue" "--model sonnet --name $ISSUE_KEY11 --continue" "$ARGV11"
+assert_eq "wrapper argv gets model/name/continue" "<--model><sonnet><--name><$ISSUE_KEY11><--continue>" "$ARGV11"
 
 tmux -L "$SHIM_SOCKET11" kill-server 2>/dev/null || true
 
@@ -916,13 +890,7 @@ ISSUE_KEY15="${TEST_PREFIX}-1500"
 WORKTREE_PATH15="$TMPDIR_ROOT/worktree15"
 ARGV_LOG15="$TMPDIR_ROOT/codex-argv-15.log"
 mkdir -p "$WORKTREE_PATH15"
-cat > "$SHIM_DIR/codex" <<SHIM
-#!/bin/bash
-[[ "\$1" == app-server ]] && exit 1
-printf '%s\n' "\$*" >> "$ARGV_LOG15"
-exit 0
-SHIM
-chmod +x "$SHIM_DIR/codex"
+make_argv_shim codex "$ARGV_LOG15"
 
 SHIM_SOCKET15="pappardelle_inner_shim15_$$"
 SHELL=/bin/bash PATH="$SHIM_DIR:$PATH" HOME="$CODEX_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET15" \
@@ -968,28 +936,6 @@ assert_eq "a later space starts in its own worktree" "$(cd "$WORKTREE_PATH17" &&
 tmux -L "$SHIM_SOCKET16" kill-server 2>/dev/null || true
 
 # ==========================================================================
-
-# Each run of a shim agent logs its argv as one line; a run whose args hold
-# RESUME_FAIL exits 1, so the chain falls through to the fresh launch. A codex
-# daemon start fails, so codex launches without one.
-make_argv_shim() {
-    local name="$1" log="$2"
-    cat > "$SHIM_DIR/$name" <<SHIM
-#!/bin/bash
-[[ "\$1" == app-server ]] && exit 1
-[[ \$# -gt 0 ]] && printf '<%s>' "\$@" >> "$log"
-printf '\n' >> "$log"
-[[ "\$*" == *RESUME_FAIL* ]] && exit 1
-exit 0
-SHIM
-    chmod +x "$SHIM_DIR/$name"
-}
-
-# has_lines <file> <count>: the file has at least count lines.
-# shellcheck disable=SC2329  # invoked through wait_until
-has_lines() {
-    [[ -f "$1" && $(wc -l < "$1") -ge "$2" ]]
-}
 
 # agy refuses a bare prompt; --agent-prompt-args puts it behind -i on both
 # sides of the chain, after the resume args, as one word whatever it holds.
@@ -1169,7 +1115,40 @@ PAPPARDELLE_AGY_SETTINGS_PATH="$AGY_BOM" \
 assert_eq "agy settings.json with a byte order mark is trusted and kept" "vim|$AGY_WT3" \
     "$(read_agy_settings "$AGY_BOM" with-mode)"
 
-for k in agy1 agy2 agy3 agy4 agy5; do
+# The trust goes where agy reads it: the HOME its command or profile sets.
+# agy_trusted_in <label> <home> [start-agent-session.sh args...]
+agy_trusted_in() {
+    local label="$1" home="$2"
+    shift 2
+    start_session --issue-key "${TEST_PREFIX}-agy6" --repo-name "$TEST_REPO" --worktree "$AGY_WT3" \
+        --agent-is-claude false --no-agent --companion-command '' "$@" 2>/dev/null
+    assert_eq "$label" "$AGY_WT3" \
+        "$(read_agy_settings "$home/.gemini/antigravity-cli/settings.json")"
+}
+AGY_HOME="$TMPDIR_ROOT/agy home"
+agy_trusted_in "agy without a HOME of its own is trusted in this one" "$HOME" --agent-command agy
+agy_trusted_in "agy is trusted in its profile's HOME" "$AGY_HOME" \
+    --agent-command agy --agent-env "FOO=1" --agent-env "HOME=$AGY_HOME"
+agy_trusted_in "a relative profile HOME is under the worktree" "$AGY_WT3/.agy-home" \
+    --agent-command agy --agent-env "HOME=.agy-home"
+agy_trusted_in "a HOME in the command wins over the profile's" "$AGY_HOME/work" \
+    --agent-command "HOME=~/work agy" --agent-env "HOME=$AGY_HOME"
+# shellcheck disable=SC2016 # the pane's shell expands it
+agy_trusted_in 'a $HOME in the command is the shell'"'"'s, whatever is set before it' "$AGY_HOME/other" \
+    --agent-command 'CONF=~/.config/agy HOME="$HOME/other" agy' --agent-env "HOME=$AGY_HOME"
+
+# shellcheck disable=SC2016 # the pane's shell expands it
+agy_trusted_in 'quotes around $HOME alone are not part of the path' "$AGY_HOME/quoted" \
+    --agent-command 'HOME="$HOME"/quoted agy' --agent-env "HOME=$AGY_HOME"
+
+AGY_WT4="$TMPDIR_ROOT/agy-wt4"
+mkdir -p "$AGY_WT4"
+# shellcheck disable=SC2016 # only the pane's shell knows it
+start_session --issue-key "${TEST_PREFIX}-agy7" --repo-name "$TEST_REPO" --worktree "$AGY_WT4" \
+    --agent-command 'HOME=$AGY_ROOT/work agy' --agent-is-claude false --no-agent --companion-command '' 2>/dev/null
+assert_eq "an agy home only the pane's shell can name leaves nothing in the worktree" "" "$(ls -A "$AGY_WT4")"
+
+for k in agy1 agy2 agy3 agy4 agy5 agy6 agy7; do
     tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=agent-$TEST_REPO-${TEST_PREFIX}-${k}:" 2>/dev/null || true
     tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=companion-$TEST_REPO-${TEST_PREFIX}-${k}:" 2>/dev/null || true
 done
@@ -1225,7 +1204,7 @@ off_tmux_session() {
 
 assert_eq "exits 0" "0" "$(off_tmux_session --init-cmd /idow --agent-resume-args '' >/dev/null 2>&1; echo $?)"
 assert_eq "the binary starts the space with the launch command" \
-    "$(printf '%s\n' --internal-runtime start-space --repo "$TEST_REPO" --key OFF-1 \
+    "$(printf '%s\n' --internal-runtime start-space --repo "$TEST_REPO" --key=OFF-1 \
         --worktree "$OFF_DIR/worktree" --companion-command 'GIT_OPTIONAL_LOCKS=0 gitui' \
         --env "A=b c" -- "claude --name OFF-1 /idow\\ OFF-1")" \
     "$(cat "$OFF_ARGS" 2>/dev/null)"

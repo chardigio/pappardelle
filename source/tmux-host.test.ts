@@ -8,27 +8,20 @@ import {testTmuxState} from '../test/helpers/state.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {KEY, laidOut} from '../test/helpers/tmux-layout.ts';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
 import type {StartPolicy} from './backend-port.ts';
 import {sessionNamesFor} from './space-identity.ts';
-import {rebuildLayout, type AsyncTmuxRunner, tmuxViewer} from './tmux.ts';
+import {rebuildLayout, tmuxViewer} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 
 const exec = promisify(execFile);
 
 async function wideSession() {
 	const socket = path.join(tempDir('tmux-host-'), 'outer');
-	const tmuxRun: AsyncTmuxRunner = async args =>
-		tmuxResult(
-			await runProcess('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeoutMs: 5000,
-			}),
-		);
+	const tmuxRun = tmuxRunnerOn(socket);
 	const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
 	const state = await testTmuxState();

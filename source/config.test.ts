@@ -68,7 +68,7 @@ import {
 	listAgentProfiles,
 	checkAgentProfile,
 } from './config.ts';
-import {ConfigValidationError} from './config-errors.ts';
+import {configErrorText, ConfigValidationError} from './config-errors.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {setTestEnv} from '../test/helpers/teardown.ts';
 import {
@@ -2804,11 +2804,7 @@ test('determineProfileForInput does not defer beads IDs under other trackers', (
 // ============================================================================
 
 test('exampleIssueKeys uses the team prefix for numbered trackers', () => {
-	const config: PappardelleConfig = {
-		version: 1,
-		team_prefix: 'qa',
-		profiles: {},
-	};
+	const config = testConfig({team_prefix: 'qa'});
 	expect(exampleIssueKeys(config, 'linear', undefined)).toStrictEqual([
 		'QA-123',
 		'123',
@@ -2816,26 +2812,16 @@ test('exampleIssueKeys uses the team prefix for numbered trackers', () => {
 });
 
 test('exampleIssueKeys shows a beads id with the beads prefix', () => {
-	const config: PappardelleConfig = {
-		version: 1,
+	const config = testConfig({
 		team_prefix: 'qa',
 		issue_tracker: {provider: 'beads'},
-		profiles: {},
-	};
+	});
 	expect(exampleIssueKeys(config, 'beads', 'pap')).toStrictEqual(['pap-a1b2']);
 });
 
 test('exampleIssueKeys follows a loaded config over the tracker in use', () => {
-	const beads: PappardelleConfig = {
-		version: 1,
-		issue_tracker: {provider: 'beads'},
-		profiles: {},
-	};
-	const linear: PappardelleConfig = {
-		version: 1,
-		team_prefix: 'qa',
-		profiles: {},
-	};
+	const beads = testConfig({issue_tracker: {provider: 'beads'}});
+	const linear = testConfig({team_prefix: 'qa'});
 	expect(exampleIssueKeys(beads, 'linear', 'pap')).toStrictEqual(['pap-a1b2']);
 	expect(exampleIssueKeys(linear, 'beads', 'pap')).toStrictEqual([
 		'QA-123',
@@ -2887,7 +2873,7 @@ test('getBeadsPrefixes lowercases and dedupes', () => {
 });
 
 test('getBeadsPrefixes is empty when nothing is configured', () => {
-	expect(getBeadsPrefixes({version: 1, profiles: {}})).toStrictEqual([]);
+	expect(getBeadsPrefixes(testConfig())).toStrictEqual([]);
 });
 
 test('getBeadsPrefixes includes the database issue-prefix', () => {
@@ -2896,13 +2882,13 @@ test('getBeadsPrefixes includes the database issue-prefix', () => {
 	// beads names issues after the repo directory. Missing it made those IDs read
 	// as prose and file a duplicate issue.
 	expect(
-		getBeadsPrefixes({version: 1, profiles: {}, team_prefix: 'STA'}, 'myrepo'),
+		getBeadsPrefixes(testConfig({team_prefix: 'STA'}), 'myrepo'),
 	).toStrictEqual(['myrepo', 'sta']);
 });
 
 test('getBeadsPrefixes lowercases and dedupes the database issue-prefix', () => {
 	expect(
-		getBeadsPrefixes({version: 1, profiles: {}, team_prefix: 'pap'}, 'PAP'),
+		getBeadsPrefixes(testConfig({team_prefix: 'pap'}), 'PAP'),
 	).toStrictEqual(['pap']);
 });
 
@@ -3877,7 +3863,7 @@ test('a config file with broken YAML is reported with the file and line', () => 
 			),
 		ConfigValidationError,
 	);
-	expect(error!.errors[0]!).toMatch(
+	expect(configErrorText(error!.errors[0]!)).toMatch(
 		/^\.pappardelle\.yml: .*at line \d+, column \d+/,
 	);
 });
@@ -3907,7 +3893,7 @@ test('an unknown YAML tag in a config file is reported with the file and line', 
 		ConfigValidationError,
 	);
 	expect(error!.errors.length).toBe(1);
-	expect(error!.errors[0]!).toMatch(
+	expect(configErrorText(error!.errors[0]!)).toMatch(
 		/^\.pappardelle\.local\.yml: Unresolved tag: !foo at line 2, column \d+/,
 	);
 });
@@ -3917,7 +3903,9 @@ test('an undefined YAML alias in a config file is reported with the file', () =>
 		() => parseConfigLayer('.pappardelle.yml', 'emoji: *nope\n'),
 		ConfigValidationError,
 	);
-	expect(error!.errors[0]!).toMatch(/^\.pappardelle\.yml: .*nope/);
+	expect(configErrorText(error!.errors[0]!)).toMatch(
+		/^\.pappardelle\.yml: .*nope/,
+	);
 });
 
 // ============================================================================

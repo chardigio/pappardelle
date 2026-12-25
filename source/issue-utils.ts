@@ -35,7 +35,7 @@ export function issueKeyPrefix(identifier: string): string {
  */
 export function isBeadsIssueKey(input: string, prefixes: string[]): boolean {
 	const trimmed = input.trim();
-	if (!/^[a-z\d_]+(-[a-z\d_]+)+(\.\d+){0,3}$/i.test(trimmed)) return false;
+	if (!/^-?[a-z\d_]+(-[a-z\d_]+)+(\.\d+){0,3}$/i.test(trimmed)) return false;
 	const prefix = issueKeyPrefix(trimmed).toLowerCase();
 	return prefixes.some(p => p.trim().toLowerCase() === prefix);
 }

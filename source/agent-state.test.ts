@@ -109,6 +109,28 @@ test("a blocked hook is a prompt even when the screen doesn't parse one", async 
 	expect(await stateOf('❯ ', blocked('AskUserQuestion'))).toBe('question');
 });
 
+test("Claude's hook says nothing when a prompt ends, so its blocked is stale once the input box is back", async () => {
+	const blocked: Partial<ClaudeStatusInfo> = {
+		status: 'waiting_for_approval',
+		tool: 'Bash',
+	};
+	// The command it asked about was approved and still runs.
+	const running = await state(fixture('claude-357-approved-running'), blocked);
+	expect(running.state).toBe('working');
+	expect(running.prompt).toBe(null);
+	// Its question was dismissed with Escape.
+	expect(
+		await stateOf(fixture('claude-idle'), {
+			...blocked,
+			tool: 'AskUserQuestion',
+		}),
+	).toBe('idle');
+	// A dialog the parser doesn't know has taken the box's place.
+	expect(await stateOf(fixture('claude-357-model-picker'), blocked)).toBe(
+		'permission',
+	);
+});
+
 test("the agent's record of a prompt says what it asks, and the screen's view stays", async () => {
 	const recorded: PendingPrompt = {
 		kind: 'approval',

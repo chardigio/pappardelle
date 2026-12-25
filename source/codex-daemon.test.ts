@@ -57,6 +57,21 @@ test('a CODEX_HOME set in the command itself is the one the daemon starts in', a
 	expect(args).toContain('unix:///other/app-server-control/');
 });
 
+test('a ~ in the command is the home the daemon and its socket are found in', async () => {
+	const codex = stubCodex();
+
+	const args = await codexRemoteArgs(
+		'CODEX_HOME=~/.codex-work codex',
+		tempDir('cxd-wt-'),
+		{...codex.env, HOME: '/home/me'},
+	);
+
+	expect(codex.calls()).toEqual([
+		'app-server daemon start home=/home/me/.codex-work',
+	]);
+	expect(args).toContain('unix:///home/me/.codex-work/app-server-control/');
+});
+
 test('a daemon that fails to start leaves Codex launching in-process', async () => {
 	const codex = stubCodex('exit 1');
 

@@ -2,43 +2,28 @@
 // directory, never the user's servers.
 import {Buffer} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
-import {
-	existsSync,
-	mkdtempSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	writeFileSync,
-} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {afterAll, expect, test} from 'bun:test';
+import {expect, test} from 'bun:test';
+import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {tmuxStdoutOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {unreadOutput} from '../test/helpers/unread-output.ts';
+import {until, untilValue} from '../test/helpers/wait.ts';
 import {internalEntryCommand} from './runtime.ts';
 
-const tmuxTest = spawnSync('tmux', ['-V']).status === 0 ? test : test.skip;
-const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'gx-')));
+const cleanup = fileTeardown();
+const dir = tempDir('gx-', cleanup);
 const socket = path.join(dir, 's');
-
-function tmux(...args: string[]): string {
-	const r = spawnSync('tmux', ['-S', socket, ...args], {
-		encoding: 'utf8',
-		timeout: 5000,
-	});
-	if (r.status !== 0) throw new Error(`tmux ${args.join(' ')}: ${r.stderr}`);
-	return r.stdout.trim();
-}
-
-afterAll(() => {
-	spawnSync('tmux', ['-S', socket, 'kill-server']);
-	rmSync(dir, {recursive: true, force: true});
-});
+const tmux = tmuxStdoutOn(socket);
+cleanup(() => spawnSync('tmux', ['-S', socket, 'kill-server']));
 
 const ESC = '\u001B';
 // Each proxy compiles its pty shim as it starts, which takes seconds on a
 // slow CI runner.
 const PROXY_TEST_TIMEOUT_MS = 30_000;
+const PROXY_WAIT = {timeoutMs: 20_000, intervalMs: 50};
 const pixels = Buffer.from('abcd').toString('base64');
 // An upload in two chunks, wrapped for tmux the way timg wraps it.
 const program = String.raw`printf '\033Ptmux;\033\033_Ga=T,i=9,f=100,m=1;${pixels.slice(0, 4)}\033\033\\\033\\'
@@ -65,19 +50,20 @@ async function runProxied(session: string, filesFlag: boolean) {
 		`sleep 0.5; ${proxy} -- /bin/sh ${script}; echo $? > ${done}; sleep 30`,
 	);
 	tmux('pipe-pane', '-O', '-t', `=${session}:`, `cat > ${output}`);
-	let text = '';
-	for (let attempt = 0; attempt < 400; attempt++) {
-		await delay(50);
-		text = existsSync(output) ? readFileSync(output, 'latin1') : '';
-		if (text.includes(`${ESC}\\`)) break;
-	}
+	const text = await untilValue(
+		() => (existsSync(output) ? readFileSync(output, 'latin1') : ''),
+		shown => shown.includes(`${ESC}\\`),
+		{what: 'the upload to reach tmux', ...PROXY_WAIT},
+	);
 
 	return {
 		text: text.replaceAll(`${ESC}${ESC}`, ESC),
 		async status() {
-			for (let attempt = 0; attempt < 400 && !existsSync(done); attempt++)
-				await delay(50);
-			return readFileSync(done, 'utf8').trim();
+			return untilValue(
+				() => (existsSync(done) ? readFileSync(done, 'utf8').trim() : ''),
+				status => status !== '',
+				{what: "the program's exit status", ...PROXY_WAIT},
+			);
 		},
 	};
 }
@@ -151,14 +137,17 @@ test(
 			],
 			{stdin: 'pipe', stdout: 'ignore', stderr: 'ignore'},
 		);
-		for (let attempt = 0; attempt < 400 && loops() === ''; attempt++)
-			await delay(50);
-		expect(loops()).not.toBe('');
+		await until(() => loops() !== '', {
+			what: 'the program to start',
+			...PROXY_WAIT,
+		});
 		await proxy.stdin.end();
 		await proxy.exited;
-		for (let attempt = 0; attempt < 40 && loops() !== ''; attempt++)
-			await delay(50);
-		expect(loops()).toBe('');
+		const left = await untilValue(loops, pids => pids === '', {
+			what: 'the program to be hung up',
+			intervalMs: 50,
+		});
+		expect(left).toBe('');
 	},
 	PROXY_TEST_TIMEOUT_MS,
 );
@@ -194,7 +183,7 @@ test(
 				encoding: 'utf8',
 			})
 				.stdout.trim()
-				.split('\n')[0];
+				.split('\n')[0]!;
 		const rssKib = (pid: string) =>
 			Number(
 				spawnSync('ps', ['-o', 'rss=', '-p', pid], {
@@ -202,19 +191,14 @@ test(
 				}).stdout.trim(),
 			);
 		try {
-			let pid = '';
-			for (let attempt = 0; attempt < 400 && !pid; attempt++) {
-				await delay(50);
-				pid = proxyPid() ?? '';
-			}
-
-			for (
-				let attempt = 0;
-				attempt < 400 &&
-				spawnSync('pgrep', ['-f', `sleep 30 # ${marker}`]).status !== 0;
-				attempt++
-			)
-				await delay(50);
+			const pid = await untilValue(proxyPid, Boolean, {
+				what: 'the proxy to start',
+				...PROXY_WAIT,
+			});
+			await until(
+				() => spawnSync('pgrep', ['-f', `sleep 30 # ${marker}`]).status === 0,
+				{what: 'the program to start', ...PROXY_WAIT},
+			);
 			await delay(500);
 			const before = rssKib(pid);
 			expect(before).toBeGreaterThan(0);
@@ -272,21 +256,22 @@ test(
 			],
 			{stdin: 'pipe', stdout: 'ignore', stderr: 'ignore'},
 		);
-		for (let attempt = 0; attempt < 400 && running(marker) === ''; attempt++)
-			await delay(50);
-		expect(running(marker)).not.toBe('');
+		teardown(() => {
+			spawnSync('pkill', ['-f', `${marker}-late`]);
+		});
+		await until(() => running(marker) !== '', {
+			what: 'the program to start',
+			...PROXY_WAIT,
+		});
 		// Past the trap, into the loop.
 		await delay(500);
 		proxy.kill('SIGHUP');
 		await proxy.exited;
-		for (
-			let attempt = 0;
-			attempt < 40 && running(`${marker}-late`) !== '';
-			attempt++
-		)
-			await delay(50);
-		const left = running(`${marker}-late`);
-		if (left) spawnSync('pkill', ['-f', `${marker}-late`]);
+		const left = await untilValue(
+			() => running(`${marker}-late`),
+			pids => pids === '',
+			{what: 'the late child to be hung up', intervalMs: 50},
+		);
 		expect(left).toBe('');
 	},
 	PROXY_TEST_TIMEOUT_MS,

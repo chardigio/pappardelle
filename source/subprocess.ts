@@ -211,6 +211,70 @@ export async function runProcess(
 		: {kind: 'exited', code: child.exitCode, ...written};
 }
 
+const DEADLY_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+const tiedCalls = new Set<{
+	abort: AbortController;
+	ended: Promise<ProcessOutcome>;
+}>();
+/** Set while a signal waits for the tied calls to end. */
+let dying: Promise<void> | undefined;
+
+/**
+ * Runs a command as `runProcess` does, in a process group of its own that
+ * doesn't outlive this process: a signal this process would die of ends the
+ * group first. The call doesn't return meanwhile, so its caller can't take the
+ * outcome for the command's own and carry on.
+ */
+export async function runTiedProcess(
+	command: string,
+	args: readonly string[],
+	options: Omit<ProcessOptions, 'detached' | 'signal'> = {},
+): Promise<ProcessOutcome> {
+	if (dying) await dying;
+	const abort = new AbortController();
+	const call = {
+		abort,
+		ended: runProcess(command, args, {
+			...options,
+			detached: true,
+			signal: abort.signal,
+		}),
+	};
+	if (tiedCalls.size === 0)
+		for (const signal of DEADLY_SIGNALS) process.on(signal, endTiedCalls);
+	tiedCalls.add(call);
+	const outcome = await call.ended;
+	if (dying) await dying;
+	tiedCalls.delete(call);
+	if (tiedCalls.size === 0) stopListening();
+	return outcome;
+}
+
+function stopListening(): void {
+	for (const signal of DEADLY_SIGNALS) process.off(signal, endTiedCalls);
+}
+
+function endTiedCalls(signal: NodeJS.Signals): void {
+	// With another listener, this process doesn't die of the signal. The
+	// logger's is no such listener: it has removed itself by now.
+	if (dying || process.listenerCount(signal) > 1) return;
+	dying = (async () => {
+		await Promise.all(
+			[...tiedCalls].map(async ({abort, ended}) => {
+				abort.abort();
+				await ended;
+			}),
+		);
+		// Not before: a second signal would kill this process while a command
+		// that ignores SIGTERM still waits for its SIGKILL.
+		stopListening();
+		tiedCalls.clear();
+		dying = undefined;
+		process.kill(process.pid, signal);
+	})();
+}
+
 export type SyncProcessOptions = {
 	cwd?: string;
 	env?: NodeJS.ProcessEnv;

@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {closeSync, createReadStream, writeSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
-import {until} from '../test/helpers/wait.ts';
+import {until, untilValue} from '../test/helpers/wait.ts';
 import {
 	exitStatus,
 	loadPty,
@@ -28,22 +28,24 @@ async function run(pty: Pty, argv: string[], input?: string) {
 		output += Buffer.from(chunk).toString();
 	});
 	reader.on('error', () => undefined);
-	const pid = spawnOnPty(pty, argv);
-	if (input !== undefined) {
-		await delay(300);
-		writeSync(pty.master, input);
-	}
+	try {
+		const pid = spawnOnPty(pty, argv);
+		if (input !== undefined) {
+			await delay(300);
+			writeSync(pty.master, input);
+		}
 
-	let status: number | undefined;
-	for (let attempt = 0; attempt < 100 && status === undefined; attempt++) {
-		await delay(50);
-		status = exitStatus(pid);
+		const status = await untilValue(
+			() => exitStatus(pid),
+			value => value !== undefined,
+			{what: 'the program to exit', frame: () => output, intervalMs: 50},
+		);
+		await delay(100);
+		return {output, status};
+	} finally {
+		reader.destroy();
+		closeSync(pty.slave);
 	}
-
-	await delay(100);
-	reader.destroy();
-	closeSync(pty.slave);
-	return {output, status};
 }
 
 test('a pty carries the pixel size it was opened with, and a resize', () => {
@@ -216,14 +218,17 @@ test('a hangup reaches every process of the program, an interactive shell in a j
 		size,
 		() => undefined,
 	);
-	for (let attempt = 0; attempt < 100 && loops() === ''; attempt++)
-		await delay(50);
-	expect(loops()).not.toBe('');
+	await until(() => loops() !== '', {
+		what: 'the loop to start',
+		intervalMs: 50,
+	});
 	program.kill('SIGHUP');
 	await program.exited;
-	for (let attempt = 0; attempt < 40 && loops() !== ''; attempt++)
-		await delay(50);
-	expect(loops()).toBe('');
+	const left = await untilValue(loops, pids => pids === '', {
+		what: 'the loop to end',
+		intervalMs: 50,
+	});
+	expect(left).toBe('');
 	await program.close();
 });
 

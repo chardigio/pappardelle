@@ -15,6 +15,12 @@ from typing import Any, Optional
 # Ids name the call's file, so nothing that could leave the directory.
 CALL_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
+TOOL_IN_MESSAGE = re.compile(r"permission to use (\S+)")
+
+# Claude's calls that stay unfinished while the calls inside them open the
+# dialogs: a script and the wait for it.
+WRAPPERS = {"REPL", "Poll"}
+
 
 def pending_calls_dir(scratch: Path, workspace: str) -> Path:
     return scratch / "pending-calls" / workspace
@@ -38,6 +44,40 @@ def record_call(directory: Path, call: str, tool: str, tool_input: Any, cwd: Opt
 def finish_call(directory: Path, call: str) -> None:
     if CALL_ID.match(call):
         (directory / f"{call}.json").unlink(missing_ok=True)
+
+
+def pending_tools(directory: Path) -> dict[str, str]:
+    """The tool of each call that hasn't finished, by the call's id."""
+    tools = {}
+    for entry in directory.glob("[!.]*.json"):
+        try:
+            tools[entry.stem] = json.loads(entry.read_text())["tool"]
+        except FileNotFoundError:
+            # Finished since the listing.
+            continue
+    return tools
+
+
+def prompting_tool(
+    message: Optional[str], directory: Optional[Path], transcript: Optional[Path] = None
+) -> Optional[str]:
+    """The tool a Claude permission_prompt notification is for, or None when
+    that can't be told.
+
+    Claude sends one for every dialog, AskUserQuestion's too, and since 2.1.331
+    its message names no tool. The dialog's call is among the unfinished ones,
+    so the tool is known when they are all calls to the same one.
+    """
+    named = TOOL_IN_MESSAGE.search(message or "")
+    if named:
+        return named.group(1).rstrip(".")
+    pending = pending_tools(directory) if directory else {}
+    if transcript and len(set(pending.values())) > 1:
+        # A declined call fires no event, but its result is in the transcript.
+        results = transcript.read_text(errors="replace")
+        pending = {call: tool for call, tool in pending.items() if f'"tool_use_id":"{call}"' not in results}
+    tools = set(pending.values()) - WRAPPERS
+    return tools.pop() if len(tools) == 1 else None
 
 
 def clear_calls(directory: Path) -> None:

@@ -1,25 +1,22 @@
 // Per-space companion widths in a relayout, on an isolated tmux server.
-import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import fs from 'node:fs';
 import path from 'node:path';
 import {expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	dropDraggedWidths,
 	rebuildLayout,
 	reconcilePaneLayout,
 	setSpaceCompanionDragHandler,
 	setSpaceCompanionWidth,
-	type AsyncTmuxRunner,
 	tmuxViewer,
 } from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {answering} from '../test/helpers/process-outcome.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 
 const exec = promisify(execFile);
 
@@ -32,15 +29,9 @@ const paneWidth = async (
 tmuxTest(
 	'a space width applies while set, takes drags for its own space, and leaves the global drag override alone',
 	async () => {
-		const dir = fs.mkdtempSync(`${tmpdir()}/psw-`);
+		const dir = tempDir('psw-');
 		const socket = path.join(dir, 's');
-		const tmuxRun: AsyncTmuxRunner = async args =>
-			tmuxResult(
-				await runProcess('tmux', ['-S', socket, ...args], {
-					env: {...process.env, TMUX: ''},
-					timeoutMs: 5000,
-				}),
-			);
+		const tmuxRun = tmuxRunnerOn(socket);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
 		const {spaces} = await testTmuxState();
@@ -49,8 +40,6 @@ tmuxTest(
 			try {
 				await exec('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
-
-			fs.rmSync(dir, {recursive: true, force: true});
 		});
 
 		await run([

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {PappardelleConfig} from './config.ts';
+import {configErrorText} from './config-errors.ts';
 import {fileConfigSource, openConfig} from './config-repository.ts';
 import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {
@@ -122,7 +123,9 @@ agent_profiles:
 	expect(result.kind).toBe('config-invalid');
 	expect(
 		result.kind === 'config-invalid' &&
-			result.errors.some(error => error.includes('agent_profiles.opus.model')),
+			result.errors.some(error =>
+				configErrorText(error).includes('agent_profiles.opus.model'),
+			),
 	).toBe(true);
 	expect(fs.existsSync(marker)).toBe(false);
 });
