@@ -43,6 +43,7 @@ import {
 	type PappardelleConfig,
 	type ResolvedAgentProfile,
 } from './config.ts';
+import type {ConfigError} from './config-errors.ts';
 import {
 	bindResumeArgs,
 	isAgyCommand,
@@ -58,6 +59,7 @@ import {createLogger} from './logger.ts';
 import type {PaneLaunchFiles} from './resume-launch.ts';
 import {restoreScript} from './resume-panes.ts';
 import {readStations} from './space-parents-sqlite.ts';
+import {agentHome, profileSideCommand} from './side-command.ts';
 import {spaceRole} from './space-role.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
 import type {StateDaos} from './state-daos.ts';
@@ -133,7 +135,7 @@ export type SpaceLaunch =
 			companionCommand: string;
 	  }
 	| {kind: 'last-run-unreadable'; companionCommand: string}
-	| {kind: 'held-back'; errors: readonly string[]};
+	| {kind: 'held-back'; errors: readonly ConfigError[]};
 
 /** What the stores remember of a space's launches. */
 export type StoredLaunch = {
@@ -260,9 +262,9 @@ export function launchArgv(
  * The model/effort/mode flags sit before `--name` and the resume args, so a
  * subcommand like codex's `resume` still comes after every flag. Flag order
  * (`--dangerously-skip-permissions`, args, model, effort, mode, `--name`) and the
- * agent composition rule are mirrored by start-agent-session.sh and the
- * open-*-agent.sh launchers; keep them in sync so a session created by the TUI
- * and one created by idow are indistinguishable.
+ * agent composition rule are mirrored by scripts/launch-command.sh; keep them in
+ * sync so a session created by the TUI and one created by idow are
+ * indistinguishable.
  */
 export function buildAgentResumeCommand(
 	sessionName: string,
@@ -402,6 +404,13 @@ function settingsObject(
 	return parsed as Record<string, unknown>;
 }
 
+function agySettingsPath(home: string): string {
+	return (
+		process.env['PAPPARDELLE_AGY_SETTINGS_PATH'] ??
+		join(home, '.gemini', 'antigravity-cli', 'settings.json')
+	);
+}
+
 /**
  * Pre-trust a directory for Antigravity CLI (agy) by adding it to
  * `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`.
@@ -409,26 +418,22 @@ function settingsObject(
  */
 export async function pretrustDirectoryForAgy(
 	worktreePath: string,
-	settingsPath?: string,
+	settingsPath = agySettingsPath(homedir()),
 ): Promise<void> {
-	const resolvedSettingsPath =
-		settingsPath ??
-		process.env['PAPPARDELLE_AGY_SETTINGS_PATH'] ??
-		join(homedir(), '.gemini', 'antigravity-cli', 'settings.json');
 	await oneAtATime(async () => {
 		try {
-			let targetPath = resolvedSettingsPath;
+			let targetPath = settingsPath;
 			let fileMode = 0o600;
 			let raw: string | undefined;
 			try {
-				targetPath = await realpath(resolvedSettingsPath);
+				targetPath = await realpath(settingsPath);
 				const {mode} = await stat(targetPath);
 				fileMode = mode % 0o1000;
 				raw = await Bun.file(targetPath).text();
 			} catch (err) {
 				if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
 					log.warn(
-						`Failed to read agy settings (${resolvedSettingsPath})`,
+						`Failed to read agy settings (${settingsPath})`,
 						err instanceof Error ? err : undefined,
 					);
 					return;
@@ -694,7 +699,13 @@ export async function prepareAgentLaunch(
 	if (profile.isClaude) {
 		await pretrustDirectoryForClaude(cwd);
 	} else if (isAgyCommand(profile.command)) {
-		await pretrustDirectoryForAgy(cwd);
+		const agyEnv = profileSideCommand(profile)?.env ?? {};
+		// A variable other than HOME is the pane's shell's to expand.
+		if (!agyEnv['HOME']?.includes('$'))
+			await pretrustDirectoryForAgy(
+				cwd,
+				agySettingsPath(agentHome(agyEnv, cwd)),
+			);
 	}
 
 	if (launch?.rules) {

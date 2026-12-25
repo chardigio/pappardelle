@@ -336,9 +336,9 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				args: [
 					'space',
 					'get',
-					...(space === undefined ? [] : [space]),
 					'--json',
-					...(field === undefined ? [] : [`--field=${field}`]),
+					...flags({field}),
+					...(space === undefined ? [] : ['--', space]),
 				],
 			};
 		},

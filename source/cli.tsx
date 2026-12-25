@@ -195,7 +195,7 @@ async function resolveCliSpaceKey(
 	);
 	if (resolved.kind === 'key') return resolved.key;
 	throw new CliExit(
-		`${rawKey} needs team_prefix from .pappardelle.yml, which is invalid:\n${formatConfigErrors(resolved.errors)}`,
+		`${rawKey} needs team_prefix from the config, which is invalid:\n${formatConfigErrors(resolved.errors)}`,
 		1,
 	);
 }

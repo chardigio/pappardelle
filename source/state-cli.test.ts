@@ -1,8 +1,10 @@
 import {test, expect} from 'bun:test';
 import {Database} from 'bun:sqlite';
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import {isAlive, stopPids} from '../test/helpers/processes.ts';
 import {testState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -608,6 +610,118 @@ test("resume-agent-profile fails on a store it can't read rather than report no 
 	expect(result.status).toBe(3);
 	expect(result.stdout).toBe('');
 });
+
+/** Runs `tracker-issue` with a stub `command` as the only tracker CLI. */
+function trackerIssue(
+	provider: string,
+	key: string,
+	stub?: {command: string; script: string},
+) {
+	const home = tempDir('papp-state-cli-');
+	const bin = path.join(home, 'bin');
+	fs.mkdirSync(bin);
+	if (stub)
+		fs.writeFileSync(
+			path.join(bin, stub.command),
+			`#!/bin/sh\n${stub.script}\n`,
+			{mode: 0o755},
+		);
+	return pappardelleState(
+		['tracker-issue', '--provider', provider, '--', key],
+		home,
+		{
+			PATH: [bin, '/usr/bin', '/bin'].join(':'),
+			PAPPARDELLE_BUN: process.execPath,
+		},
+	);
+}
+
+test("tracker-issue asks each tracker's CLI for the issue and prints its answer", () => {
+	const args = 'for arg in "$@"; do echo "$arg"; done';
+	const asked = (provider: string, command: string, key: string) => {
+		const result = trackerIssue(provider, key, {command, script: args});
+		expect(result.status, `stderr: ${result.stderr}`).toBe(0);
+		return result.stdout.trim().split('\n');
+	};
+
+	expect(asked('linear', 'linctl', 'STA-1')).toStrictEqual([
+		'issue',
+		'get',
+		'STA-1',
+		'--json',
+	]);
+	// acli's default fields leave out the project idow picks the profile by.
+	expect(asked('jira', 'acli', 'KAN-9')).toStrictEqual([
+		'jira',
+		'workitem',
+		'view',
+		'KAN-9',
+		'--fields',
+		'*all',
+		'--json',
+	]);
+	expect(asked('beads', 'bd', '-eird-xyz')).toStrictEqual([
+		'show',
+		'--id=-eird-xyz',
+		'--json',
+	]);
+});
+
+test('tracker-issue says why it has no issue', () => {
+	const refused = trackerIssue('beads', 'pap-1', {
+		command: 'bd',
+		script: 'echo "database is locked" >&2; echo "{}"; exit 4',
+	});
+	expect(refused.status).toBe(1);
+	expect(refused.stdout).toBe('');
+	expect(refused.stderr).toMatch(/database is locked/);
+
+	const missing = trackerIssue('linear', 'STA-1');
+	expect(missing.status).toBe(1);
+	expect(missing.stderr).toMatch(/not found.*linctl/);
+});
+
+// idow is cancelled by a signal to its process group, which the tracker CLI
+// is not in.
+test('tracker-issue takes a hung CLI along when it is signalled', async () => {
+	const home = tempDir('papp-state-cli-');
+	const pidFile = path.join(home, 'pids');
+	fs.writeFileSync(
+		path.join(home, 'bd'),
+		`#!/bin/sh
+sleep 300 &
+echo "$$ $!" > '${pidFile}.new'
+mv '${pidFile}.new' '${pidFile}'
+wait
+`,
+		{mode: 0o755},
+	);
+	const child = spawn(
+		process.execPath,
+		[stateCli, 'tracker-issue', '--provider', 'beads', '--', 'pap-1'],
+		{
+			env: {
+				...process.env,
+				HOME: home,
+				PATH: [home, process.env['PATH']].join(path.delimiter),
+			},
+			stdio: 'ignore',
+		},
+	);
+	teardown(() => child.kill('SIGKILL'));
+	const exited = once(child, 'exit');
+	await until(() => fs.existsSync(pidFile), {
+		what: 'the hung bd',
+		timeoutMs: 20_000,
+	});
+	const pids = fs.readFileSync(pidFile, 'utf8').trim().split(' ').map(Number);
+	teardown(async () => stopPids(pids, 0));
+	child.kill('SIGTERM');
+	expect(await exited).toStrictEqual([null, 'SIGTERM']);
+	await until(() => !pids.some(pid => isAlive(pid)), {
+		what: 'the hung bd to end',
+	});
+}, 30_000);
 
 test("prepare-space --fresh forgets the agent profile the key's earlier issue ran", async () => {
 	const home = tempDir('papp-state-cli-');

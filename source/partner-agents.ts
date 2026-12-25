@@ -24,6 +24,7 @@ import {
 	type ConfigChecks,
 	type References,
 } from './config-checks.ts';
+import {configError, type ConfigError} from './config-errors.ts';
 import {expandHome} from './expand-home.ts';
 import {isRecord} from './is-record.ts';
 import {pathExists} from './path-exists.ts';
@@ -151,18 +152,21 @@ export function validatePartnerAgents(
 	value: unknown,
 	references: References,
 	checks: ConfigChecks,
-): string[] {
+): ConfigError[] {
 	if (value === undefined) return [];
-	if (!isRecord(value)) return ['agents: must be an object'];
-	const errors: string[] = [];
+	if (!isRecord(value)) return [configError(['agents'], 'must be an object')];
+	const errors: ConfigError[] = [];
 	for (const [name, raw] of Object.entries(value)) {
-		const prefix = `agents.${name}`;
+		const prefix = ['agents', name];
 		if (!isPartnerAgentName(name))
 			errors.push(
-				`${prefix}: name must be lowercase letters, digits, - or _, start with a letter, and not be "main"`,
+				configError(
+					prefix,
+					'name must be lowercase letters, digits, - or _, start with a letter, and not be "main"',
+				),
 			);
 		if (!isRecord(raw)) {
-			errors.push(`${prefix}: must be an object`);
+			errors.push(configError(prefix, 'must be an object'));
 			continue;
 		}
 
@@ -174,20 +178,25 @@ export function validatePartnerAgents(
 			'instructions_file',
 		] as const) {
 			if (raw[field] !== undefined && typeof raw[field] !== 'string')
-				errors.push(`${prefix}.${field}: must be a string`);
+				errors.push(configError([...prefix, field], 'must be a string'));
 		}
 
 		// It goes into the partner's MCP instructions, which Claude Code cuts
 		// off past about 3 KB.
 		const {description} = raw;
 		if (typeof description === 'string' && /[\r\n]/.test(description.trim()))
-			errors.push(`${prefix}.description: must be a single line`);
+			errors.push(
+				configError([...prefix, 'description'], 'must be a single line'),
+			);
 		else if (
 			typeof description === 'string' &&
 			description.trim().length > MAX_DESCRIPTION_LENGTH
 		)
 			errors.push(
-				`${prefix}.description: must be at most ${MAX_DESCRIPTION_LENGTH} characters`,
+				configError(
+					[...prefix, 'description'],
+					`must be at most ${MAX_DESCRIPTION_LENGTH} characters`,
+				),
 			);
 
 		const profile = raw['agent_profile'];
@@ -197,26 +206,39 @@ export function validatePartnerAgents(
 			!references.agentProfiles.has(profile)
 		)
 			errors.push(
-				`${prefix}.agent_profile: agent profile "${profile}" not found in agent_profiles`,
+				configError(
+					[...prefix, 'agent_profile'],
+					`agent profile "${profile}" not found in agent_profiles`,
+				),
 			);
 
 		const init = raw['initialization_command'];
 		if (typeof init === 'string' && /[\r\n]/.test(init.trimEnd()))
-			errors.push(`${prefix}.initialization_command: must be a single line`);
+			errors.push(
+				configError(
+					[...prefix, 'initialization_command'],
+					'must be a single line',
+				),
+			);
 
 		const instructions = raw['instructions_file'];
 		if (
 			typeof instructions === 'string' &&
 			(!instructions.trim() || /[\r\n]/.test(instructions.trim()))
 		)
-			errors.push(`${prefix}.instructions_file: must be a path on one line`);
+			errors.push(
+				configError(
+					[...prefix, 'instructions_file'],
+					'must be a path on one line',
+				),
+			);
 
 		errors.push(...validateAutomations(raw['automations'], prefix));
 
 		const {attach} = raw;
 		if (attach === undefined) continue;
 		if (!isRecord(attach)) {
-			errors.push(`${prefix}.attach: must be an object`);
+			errors.push(configError([...prefix, 'attach'], 'must be an object'));
 			continue;
 		}
 
@@ -225,13 +247,25 @@ export function validatePartnerAgents(
 				!isNonEmptyString(attach[field]) &&
 				!mayBeElsewhere(attach[field], checks)
 			)
-				errors.push(`${prefix}.attach.${field}: required non-empty string`);
+				errors.push(
+					configError(
+						[...prefix, 'attach', field],
+						'required non-empty string',
+					),
+				);
 		}
 
 		if (attach['tmux'] !== undefined && !isNonEmptyString(attach['tmux']))
-			errors.push(`${prefix}.attach.tmux: must be a non-empty string`);
+			errors.push(
+				configError(
+					[...prefix, 'attach', 'tmux'],
+					'must be a non-empty string',
+				),
+			);
 		if (attach['resize'] !== undefined && typeof attach['resize'] !== 'boolean')
-			errors.push(`${prefix}.attach.resize: must be a boolean`);
+			errors.push(
+				configError([...prefix, 'attach', 'resize'], 'must be a boolean'),
+			);
 
 		// Pappardelle launches nothing for an attach agent, so a launch prompt
 		// would silently do nothing. An agent_profile stays: the program that
@@ -241,7 +275,9 @@ export function validatePartnerAgents(
 			'instructions_file',
 		] as const) {
 			if (raw[field] !== undefined)
-				errors.push(`${prefix}: ${field} does not apply to an attach agent`);
+				errors.push(
+					configError([...prefix, field], 'does not apply to an attach agent'),
+				);
 		}
 	}
 

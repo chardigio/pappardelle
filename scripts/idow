@@ -154,17 +154,52 @@ PROJECT_CONFIG_PATH=$(resolve_repo_config .pappardelle.yml)
 # getDefaultHomeConfigDir() in source/config.ts, which is what the TUI reads.
 HOME_CONFIG_PATH="$HOME/.pappardelle/.pappardelle.yml"
 
-# Source $REPO_ROOT/.envrc if present so per-repo env vars (e.g. a non-default
-# LINCTL_API_KEY for a separate Linear workspace) reach downstream tools like
-# linctl. Mirrors what direnv does, but works even when pappardelle was
-# launched from a shell or long-running tmux server that didn't have direnv
-# hooked. Plain `export FOO=bar` only; the direnv stdlib is not supported.
-if [[ -f "$REPO_ROOT/.envrc" ]]; then
+# shellcheck source=scripts/state-cli.sh
+source "$SCRIPT_DIR/state-cli.sh"
+
+# The PAPPARDELLE_* settings of the checkout's .envrc and the main checkout's,
+# as every pappardelle command reads them, so the space is recorded in the
+# database the commands read. What is already set wins.
+if [[ -f "$REPO_ROOT/.envrc" || -f "$MAIN_REPO_ROOT/.envrc" ]]; then
+    ENVRC_SETTINGS=$(pappardelle_state envrc --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT") || exit 1
+    eval "$ENVRC_SETTINGS"
+fi
+ENVRC_KEPT=()
+while IFS= read -r ENVRC_NAME; do
+    ENVRC_KEPT+=("$ENVRC_NAME=${!ENVRC_NAME}")
+done < <(compgen -e PAPPARDELLE_)
+
+# Then source both, so per-repo env vars (e.g. a non-default LINCTL_API_KEY for
+# a separate Linear workspace) reach downstream tools like linctl. Mirrors what
+# direnv does, but works even when pappardelle was launched from a shell or
+# long-running tmux server that didn't have direnv hooked. The direnv stdlib is
+# not supported. The checkout's comes last, so that it wins.
+ENVRC_DIRS=("$REPO_ROOT")
+if [[ ! "$MAIN_REPO_ROOT" -ef "$REPO_ROOT" ]]; then
+    ENVRC_DIRS=("$MAIN_REPO_ROOT" "$REPO_ROOT")
+fi
+ENVRC_ROOTS=("$REPO_ROOT" "$MAIN_REPO_ROOT")
+for ENVRC_DIR in "${ENVRC_DIRS[@]}"; do
+    [[ -f "$ENVRC_DIR/.envrc" ]] || continue
+    pushd "$ENVRC_DIR" >/dev/null
     set +e
     # shellcheck source=/dev/null
-    source "$REPO_ROOT/.envrc"
+    source ./.envrc
     set -e
-fi
+    popd >/dev/null
+done
+REPO_ROOT="${ENVRC_ROOTS[0]}"
+MAIN_REPO_ROOT="${ENVRC_ROOTS[1]}"
+
+# Sourcing changes no setting. One it adds, from a file the .envrc sources say, is
+# one the commands never read.
+while IFS= read -r ENVRC_NAME; do
+    if [[ " ${ENVRC_KEPT[*]%%=*} " != *" $ENVRC_NAME "* ]]; then
+        print_warning "Ignored $ENVRC_NAME, which the .envrc does not set on an export line of its own, as NAME=value"
+        unset "$ENVRC_NAME"
+    fi
+done < <(compgen -e PAPPARDELLE_)
+export "${ENVRC_KEPT[@]}"
 
 # Check for yq (YAML processor)
 if ! command -v yq &> /dev/null; then
@@ -188,7 +223,7 @@ resume_agent_profile() {
     if [[ "$IS_NEW_ISSUE" == true ]]; then
         this_open+=(--created-issue)
     fi
-    json=$(pappardelle_state resume-agent-profile --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT" --repo "$REPO_NAME" --profile "$1" "${this_open[@]}" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
+    json=$(pappardelle_state resume-agent-profile --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT" --repo "$REPO_NAME" --profile "$1" "${this_open[@]}" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
         error "Could not look up the agent profile $ISSUE_KEY last ran: $(cat "$STATE_CLI_ERRORS")"
     jq -e 'has("kind") and has("name")' <<< "$json" >/dev/null 2>&1 ||
         error "Could not read the agent profile $ISSUE_KEY last ran from: $json"
@@ -305,8 +340,6 @@ resolve_agent_launch_config() {
 # Source provider-agnostic helpers
 # shellcheck source=provider-helpers.sh
 source "$SCRIPT_DIR/provider-helpers.sh"
-# shellcheck source=scripts/state-cli.sh
-source "$SCRIPT_DIR/state-cli.sh"
 
 # space_get <flags...>: sets SPACE_GET to what `pappardelle space get` reports
 # for the issue's space. Returns 1 for a space Pappardelle has never recorded.
@@ -314,7 +347,7 @@ source "$SCRIPT_DIR/state-cli.sh"
 # taken for a space with no saved profile and launch the default agent.
 space_get() {
     local status=0
-    SPACE_GET=$(pappardelle_state space get --repo "$REPO_NAME" "$@" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") || status=$?
+    SPACE_GET=$(pappardelle_state space get --repo "$REPO_NAME" "$@" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") || status=$?
     case "$status" in
         0) ;;
         1) return 1 ;;
@@ -794,7 +827,8 @@ if [[ "$IS_NEW_ISSUE" == true ]]; then
 else
     # Fetch existing issue via provider
     print_step 3 "Fetching issue ($TRACKER_PROVIDER)..."
-    ISSUE_JSON=$(fetch_issue_json "$ISSUE_KEY" "$CONFIG_PATH") || error "Failed to fetch issue $ISSUE_KEY"
+    ISSUE_JSON=$(fetch_issue_json "$ISSUE_KEY" "$CONFIG_PATH" 2>"$STATE_CLI_ERRORS") ||
+        error "Failed to fetch issue $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
     TITLE=$(extract_issue_title "$ISSUE_JSON" "$CONFIG_PATH")
     DESCRIPTION=$(extract_issue_description "$ISSUE_JSON" "$CONFIG_PATH")
     ISSUE_URL=$(extract_issue_url "$ISSUE_JSON" "$CONFIG_PATH" "$ISSUE_KEY")
@@ -897,7 +931,7 @@ var_is_set() {
 
 # Step 5: Create or find worktree
 print_step 5 "Setting up git worktree..."
-WORKTREE_PATH=$(pappardelle_state worktree-path --repo "$REPO_NAME" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
+WORKTREE_PATH=$(pappardelle_state worktree-path --repo "$REPO_NAME" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
     error "Could not look up the worktree of $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
 FRESH_WORKSPACE=false
 
@@ -954,7 +988,7 @@ if [[ -n "$PARTNER_PARENT" ]]; then
 fi
 # The sessions are named and found through the stores, so a space they don't
 # know can't be started. There is nothing to undo yet.
-pappardelle_state prepare-space --repo "$REPO_NAME" "${STATE_ARGS[@]}" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" ||
+pappardelle_state prepare-space --repo "$REPO_NAME" "${STATE_ARGS[@]}" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" ||
     error "Could not record workspace $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
 
 if [[ "$WORKTREE_CREATED" == true ]]; then
@@ -1084,7 +1118,7 @@ AGENT_SESSION_ARGS+=(--backend "$BACKEND")
 # launch or start a second agent.
 agent_live() {
     local status=0
-    pappardelle_runtime agent-live --repo "$REPO_NAME" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" || status=$?
+    pappardelle_runtime agent-live --repo "$REPO_NAME" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" || status=$?
     case "$status" in
         0) return 0 ;;
         1) return 1 ;;
@@ -1136,7 +1170,7 @@ else
         AGENT_LAUNCH_ARGS+=(--claude)
     fi
     # The agent's hook records its session id under this agent profile.
-    pappardelle_state launch-agent "${AGENT_LAUNCH_ARGS[@]}" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" ||
+    pappardelle_state launch-agent "${AGENT_LAUNCH_ARGS[@]}" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" ||
         error "Could not record the agent profile of $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
 fi
 if [[ "$BACKEND" == tmux ]]; then
@@ -1194,15 +1228,13 @@ if [[ "$SKIP_PERMISSIONS" == "true" ]]; then
 fi
 LAUNCHER_ARGS+=("${AGENT_FLAG_ARGS[@]}")
 
-# In resume mode, start the agent without any prompt; otherwise use configured init command
 if [[ "$RESUME_MODE" == true ]]; then
-    AGENT_PROMPT=""
+    LAUNCHER_ARGS+=(--no-prompt)
     OPEN_DESCRIPTION="resume mode"
 elif [[ -n "$INIT_CMD" ]]; then
-    AGENT_PROMPT="$INIT_CMD $ISSUE_KEY"
+    LAUNCHER_ARGS+=(--init-cmd "$INIT_CMD")
     OPEN_DESCRIPTION="$INIT_CMD"
 else
-    AGENT_PROMPT="$ISSUE_KEY"
     OPEN_DESCRIPTION="issue key only"
 fi
 if [[ "$AGENT_ALREADY_RUNNING" == true ]]; then
@@ -1215,7 +1247,7 @@ if [[ "$TERMINAL_APP" == "Ghostty" ]]; then
     if [[ -n "$GHOSTTY_WINDOW_ID" ]]; then
         GHOSTTY_ARGS+=(--window-id "$GHOSTTY_WINDOW_ID")
     fi
-    if "$SCRIPT_DIR/open-ghostty-agent.sh" "${GHOSTTY_ARGS[@]}" --prompt "$AGENT_PROMPT"; then
+    if "$SCRIPT_DIR/open-ghostty-agent.sh" "${GHOSTTY_ARGS[@]}"; then
         OPENED_APP="Ghostty"
     else
         # Automation permission denied, a pre-1.3 Ghostty, or the AppleScript
@@ -1226,7 +1258,7 @@ if [[ "$TERMINAL_APP" == "Ghostty" ]]; then
 fi
 
 if [[ -z "$OPENED_APP" && ("$TERMINAL_APP" == "iTerm" || "$TERMINAL_APP" == "Ghostty") ]]; then
-    if "$SCRIPT_DIR/open-iterm-agent.sh" "${LAUNCHER_ARGS[@]}" --prompt "$AGENT_PROMPT"; then
+    if "$SCRIPT_DIR/open-iterm-agent.sh" "${LAUNCHER_ARGS[@]}"; then
         OPENED_APP="iTerm"
     fi
 fi
@@ -1239,7 +1271,7 @@ if [[ -z "$OPENED_APP" ]]; then
     if [[ "$TERMINAL_APP" != "iTerm" && "$TERMINAL_APP" != "Ghostty" ]]; then
         print_warning "Terminal '$TERMINAL_APP' is not driven directly; opening via the default terminal"
     fi
-    if "$SCRIPT_DIR/open-default-terminal-agent.sh" "${LAUNCHER_ARGS[@]}" --prompt "$AGENT_PROMPT"; then
+    if "$SCRIPT_DIR/open-default-terminal-agent.sh" "${LAUNCHER_ARGS[@]}"; then
         OPENED_APP="The default terminal"
     fi
 fi
