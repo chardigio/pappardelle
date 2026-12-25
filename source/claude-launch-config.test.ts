@@ -7,7 +7,7 @@ import {
 	sousChefLaunch,
 } from './config.ts';
 import {validateConfig} from './config-validation.ts';
-import {ConfigValidationError} from './config-errors.ts';
+import {configErrorText, ConfigValidationError} from './config-errors.ts';
 import {buildAgentResumeCommand} from './agent-launch.ts';
 import {DEFAULT_RESOLVED_AGENT_PROFILE} from './config.ts';
 
@@ -170,7 +170,9 @@ test('validateConfig rejects a non-string top-level model', () => {
 		validateConfig(config);
 	}, ConfigValidationError);
 	expect(
-		error!.errors.some(e => e.includes('claude.model: must be a string')),
+		error!.errors.some(e =>
+			configErrorText(e).includes('claude.model: must be a string'),
+		),
 	).toBe(true);
 });
 
@@ -182,7 +184,9 @@ test('validateConfig rejects a non-string top-level effort', () => {
 		validateConfig(config);
 	}, ConfigValidationError);
 	expect(
-		error!.errors.some(e => e.includes('claude.effort: must be a string')),
+		error!.errors.some(e =>
+			configErrorText(e).includes('claude.effort: must be a string'),
+		),
 	).toBe(true);
 });
 
@@ -199,12 +203,16 @@ test('validateConfig rejects a non-string per-profile model/effort', () => {
 	}, ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('profiles.backend.claude.model: must be a string'),
+			configErrorText(e).includes(
+				'profiles.backend.claude.model: must be a string',
+			),
 		),
 	).toBe(true);
 	expect(
 		error!.errors.some(e =>
-			e.includes('profiles.backend.claude.effort: must be a string'),
+			configErrorText(e).includes(
+				'profiles.backend.claude.effort: must be a string',
+			),
 		),
 	).toBe(true);
 });
@@ -448,12 +456,14 @@ test('validateConfig rejects extra_args that is not a list of strings', () => {
 	}, ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('claude.extra_args: must be a list of strings'),
+			configErrorText(e).includes(
+				'claude.extra_args: must be a list of strings',
+			),
 		),
 	).toBe(true);
 	expect(
 		error!.errors.some(e =>
-			e.includes(
+			configErrorText(e).includes(
 				'profiles.backend.claude.extra_args: must be a list of strings',
 			),
 		),

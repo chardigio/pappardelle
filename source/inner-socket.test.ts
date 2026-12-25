@@ -6,17 +6,17 @@
 // TypeScript layer builds. Specifically: every inner-session call site must
 // route through a single helper so a future caller that forgets the `-L` flag
 // fails CI rather than silently regressing nested-tmux behavior.
-import {spawnSync} from 'node:child_process';
 import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {test, expect, beforeAll, afterAll} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {test, expect, beforeAll} from 'bun:test';
+import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {
 	testCheckout,
 	testTmuxState,
 	type TestTmuxState,
 } from '../test/helpers/state.ts';
+import {fileTeardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {buildShellLaunchArgs, launchArgv} from './agent-launch.ts';
 import {
@@ -39,13 +39,10 @@ import {INNER_SOCKET} from './state-env.ts';
 
 // Reaping a space's sessions also removes its status snapshots, which the
 // stores place.
-const stateTeardowns: Array<() => unknown> = [];
+const cleanup = fileTeardown();
 let state: TestTmuxState;
 beforeAll(async () => {
-	state = await testTmuxState({cleanup: fn => stateTeardowns.push(fn)});
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
+	state = await testTmuxState({cleanup});
 });
 
 /** These spaces and main, protected under the names idow gives them. */
@@ -288,8 +285,7 @@ tmuxTest(
 	() => {
 		// -S rather than -L: a named socket lands in /tmp/tmux-<uid>, outside TMPDIR.
 		const socket = join(tempDir('pappardelle-exact-'), 's');
-		const tmux = (...args: string[]) =>
-			spawnSync('tmux', ['-S', socket, ...args], {encoding: 'utf-8'});
+		const tmux = tmuxOn(socket);
 		try {
 			expect(tmux('new-session', '-d', '-s', 'agent-repo-STA-12').status).toBe(
 				0,

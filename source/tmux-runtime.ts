@@ -289,7 +289,7 @@ function captureFailure(result: Awaited<ReturnType<SendTmuxRunner>>): Capture {
 
 /**
  * How long a send may hold the lock. A send waits on the agent's screen for
- * about 20 s at most, so one held past this was left by a sender that died.
+ * under 25 s, so one held past this was left by a sender that died.
  */
 export const TMUX_SEND_LEASE_MS = 30_000;
 

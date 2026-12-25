@@ -70,6 +70,17 @@ test('a prompt taller than the screen is cut off, with no tool and only the end 
 	]);
 });
 
+test("a prompt with its whole command off the screen is cut off, though Claude doesn't say so", () => {
+	const capture = agentScreenFixture('claude-permission-cut-off').split('\n');
+	const warning = capture.findIndex(line => line.includes('Dangerous rm'));
+	const {permission} = parseAgentScreen(
+		capture.slice(warning).join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(permission).toMatchObject({tool: '', command: '', cutOff: true});
+});
+
 test('an Edit prompt gives the file and the diff', () => {
 	const {permission} = screen('claude-permission-edit');
 	expect(permission?.tool).toBe('Edit file');
@@ -250,6 +261,19 @@ test("a command typed in Claude's shell mode is a draft that starts with !", () 
 	expect(screen('claude-shell-empty-history').composer).toBe('');
 });
 
+// As Claude 2.1.357 drew them at 38 and 40 columns.
+test("Claude's input box is found under a rule a long session name nearly fills", () => {
+	for (const rule of [
+		'─────── payments-platforms-sous-chef ─',
+		' repo-sous-chef-with-a-rather-long-na… ─',
+	]) {
+		const narrow = [rule, '❯ hello', '─'.repeat(rule.length)].join('\n');
+		expect(parseAgentScreen(narrow, NOW, {styled: true}).composer, rule).toBe(
+			'hello',
+		);
+	}
+});
+
 test("a message echoed into Claude's transcript is not taken for Codex's composer", () => {
 	const echo =
 		'\u001B[2m\u001B[37m›\u001B[0m \u001B[2m\u001B[37mMessage from @sous-chef\u001B[3m: keep going\u001B[0m';
@@ -262,6 +286,119 @@ test("a message echoed into Claude's transcript is not taken for Codex's compose
 		true,
 	);
 	expect(lines.some(line => line.includes("what's in calc.py"))).toBe(false);
+});
+
+test("Codex's input box is found beside its Command Center, unless that has the keyboard", () => {
+	expect(screen('codex-179-sidebar').composer).toBe('');
+	expect(screen('codex-179-sidebar-draft').composer).toBe('half typed draft');
+	expect(screen('codex-179-sidebar-list').composer).toBeNull();
+});
+
+// pappardelle-r10m.1: a send to a thread at /rename became the thread's name.
+test('a Codex dialog or panel that has the keyboard is not its input box', () => {
+	for (const name of [
+		'codex-179-rename',
+		'codex-179-hooks',
+		'codex-179-experimental',
+		'codex-179-title',
+		'codex-179-keymap',
+		'codex-179-plugins',
+		'codex-179-diff',
+		'codex-179-side',
+		'codex-179-history-search',
+	]) {
+		expect(screen(name).composer, name).toBeNull();
+		// Only its style tells the box a side panel dimmed from one in use.
+		if (name === 'codex-179-diff' || name === 'codex-179-side') continue;
+		expect(
+			parseAgentScreen(
+				stripVTControlCharacters(agentScreenFixture(name)),
+				NOW,
+				{styled: false},
+			).composer,
+			`${name} without styles`,
+		).toBeNull();
+	}
+});
+
+test("a Codex draft is read over all its lines, without the box's scroll arrows", () => {
+	expect(screen('codex-179-draft-wrapped').composer).toBe(
+		'a draft that is long enough to\nwrap in a narrow pane at least\nonce or twice over',
+	);
+	expect(screen('codex-179-draft-rule').composer).toBe(
+		'row 1\nrow 2\nrow 3\n────────────\nrow 4\nrow 5\nrow 6',
+	);
+	expect(screen('codex-179-draft-scrolled').composer).toBe(
+		Array.from({length: 24}, (_, index) => `line ${index + 16}`).join('\n'),
+	);
+	const blank = agentScreenFixture('codex-179-draft-scrolled').replaceAll(
+		/line \d+/g,
+		'',
+	);
+	expect(draftIn(parseAgentScreen(blank, NOW, {styled: true}))).not.toBeNull();
+	// Codex 0.170 drew no rules around its box.
+	expect(
+		parseAgentScreen(
+			agentScreenFixture('codex-draft').replace(
+				'I have not sent yet',
+				'I have not\n  sent yet ↑',
+			),
+			NOW,
+			{styled: true},
+		).composer,
+	).toBe('a draft I have not\nsent yet ↑');
+});
+
+test("a thread's title in the Command Center does not hide Codex's input box", () => {
+	const capture = agentScreenFixture('codex-179-sidebar-draft');
+	for (const title of ['⚠️日', 'a │ b']) {
+		const beside = capture
+			.split('\n')
+			.map(line =>
+				line.includes('half typed draft') || line.includes('────')
+					? line.replace(' '.repeat(Bun.stringWidth(title)), title)
+					: line,
+			)
+			.join('\n');
+		expect(parseAgentScreen(beside, NOW, {styled: true}).composer, title).toBe(
+			'half typed draft',
+		);
+	}
+});
+
+test("a transcript that shows Codex's Command Center hint does not hide its input box", () => {
+	const capture = agentScreenFixture('codex-179-draft-wrapped');
+	expect(
+		parseAgentScreen(`  ^x a focus Command Center │\n${capture}`, NOW, {
+			styled: true,
+		}).composer,
+	).toBe(screen('codex-179-draft-wrapped').composer);
+});
+
+test('a Claude draft that scrolls in its box, or comes from its history, is a draft', () => {
+	const rows = (from: number, to: number) =>
+		Array.from(
+			{length: to - from + 1},
+			(_, index) => `draft line ${from + index}`,
+		).join('\n');
+	const scrolled = agentScreenFixture('claude-357-draft-scrolled');
+	expect(screen('claude-357-draft-scrolled').composer).toBe(rows(11, 24));
+	expect(
+		parseAgentScreen(scrolled.replace('line 11', 'row ❯ 11'), NOW, {
+			styled: true,
+		}).composer,
+	).toBe(rows(11, 24).replace('line 11', 'row ❯ 11'));
+	expect(screen('claude-357-draft-scrolled-middle').composer).toBe(rows(6, 20));
+	expect(screen('claude-357-draft-history').composer).toBe('second message');
+	// Its text is off the screen, so a send must still not take it for empty.
+	expect(draftIn(screen('claude-357-draft-scrolled-blank'))).not.toBeNull();
+});
+
+test("Claude's placeholder is not a draft with the cursor drawn on its first letter", () => {
+	expect(screen('claude-357-queued-hint').composer).toBe('');
+	expect(screen('claude-357-draft-cursor-home').composer).toBe(
+		'typed over the hint',
+	);
 });
 
 test("a Codex dialog holds the keyboard, so there's no composer to read", () => {
@@ -1527,6 +1664,18 @@ test('OpenCode reads its boxed input: the grey placeholder and an empty box are 
 	expect(screen('opencode-draft').composer).toBe('half typed draft');
 	expect(draftIn(screen('opencode-draft'))).toBe('half typed draft');
 	expect(draftIn(screen('opencode-placeholder'))).toBe(null);
+	// Scrolled to blank rows, the draft is off the screen but still there.
+	expect(draftIn(screen('opencode-draft-scrolled-blank'))).toBe('…');
+	expect(screen('opencode-idle').shellMode).toBe(false);
+	expect(screen('opencode-shell')).toMatchObject({
+		composer: '',
+		shellMode: true,
+	});
+	// Under 44 columns the footer is the model's name alone.
+	expect(screen('opencode-narrow').composer).toBe('');
+	expect(screen('opencode-narrow-draft').composer).toBe('half typed draft');
+	// Its sidebar's rows read as a draft, which `--force` sends over.
+	expect(screen('opencode-sidebar').composer).not.toBeNull();
 });
 
 test("OpenCode's agent and model line and the user's past prompts are never read as its input", () => {
@@ -2230,4 +2379,216 @@ test("an agent's own `Ready to code?` in scrollback doesn't hide an older Claude
 		{styled: true},
 	);
 	expect(parsed.permission?.kind).toBe('plan_approval');
+});
+
+test('a menu in the transcript that reads like a permission prompt is not one', () => {
+	expect(screen('claude-357-reply-menu-draft')).toMatchObject({
+		permission: null,
+		composer: 'keep my draft',
+	});
+	expect(screen('claude-357-sent-menu')).toMatchObject({
+		permission: null,
+		composer: '',
+	});
+	expect(screen('claude-357-reply-menu-model-picker').permission).toBe(null);
+});
+
+test("a menu the chef is typing is not a permission prompt when a short pane ends at the input box's rule", () => {
+	expect(screen('claude-357-draft-menu-short').permission).toBe(null);
+});
+
+test('a menu in a scrolled draft is still a draft when a short pane cuts off the rule under the input box', () => {
+	expect(screen('claude-357-draft-menu-11')).toMatchObject({
+		permission: null,
+		composer: 'Do you want to keep it?\n1. Yes\n2. No',
+	});
+	expect(screen('claude-357-draft-menu-9')).toMatchObject({
+		permission: null,
+		composer: 'Do you want to keep it?\n1. Yes',
+	});
+	const withRule = [
+		'────────',
+		'❯ Ask:',
+		'  ────────',
+		'  Do you want to?',
+		'  1. Yes',
+	];
+	expect(
+		parseAgentScreen(withRule.join('\n'), NOW, {styled: true}).permission,
+	).toBe(null);
+});
+
+test('a prompt with its command off the top of a short pane is cut off, and the count of hidden rows is in no option', () => {
+	const labels = (name: string) =>
+		screen(name).permission?.options.map(({number, label}) => [number, label]);
+
+	expect(screen('claude-357-permission-box-hidden').permission).toMatchObject({
+		tool: '',
+		command: '',
+		cutOff: true,
+	});
+	expect(labels('claude-357-permission-box-hidden')).toStrictEqual([
+		[1, 'Yes'],
+	]);
+	expect(labels('claude-permission-write-long')?.at(-1)).toStrictEqual([
+		3,
+		'No',
+	]);
+});
+
+test('an option is read past the arrow Claude puts on it when a short pane leaves out the ones next to it', () => {
+	expect(screen('claude-357-permission-folded-above').permission).toMatchObject(
+		{
+			command: 'npm run lint',
+			cutOff: true,
+			options: [
+				{number: 3, kind: 'approve_always', selected: false},
+				{number: 4, label: 'No', kind: 'deny', selected: true},
+			],
+		},
+	);
+	expect(
+		screen('claude-357-permission-folded-below').permission?.options,
+	).toMatchObject([
+		{number: 1, label: 'Yes, amend note', selected: true},
+		{number: 2, kind: 'approve_always', selected: false},
+	]);
+});
+
+test("the don't-ask-again rule takes text while the cursor is on its row, down to a pane that draws the rule in a column of its own", () => {
+	for (const name of [
+		'claude-357-rule-row',
+		'claude-357-rule-row-24',
+		'claude-357-rule-row-empty-40',
+	])
+		expect(screen(name).permission?.textField, name).toBe('allow_rule');
+	expect(
+		screen('claude-357-rule-row-left').permission?.textField,
+	).toBeUndefined();
+});
+
+test('a menu in the transcript of Codex or OpenCode is not a permission prompt', () => {
+	const menu = ['  Would you like to continue?', '', '  1. Yes', '  2. No', ''];
+	const codex = [...menu, '› keep my draft', '', '  gpt-6 · ~/x'].join('\n');
+	expect(parseAgentScreen(codex, NOW, {styled: true})).toMatchObject({
+		permission: null,
+		composer: 'keep my draft',
+	});
+	const opencode = `${menu.join('\n')}\n${agentScreenFixture('opencode-idle')}`;
+	expect(parseAgentScreen(opencode, NOW, {styled: true})).toMatchObject({
+		permission: null,
+		composer: '',
+	});
+});
+
+test("a permission prompt over a named session's rule is read, down to a pane that leaves the rule a few dashes", () => {
+	for (const name of [
+		'claude-357-permission-named-26',
+		'claude-357-permission-named-24',
+	])
+		expect(screen(name).permission, name).toMatchObject({
+			tool: 'Bash command',
+			command: 'touch x.txt',
+			question: 'Do you want to proceed?',
+		});
+});
+
+test('a Codex approval worded unlike its command and patch prompts is still a permission', () => {
+	const {permission} = parseAgentScreen(
+		[
+			'• Working on it',
+			'',
+			'  Would you like to grant these permissions?',
+			'',
+			'› 1. Yes, just this once (y)',
+			'  2. No, and tell Codex what to do differently (esc)',
+			'',
+			'  Press enter to confirm or esc to cancel',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(permission).toMatchObject({
+		question: 'Would you like to grant these permissions?',
+		cutOff: false,
+	});
+});
+
+test('a Yes with a note after it approves only this call, and an open note is told apart from one the cursor left', () => {
+	const read = (name: string) => {
+		const {options, textField} = screen(name).permission!;
+		return {first: options[0], textField};
+	};
+
+	expect(read('claude-357-amend-yes-empty')).toMatchObject({
+		first: {
+			label: 'Yes, and tell Claude what to do next',
+			kind: 'approve_once',
+		},
+		textField: 'note',
+	});
+	expect(read('claude-357-amend-yes')).toMatchObject({
+		first: {label: 'Yes, amend note', kind: 'approve_once'},
+		textField: 'note',
+	});
+	expect(read('claude-357-amend-yes-left')).toMatchObject({
+		first: {label: 'Yes, amend note', kind: 'approve_once'},
+		textField: undefined,
+	});
+	expect(screen('claude-357-amend-no').permission).toMatchObject({
+		textField: 'note',
+		options: [{}, {}, {}, {label: 'No, use bun instead', kind: 'deny'}],
+	});
+});
+
+test('an empty note is read in a pane too narrow for the space or comma before it', () => {
+	for (const name of ['34', '23']) {
+		const {permission} = screen(`claude-357-amend-yes-empty-${name}`);
+		expect(permission?.textField, name).toBe('note');
+		expect(permission?.options[0]?.kind, name).toBe('approve_once');
+	}
+
+	expect(screen('claude-357-amend-no-empty-34').permission?.textField).toBe(
+		'note',
+	);
+});
+
+test('a note on a file prompt is read where a narrow pane wraps the file name', () => {
+	for (const name of [
+		'claude-357-amend-create-23',
+		'claude-357-amend-create-22',
+	]) {
+		const {permission} = screen(name);
+		expect(permission?.tool, name).toBe('Create file');
+		expect(permission?.textField, name).toBe('note');
+		expect(permission?.options[0], name).toMatchObject({
+			label: 'Yes, amend note',
+			kind: 'approve_once',
+		});
+	}
+});
+
+test("a row Claude words like a note is not one: Fetch's No takes a digit, and a plugin's Yes installs it", () => {
+	const onNo = agentScreenFixture('claude-357-permission-fetch')
+		.replace('❯', ' ')
+		.replace(/ {3}(?=\S*3\. )/, ' ❯ ');
+	const fetch = parseAgentScreen(onNo, NOW, {styled: true}).permission;
+	expect(fetch?.options[2]?.selected).toBe(true);
+	expect(fetch?.textField).toBeUndefined();
+
+	const plugin = parseAgentScreen(
+		[
+			'────────',
+			' Plugin recommendation',
+			'',
+			' Would you like to install it?',
+			' ❯ 1. Yes, install kotlin-lsp',
+			'   2. No',
+			'',
+			' Esc to cancel',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	).permission;
+	expect(plugin?.options[0]?.kind).toBe('approve_always');
 });

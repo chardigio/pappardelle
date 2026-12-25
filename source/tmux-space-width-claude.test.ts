@@ -1,23 +1,21 @@
 // With claude and companion widths configured, the claude width sizes the rail. Selecting a space with its own
 // companion width drops the claude width, so the rail must stay where it was.
-import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import fs from 'node:fs';
 import path from 'node:path';
 import {expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {testConfig} from '../test/helpers/config-fixtures.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	rebuildLayout,
 	reconcilePaneLayout,
 	setSpaceCompanionWidth,
-	type AsyncTmuxRunner,
 	tmuxViewer,
 } from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 
 const exec = promisify(execFile);
 
@@ -30,31 +28,21 @@ const paneWidth = async (
 tmuxTest(
 	'a space width keeps the rail that a configured claude width gave it',
 	async () => {
-		const dir = fs.mkdtempSync(`${tmpdir()}/psc-`);
+		const dir = tempDir('psc-');
 		const socket = path.join(dir, 's');
-		const tmuxRun: AsyncTmuxRunner = async args =>
-			tmuxResult(
-				await runProcess('tmux', ['-S', socket, ...args], {
-					env: {...process.env, TMUX: ''},
-					timeoutMs: 5000,
-				}),
-			);
+		const tmuxRun = tmuxRunnerOn(socket);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
 		const {spaces} = await testTmuxState({
-			config: {
-				version: 1,
-				profiles: {},
+			config: testConfig({
 				layout: {claude_width: 90, companion_width: 50},
-			},
+			}),
 		});
 		const viewer = tmuxViewer(spaces);
 		teardown(async () => {
 			try {
 				await exec('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
-
-			fs.rmSync(dir, {recursive: true, force: true});
 		});
 
 		await run([

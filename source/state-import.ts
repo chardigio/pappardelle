@@ -2,7 +2,7 @@
 // database held all of it: once for all of them, but for the automations
 // child's records. This is the only module that knows those files.
 
-import {type FileHandle, open, readdir, rm, writeFile} from 'node:fs/promises';
+import {type FileHandle, open, readdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {SqliteAgentSessionsDao} from './agent-sessions-sqlite.ts';
 import type {ScriptGroup} from './automation-records.ts';
@@ -84,7 +84,6 @@ export async function importJsonState(
 		return [...done, ...legacy.dropped];
 	});
 	if (!ownsFiles) return;
-	await recordFlagForOlderMonitors(state.path, stateDir);
 	await deleteImported([...files, ...(await obsoleteFiles(stateDir))]);
 }
 
@@ -189,8 +188,9 @@ async function legacyFiles(
 
 /**
  * What no store imports: hook status and its pending-files scratch, the
- * pr-link stamp's file, and the snapshot files status monitors wrote before
- * the status daemon held them. A pane's lease beside them is still in use.
+ * pr-link stamp's file, the flag that told hooks and status monitors the
+ * SQLite state was on, and the snapshot files monitors wrote before the status
+ * daemon held them. A pane's lease beside them is still in use.
  */
 async function obsoleteFiles(stateDir: string): Promise<string[]> {
 	const statusDir = path.join(stateDir, 'program-status');
@@ -204,7 +204,7 @@ async function obsoleteFiles(stateDir: string): Promise<string[]> {
 		}),
 	);
 	return [
-		...['claude-status', 'pr-link.stamp'].map(name =>
+		...['claude-status', 'pr-link.stamp', 'state-flag.json'].map(name =>
 			path.join(stateDir, name),
 		),
 		...snapshots.flat(),
@@ -527,29 +527,6 @@ async function readWithSignature(file: string): Promise<LegacyRead> {
 		return {kind: 'unreadable', error};
 	} finally {
 		await handle.close();
-	}
-}
-
-/**
- * An agent pane's status monitor lives as long as the pane, and one started
- * by an older build sends its snapshots to the daemon only while this file
- * says the flag is on. Without it, such a pane would show no program status
- * until its agent relaunches.
- */
-async function recordFlagForOlderMonitors(
-	dbPath: string,
-	stateDir: string,
-): Promise<void> {
-	try {
-		await writeFile(
-			path.join(stateDir, 'state-flag.json'),
-			`${JSON.stringify({sqliteState: true, db: dbPath})}\n`,
-		);
-	} catch (error) {
-		log.warn(
-			'Could not tell status monitors from an older build to use the status daemon',
-			error instanceof Error ? error : undefined,
-		);
 	}
 }
 

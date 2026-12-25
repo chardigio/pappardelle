@@ -1,9 +1,10 @@
 import {test, expect} from 'bun:test';
 import type {FSWatcher} from 'node:fs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {until} from '../test/helpers/wait.ts';
 import {watchConfigFiles, type WatchDeps} from './config-watch.ts';
 
 function fakeDeps() {
@@ -48,38 +49,29 @@ function fakeDeps() {
 		watchers,
 		watchCalls,
 		/** An fs event in `directory`, then the burst window running out. */
-		async event(directory: string, times = 1) {
+		event(directory: string, times = 1) {
 			for (let i = 0; i < times; i++) watchers.get(directory)?.onEvent();
 			for (const [id, callback] of timeouts) {
 				timeouts.delete(id);
 				callback();
 			}
-
-			await settle();
 		},
-		async poll() {
+		poll() {
 			for (const callback of intervals.values()) callback();
-			await settle();
 		},
 		pending: () => timeouts.size + intervals.size,
 	};
 }
 
-// The check stats files, which no fake timer can stand in for.
-async function settle() {
-	await new Promise(resolve => {
-		setTimeout(resolve, 30);
-	});
-}
+const watchedDir = () => tempDir('pappardelle-watch-');
 
-function tempDir() {
-	const dir = fs.realpathSync(
-		fs.mkdtempSync(path.join(os.tmpdir(), 'pappardelle-watch-')),
-	);
-	teardown(() => {
-		fs.rmSync(dir, {recursive: true, force: true});
-	});
-	return dir;
+/**
+ * Waits for `done`, then gives a change that should not be reported a moment
+ * to be. The check stats files, which no fake timer can stand in for.
+ */
+async function settle(done: () => boolean) {
+	await until(done, {what: done.toString()});
+	await Bun.sleep(30);
 }
 
 async function started(candidates: () => string[]) {
@@ -93,39 +85,41 @@ async function started(candidates: () => string[]) {
 		fake.deps,
 	);
 	teardown(stop);
-	await settle();
+	await settle(() => changes > 0);
 	return {fake, stop, changes: () => changes};
 }
 
 test('the watch reports once when it starts', async () => {
-	const dir = tempDir();
+	const dir = watchedDir();
 	const {changes} = await started(() => [path.join(dir, '.pappardelle.yml')]);
 	expect(changes()).toBe(1);
 });
 
 test('a burst of events from one save reports the change once', async () => {
-	const dir = tempDir();
+	const dir = watchedDir();
 	const file = path.join(dir, '.pappardelle.yml');
 	const {fake, changes} = await started(() => [file]);
 	fs.writeFileSync(file, 'version: 1\n');
-	await fake.event(dir, 3);
+	fake.event(dir, 3);
+	await settle(() => changes() > 1);
 	expect(changes()).toBe(2);
 });
 
 test('a write next to the config that leaves it alone reports nothing', async () => {
-	const dir = tempDir();
+	const dir = watchedDir();
 	fs.writeFileSync(path.join(dir, '.pappardelle.yml'), 'version: 1\n');
 	const {fake, changes} = await started(() => [
 		path.join(dir, '.pappardelle.yml'),
 	]);
 	fs.writeFileSync(path.join(dir, 'state.db.bell'), `${Date.now()}\n`);
-	await fake.event(dir);
+	fake.event(dir);
+	await settle(() => true);
 	expect(changes()).toBe(1);
 });
 
 test('a symlinked layer edited at its target is reported through the target directory', async () => {
-	const home = tempDir();
-	const source = tempDir();
+	const home = watchedDir();
+	const source = watchedDir();
 	const target = path.join(source, 'dot_pappardelle.yml');
 	fs.writeFileSync(target, 'version: 1\n');
 	const link = path.join(home, '.pappardelle.yml');
@@ -133,45 +127,50 @@ test('a symlinked layer edited at its target is reported through the target dire
 	const {fake, changes} = await started(() => [link]);
 	expect(fake.watchCalls).toContain(source);
 	fs.writeFileSync(target, 'version: 1\nteam_prefix: ABC\n');
-	await fake.event(source);
+	fake.event(source);
+	await settle(() => changes() > 1);
 	expect(changes()).toBe(2);
 });
 
 test('a layer created after the watch started is found by the poll', async () => {
-	const dir = tempDir();
+	const dir = watchedDir();
 	const file = path.join(dir, '.pappardelle.local.yml');
 	const {fake, changes} = await started(() => [file]);
 	fs.writeFileSync(file, 'version: 1\n');
-	await fake.poll();
+	fake.poll();
+	await settle(() => changes() > 1);
 	expect(changes()).toBe(2);
 });
 
 test('a worktree layer that appears in front of the main checkout one is reported', async () => {
-	const worktree = tempDir();
-	const main = tempDir();
+	const worktree = watchedDir();
+	const main = watchedDir();
 	fs.writeFileSync(path.join(main, '.pappardelle.yml'), 'version: 1\n');
 	const {fake, changes} = await started(() => [
 		path.join(worktree, '.pappardelle.yml'),
 		path.join(main, '.pappardelle.yml'),
 	]);
 	fs.writeFileSync(path.join(worktree, '.pappardelle.yml'), 'version: 1\n');
-	await fake.event(worktree);
+	fake.event(worktree);
+	await settle(() => changes() > 1);
 	expect(changes()).toBe(2);
 });
 
 test('a directory removed and made again is watched again', async () => {
-	const parent = tempDir();
+	const parent = watchedDir();
 	const dir = path.join(parent, 'home');
 	fs.mkdirSync(dir);
 	const {fake} = await started(() => [path.join(dir, '.pappardelle.yml')]);
 	fs.rmSync(dir, {recursive: true});
 	fs.mkdirSync(dir);
-	await fake.poll();
-	expect(fake.watchCalls.filter(call => call === dir)).toHaveLength(2);
+	const watches = () => fake.watchCalls.filter(call => call === dir).length;
+	fake.poll();
+	await settle(() => watches() > 1);
+	expect(watches()).toBe(2);
 });
 
 test('stopping the watch closes its watchers and timers', async () => {
-	const dir = tempDir();
+	const dir = watchedDir();
 	const {fake, stop} = await started(() => [
 		path.join(dir, '.pappardelle.yml'),
 	]);

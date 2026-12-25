@@ -19,6 +19,7 @@ import {
 	type QuestionRelayDao,
 	type ResolvedRelay,
 } from './question-relays.ts';
+import {mayHaveGoneIn} from './agent-send.ts';
 import type {SendOutcome} from './schedule.ts';
 
 export type RelayWatchDeps = {
@@ -97,7 +98,7 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 				return;
 			}
 
-			if (sent === 'unsubmitted' || sent === 'no-session') {
+			if (mayHaveGoneIn(sent) || sent === 'no-session') {
 				await stampDialogEnded(deps);
 				return;
 			}

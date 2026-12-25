@@ -1,5 +1,5 @@
 import type {ConfigLoad} from './config.ts';
-import {inlineConfigErrors} from './config-errors.ts';
+import {invalidConfigLine} from './config-errors.ts';
 import type {ConfigRepository} from './config-repository.ts';
 import {createLogger, dismissRecentErrors, getRecentErrors} from './logger.ts';
 
@@ -36,9 +36,7 @@ export function followConfigReports(
 /** Has the rail say what the config says again, in case it dropped the line. */
 export function reportConfigLoad(load: ConfigLoad): void {
 	const message =
-		load.kind === 'invalid'
-			? `.pappardelle.yml is invalid: ${inlineConfigErrors(load.errors)}`
-			: undefined;
+		load.kind === 'invalid' ? invalidConfigLine(load.errors) : undefined;
 	if (stateLine !== undefined && stateLine !== message)
 		dismiss(new Set([stateLine]));
 	stateLine = message;

@@ -3,9 +3,9 @@ import {tmpdir} from 'node:os';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import path from 'node:path';
 import {sessionNamesFor} from './space-identity.ts';
-import {expect, beforeAll, afterAll} from 'bun:test';
+import {expect, beforeAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
-import {teardown} from '../test/helpers/teardown.ts';
+import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
 import {killProcessesNaming} from '../test/helpers/processes.ts';
 import {ensureCompanionSession} from './tmux.ts';
 import {companionStartPolicy} from '../test/helpers/tmux-attach.ts';
@@ -15,17 +15,14 @@ import {
 	type TestTmuxState,
 } from '../test/helpers/state.ts';
 
-const stateTeardowns: Array<() => unknown> = [];
+const cleanup = fileTeardown();
 let state: TestTmuxState;
 beforeAll(async () => {
 	state = await testTmuxState({
-		cleanup: fn => stateTeardowns.push(fn),
+		cleanup,
 		repo: TEST_REPO,
 		spaces: ['BAR-1'],
 	});
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
 });
 
 // The user's own tmux.conf usually turns the status bar on, which would draw a

@@ -1,19 +1,16 @@
 import {
 	mkdirSync,
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	rmSync,
 	statSync,
 	unlinkSync,
 	utimesSync,
 	writeFileSync,
 } from 'node:fs';
-import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
-import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {SendLockTimeout, withSendLock} from './send-lock.ts';
 
@@ -25,11 +22,7 @@ function lockFile(dir: string) {
 }
 
 function lockDir() {
-	const dir = mkdtempSync(path.join(tmpdir(), 'pappa-send-lock-'));
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
-	return dir;
+	return tempDir('pappa-send-lock-');
 }
 
 async function recordSend(events: string[], name: string) {
@@ -71,26 +64,23 @@ test('sends to one session run one after another', async () => {
 
 test('sends to different sessions do not wait for each other', async () => {
 	const dir = lockDir();
-	const events: string[] = [];
-	await Promise.all([
+	// Each send ends only once both have started, so if they waited for each
+	// other the second would give up on the lock, well before the first's lease
+	// ran out.
+	const bothStarted = Promise.withResolvers<void>();
+	let started = 0;
+	const send = async (key: string) =>
 		withSendLock(
-			{repo: 'r', key: 'STA-1'},
-			async () => recordSend(events, 'a'),
-			{
-				dir,
-				leaseMs,
+			{repo: 'r', key},
+			async () => {
+				started++;
+				if (started === 2) bothStarted.resolve();
+				await bothStarted.promise;
 			},
-		),
-		withSendLock(
-			{repo: 'r', key: 'STA-2'},
-			async () => recordSend(events, 'b'),
-			{
-				dir,
-				leaseMs,
-			},
-		),
-	]);
-	expect(events.slice(0, 2).sort()).toStrictEqual(['a start', 'b start']);
+			{dir, leaseMs, timeoutMs: 1000},
+		);
+	await Promise.all([send('STA-1'), send('STA-2')]);
+	expect().pass();
 });
 
 test('a failed send releases the lock', async () => {

@@ -162,8 +162,8 @@ export function bindResumeArgs(
  * The shell line that tries `resume` and, when it fails, clears its "No
  * conversation found" line and runs `fresh`. An agent whose terminal went away
  * (its tmux server ended) fails too, and must not be started again, so `fresh`
- * needs a terminal. start-agent-session.sh and the open-*-agent.sh launchers
- * write the same line; keep them in sync.
+ * needs a terminal. RESUME_FALLBACK in scripts/launch-command.sh is the same;
+ * keep them in sync.
  */
 export function resumeOrLaunch(resume: string, fresh: string): string {
 	return `${resume} || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || ${fresh}`;
@@ -226,6 +226,9 @@ export type UnwrappedCommand = {
 	unset: string[];
 };
 
+/** A home at the start of a command's word: `~`, or `$HOME`, which double quotes don't stop. */
+const LEADING_HOME = /^(?:~|"?\$(?:HOME|{HOME}))(?=["/]|$)/;
+
 function stripOuterQuotes(value: string): string {
 	return value.length >= 2 &&
 		((value.startsWith("'") && value.endsWith("'")) ||
@@ -237,19 +240,33 @@ function stripOuterQuotes(value: string): string {
 /**
  * Unwraps leading `VAR=val` assignments and `env` wrappers from an agent
  * launch command string, returning the target command word, assigned env vars,
- * and any explicitly unset env var names.
+ * and any explicitly unset env var names. Given the `home` of the shell that
+ * runs the command, a leading `~` or `$HOME` is expanded as that shell does.
  */
-export function unwrapCommand(command: string): UnwrappedCommand | null {
+export function unwrapCommand(
+	command: string,
+	home?: string,
+): UnwrappedCommand | null {
 	const tokens = command.trim().split(/\s+/).filter(Boolean);
 	const env = new Map<string, string>();
 	const unset: string[] = [];
+	const underHome = (word: string, from = home) =>
+		home !== undefined && LEADING_HOME.test(word)
+			? `${from}${word.replace(LEADING_HOME, '').replaceAll('"', '')}`
+			: undefined;
 	let inEnv = false;
 
 	for (let index = 0; index < tokens.length; index++) {
 		const token = tokens[index]!;
 		if (ENV_ASSIGNMENT.test(token)) {
 			const eq = token.indexOf('=');
-			env.set(token.slice(0, eq), stripOuterQuotes(token.slice(eq + 1)));
+			// The shell expands env's arguments before env sets anything.
+			const shellHome = inEnv ? home : env.get('HOME');
+			const value = token.slice(eq + 1);
+			env.set(
+				token.slice(0, eq),
+				underHome(value, shellHome) ?? stripOuterQuotes(value),
+			);
 			continue;
 		}
 
@@ -270,7 +287,11 @@ export function unwrapCommand(command: string): UnwrappedCommand | null {
 			continue;
 		}
 
-		return {word: token, env: Object.fromEntries(env), unset};
+		return {
+			word: underHome(token) ?? token,
+			env: Object.fromEntries(env),
+			unset,
+		};
 	}
 
 	return null;

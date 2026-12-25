@@ -267,6 +267,12 @@ test('isBeadsIssueKey accepts a prefix containing underscores', () => {
 	expect(isBeadsIssueKey('my_service-sub_x1', ['my_service'])).toBe(true);
 });
 
+test('isBeadsIssueKey accepts a prefix that starts with a hyphen', () => {
+	expect(isBeadsIssueKey('-eird-1', ['-eird'])).toBe(true);
+	expect(isBeadsIssueKey('-eird-1.1', ['-eird'])).toBe(true);
+	expect(isBeadsIssueKey('-eird-1', ['eird'])).toBe(false);
+});
+
 test('isBeadsIssueKey accepts hierarchical child IDs', () => {
 	expect(isBeadsIssueKey('bd-a3f8e9.1', ['bd'])).toBe(true);
 	expect(isBeadsIssueKey('bd-a3f8e9.1.2.3', ['bd'])).toBe(true);

@@ -9,6 +9,7 @@ import {
 	type PappardelleConfig,
 } from './config.ts';
 import type {Checkout} from './space-target.ts';
+import type {ConfigError} from './config-errors.ts';
 import type {ConfigRepository} from './config-repository.ts';
 import type {TrackerIssue} from './providers/types.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
@@ -107,7 +108,7 @@ export function closeHooksDeps(
 export type CloseHooksOutcome =
 	| {kind: 'ran'}
 	| {kind: 'failed'; failedCommand?: string}
-	| {kind: 'config-invalid'; errors: string[]};
+	| {kind: 'config-invalid'; errors: ConfigError[]};
 
 export function deinitSkipped(key: string): string {
 	return `Skipped the deinit commands of ${key}: the config is invalid`;

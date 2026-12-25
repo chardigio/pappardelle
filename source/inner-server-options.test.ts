@@ -2,9 +2,9 @@ import {spawnSync} from 'node:child_process';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {sessionNamesFor} from './space-identity.ts';
-import {expect, beforeAll, afterAll} from 'bun:test';
+import {expect, beforeAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
-import {teardown} from '../test/helpers/teardown.ts';
+import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
 import {ensureCompanionSession} from './tmux.ts';
 import {companionStartPolicy} from '../test/helpers/tmux-attach.ts';
 import {
@@ -15,17 +15,14 @@ import {
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {killProcessesNaming, stopPids} from '../test/helpers/processes.ts';
 
-const stateTeardowns: Array<() => unknown> = [];
+const cleanup = fileTeardown();
 let state: TestTmuxState;
 beforeAll(async () => {
 	state = await testTmuxState({
-		cleanup: fn => stateTeardowns.push(fn),
+		cleanup,
 		repo: TEST_REPO,
 		spaces: ['KEEP-1', 'KEEP-2', 'HASH-1', 'EMPTY-1', 'EMPTY-2'],
 	});
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
 });
 
 /**

@@ -5,11 +5,11 @@
 // `developer_instructions` override; the rules then reach it through the
 // worktree's project config, which install-agent-rules.sh writes.
 
+import {homedir} from 'node:os';
 import path from 'node:path';
 import {codexControlSocket} from './codex-app-server.ts';
 import {codexHome, MCP_SERVER, registeredServer} from './codex-config.ts';
 import {quoteLaunchValue, unwrapCommand} from './config-launch-flags.ts';
-import {expandHome} from './expand-home.ts';
 import {createLogger} from './logger.ts';
 import {pathExists} from './path-exists.ts';
 import {processFailure, runProcess, succeeded} from './subprocess.ts';
@@ -22,6 +22,10 @@ export const DAEMON_START_TIMEOUT_MS = 15_000;
 /** Mirrors the first line install-agent-rules.sh writes. */
 export const CODEX_RULES_MARKER =
 	"# Pappardelle's companion rules for this space's Codex, rewritten at each launch.";
+
+function unwrapCodex(command: string, env: NodeJS.ProcessEnv) {
+	return unwrapCommand(command, env['HOME'] || homedir());
+}
 
 async function projectConfigIsOurs(worktree: string): Promise<boolean> {
 	let text: string;
@@ -47,7 +51,7 @@ export async function codexRemoteArgs(
 	env: NodeJS.ProcessEnv,
 	{timeoutMs = DAEMON_START_TIMEOUT_MS}: {timeoutMs?: number} = {},
 ): Promise<string> {
-	const unwrapped = unwrapCommand(command);
+	const unwrapped = unwrapCodex(command, env);
 	if (!unwrapped) return '';
 	const daemonEnv = {...env, ...unwrapped.env};
 	if (!(await projectConfigIsOurs(worktree))) {
@@ -84,10 +88,7 @@ export async function codexPartnerArgs(
 	command: string,
 	env: NodeJS.ProcessEnv,
 ): Promise<string> {
-	const home = expandHome(
-		codexHome({...env, ...unwrapCommand(command)?.env}),
-		env['HOME'],
-	);
+	const home = codexHome({...env, ...unwrapCodex(command, env)?.env});
 	const file = path.join(home, 'config.toml');
 	if (!(await pathExists(file))) return '';
 	let server;

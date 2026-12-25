@@ -66,6 +66,36 @@ profiles:
 	return {root, repo, home, tmuxDir, env};
 }
 
+/**
+ * Starts the fixture's own inner server with one session, and stops it when
+ * the test ends. Its socket is under the fixture's TMUX_TMPDIR, so `-L` finds
+ * it as the children do.
+ */
+function startInnerServer(
+	f: ReturnType<typeof fixture>,
+	session: string,
+	...command: string[]
+) {
+	const tmux = (...args: string[]) => {
+		const r = spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
+			encoding: 'utf8',
+			env: f.env,
+			timeout: 5000,
+		});
+		if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.stderr}`);
+		return r.stdout.trim();
+	};
+
+	tmux('-f', '/dev/null', 'new-session', '-d', '-s', session, ...command);
+	const socket = tmux('display-message', '-p', '#{socket_path}');
+	if (!socket.startsWith(f.tmuxDir))
+		expect.unreachable(`tmux is not isolated: ${socket}`);
+	teardown(() => {
+		spawnSync('tmux', ['-S', socket, 'kill-server'], {env: f.env});
+	});
+	return tmux;
+}
+
 /** Record a space as idow does before it starts the space's sessions. */
 function prepareSpace(
 	f: ReturnType<typeof fixture>,
@@ -356,26 +386,7 @@ tmuxTest(
 	'a call still running when the client closes stdin is stopped with the server',
 	async () => {
 		const f = fixture();
-		const tmux = (...args: string[]) =>
-			spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
-				encoding: 'utf8',
-				env: f.env,
-				timeout: 5000,
-			});
-		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'idle', 'sleep 600');
-		const socket = tmux(
-			'display-message',
-			'-p',
-			'#{socket_path}',
-		).stdout.trim();
-		teardown(() => {
-			if (socket.startsWith(f.tmuxDir))
-				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: f.env});
-		});
-		if (!socket.startsWith(f.tmuxDir)) {
-			expect.unreachable(`tmux is not isolated: ${socket}`);
-			return;
-		}
+		startInnerServer(f, 'idle', 'sleep 600');
 
 		const server = spawn(process.execPath, [entry], {
 			cwd: f.repo,
@@ -427,27 +438,7 @@ tmuxTest(
 	'companion tools and space_send reach real panes, and quoting survives',
 	async () => {
 		const f = fixture();
-		const tmuxEnv = f.env;
-		const tmux = (...args: string[]) => {
-			const r = spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
-				encoding: 'utf8',
-				env: tmuxEnv,
-				timeout: 5000,
-			});
-			if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.stderr}`);
-			return r.stdout.trim();
-		};
-
-		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'companion-project-KEY-1', 'sleep 600'); // prettier-ignore
-		const socket = tmux('display-message', '-p', '#{socket_path}');
-		teardown(() => {
-			if (socket.startsWith(f.tmuxDir))
-				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: tmuxEnv});
-		});
-		if (!socket.startsWith(f.tmuxDir)) {
-			expect.unreachable(`tmux is not isolated: ${socket}`);
-			return;
-		}
+		const tmux = startInnerServer(f, 'companion-project-KEY-1', 'sleep 600');
 
 		tmux('new-session', '-d', '-s', 'agent-project-KEY-1', '-x', '200', 'cat');
 		prepareSpace(f, 'KEY-1');
@@ -521,26 +512,7 @@ tmuxTest(
 	'space_message reaches a real pane tagged with its sender, and is logged as from that sender',
 	async () => {
 		const f = fixture();
-		const tmux = (...args: string[]) => {
-			const r = spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
-				encoding: 'utf8',
-				env: f.env,
-				timeout: 5000,
-			});
-			if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.stderr}`);
-			return r.stdout.trim();
-		};
-
-		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'agent-project-KEY-1', '-x', '200', 'cat'); // prettier-ignore
-		const socket = tmux('display-message', '-p', '#{socket_path}');
-		teardown(() => {
-			if (socket.startsWith(f.tmuxDir))
-				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: f.env});
-		});
-		if (!socket.startsWith(f.tmuxDir)) {
-			expect.unreachable(`tmux is not isolated: ${socket}`);
-			return;
-		}
+		const tmux = startInnerServer(f, 'agent-project-KEY-1', '-x', '200', 'cat');
 
 		prepareSpace(f, 'KEY-1');
 		prepareSpace(f, 'KEY-2');
@@ -587,27 +559,7 @@ tmuxTest(
 	'space_state reads a real prompt, space_answer approves cleanup and holds a push, space_wait sees it finish',
 	async () => {
 		const f = fixture();
-		const tmuxEnv = f.env;
-		const tmux = (...args: string[]) => {
-			const r = spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
-				encoding: 'utf8',
-				env: tmuxEnv,
-				timeout: 5000,
-			});
-			if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.stderr}`);
-			return r.stdout.trim();
-		};
-
-		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'seed', 'sleep 600'); // prettier-ignore
-		const socket = tmux('display-message', '-p', '#{socket_path}');
-		teardown(() => {
-			if (socket.startsWith(f.tmuxDir))
-				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: tmuxEnv});
-		});
-		if (!socket.startsWith(f.tmuxDir)) {
-			expect.unreachable(`tmux is not isolated: ${socket}`);
-			return;
-		}
+		const tmux = startInnerServer(f, 'seed', 'sleep 600');
 
 		// A stand-in agent: shows a Claude permission prompt for `command`,
 		// records the one key it gets, then drops to an idle prompt. It clears
