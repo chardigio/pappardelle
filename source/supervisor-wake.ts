@@ -70,7 +70,7 @@ type Cover =
 	| {kind: 'own'}
 	/**
 	 * In the station of `parent`, which runs no loop of its own (a Codex or
-	 * OpenCode parent can't): its supervisor hears the news and passes it on.
+	 * OpenCode space can't): its supervisor hears the news and passes it on.
 	 */
 	| {kind: 'for-parent'; parent: string}
 	| {kind: 'none'};

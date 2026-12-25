@@ -2,7 +2,12 @@
 // restarting across all `pappardelle-*` Rex sessions, listing rail panes, and
 // logging focus changes.
 
-import type {Failed, HostOutcome, RailTools} from '../backend-port.ts';
+import type {
+	Failed,
+	HostOutcome,
+	RailTools,
+	RestartOutcome,
+} from '../backend-port.ts';
 import {plural} from '../tui-sessions.ts';
 import type {TuiMarkerDao} from '../tui-marker.ts';
 import type {RestoredSpacesDao} from '../restored-spaces.ts';
@@ -118,7 +123,7 @@ async function restartOneRepoRail(
 	sessionId: string,
 	deps: RexRailToolsDeps,
 	options: {waitForReady: boolean},
-): Promise<{kind: 'restarted'} | Failed> {
+): Promise<RestartOutcome> {
 	const {client} = deps;
 	const prevMarker = deps.tuiMarker(repo).read();
 	const viewRes = await client.call<RexSessionView>('session.view', undefined, {
@@ -238,14 +243,24 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 		},
 
 		async hardRestart(yes) {
+			const server = place.server
+				? `the Rex server at ${place.server}`
+				: 'the default Rex server';
 			const sessionsRes = await listSessions(client);
 			if (!sessionsRes.ok) {
-				return {kind: 'failed', reason: describeFailure(sessionsRes.failure)};
+				return {
+					kind: 'failed',
+					reason: `Couldn't ask ${server}: ${describeFailure(sessionsRes.failure)}`,
+				};
 			}
 
 			const pappaSessions = sessionsRes.value.filter(s =>
 				s.label.startsWith(DEDICATED_PREFIX),
 			);
+			if (pappaSessions.length === 0) {
+				deps.print(`No Pappardelle sessions on ${server}`);
+				return {kind: 'restarted'};
+			}
 
 			type SessionTarget = {
 				sessionId: string;
@@ -319,9 +334,13 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 						? ''
 						: ` and restart ${runningTuis.length} ${plural(runningTuis.length, 'TUI')} (${runningTuis.map(t => t.label).join(', ')})`;
 				const ok = await deps.confirm(
-					`End ${totalSpaceBlocks} agent/companion ${plural(totalSpaceBlocks, 'block')} (agents resume their conversations)${restartPart}? [y/N] `,
+					`On ${server}, end ${totalSpaceBlocks} agent/companion ${plural(totalSpaceBlocks, 'block')} (agents resume their conversations)${restartPart}? [y/N] `,
 				);
 				if (!ok) return {kind: 'restarted'};
+			} else {
+				deps.print(
+					`On ${server}, ending ${totalSpaceBlocks} agent/companion ${plural(totalSpaceBlocks, 'block')} and restarting ${runningTuis.length} ${plural(runningTuis.length, 'TUI')}`,
+				);
 			}
 
 			for (const target of targets)

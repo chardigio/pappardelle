@@ -507,12 +507,14 @@ export type LayoutSession = {
 	routeDrops(renderer: CliRenderer): void;
 };
 
+export type RestartOutcome = {kind: 'restarted'} | Failed;
+
 /** `pappardelle restart`, `tui_panes` and `tui_focus_log`: the rail seen from outside the TUI. */
 export type RailTools = {
 	/** Reruns this repo's rail in its pane on this build. */
-	restart(): Promise<{kind: 'restarted'} | Failed>;
+	restart(): Promise<RestartOutcome>;
 	/** Ends all agent/companion sessions and restarts every running rail. */
-	hardRestart?(yes: boolean): Promise<{kind: 'restarted'} | Failed>;
+	hardRestart?(yes: boolean): Promise<RestartOutcome>;
 	/** The rails' panes, one tab-separated row each under a header. */
 	panes(): Promise<{kind: 'rows'; text: string} | Failed>;
 	/** Writes a line each time the focused rail pane or the attached clients change. */

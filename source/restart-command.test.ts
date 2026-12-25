@@ -19,6 +19,7 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import {stateDaosByRepo} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
+import {tmuxRailTools} from './tmux-rail-tools.ts';
 
 type Harness = {
 	deps: RestartCommandDeps;
@@ -43,6 +44,8 @@ async function harness(
 		inTmux?: boolean;
 		isTTY?: boolean;
 		confirmAnswer?: boolean;
+		/** What tmux exits with when the restart attaches to the TUI. */
+		attachStatus?: number;
 		/** Each repo's open spaces, by repo. */
 		spaces?: Record<string, string[]>;
 	} = {},
@@ -109,7 +112,7 @@ async function harness(
 		inTmux: options.inTmux ?? true,
 		attach(sessionName) {
 			h.attached.push(sessionName);
-			return 0;
+			return options.attachStatus ?? 0;
 		},
 		runDetached(steps) {
 			h.detached.push(steps);
@@ -131,6 +134,17 @@ const COMMAND = "'/node' '/build/dist/cli.js'";
 const restartOf = (pane: string) =>
 	`outer kill-pane -a -t ${pane} ; respawn-pane -k -t ${pane} -c #{session_path} ${COMMAND}`;
 
+/** `pappardelle restart` for repo `app` on the tmux backend. */
+async function restart(h: Harness): Promise<number> {
+	const railTools = tmuxRailTools({
+		server: h.deps.tmux,
+		restart: async () => restartRepo('app', h.deps),
+		now: () => new Date(),
+		sleep: Bun.sleep,
+	});
+	return restartRail({name: 'tmux', railTools}, h.deps.print);
+}
+
 // Calls that change a tmux server, as opposed to reading from one.
 function mutations(h: Harness): string[] {
 	return h.calls.filter(call => !/ (list-|display-message)/.test(call));
@@ -146,7 +160,7 @@ test("restart reruns only this repo's TUI, on the build that ran the command", a
 		repos: ['app', 'web'],
 	});
 
-	expect(await restartRepo('app', h.deps)).toBe(0);
+	expect(await restartRepo('app', h.deps)).toStrictEqual({kind: 'restarted'});
 	expect(mutations(h)).toStrictEqual([restartOf('%0')]);
 	expect(h.attached).toStrictEqual([]);
 	expect(h.printed.at(-1)).toBe(
@@ -161,7 +175,7 @@ test('restart never talks to the inner server', async () => {
 		onInnerServer: true,
 	});
 
-	expect(await restartRepo('app', h.deps)).toBe(0);
+	expect(await restartRepo('app', h.deps)).toStrictEqual({kind: 'restarted'});
 	expect(h.calls.filter(call => call.startsWith('inner'))).toStrictEqual([]);
 	expect(h.detached).toStrictEqual([]);
 });
@@ -179,6 +193,21 @@ test('restart from a plain terminal attaches to the restarted TUI', async () => 
 	expect(h.attached).toStrictEqual(['pappardelle-app']);
 });
 
+test('restart fails and says so when attaching to the restarted TUI fails', async () => {
+	const h = await harness({
+		sessions: ['pappardelle-app'],
+		repos: ['app'],
+		inTmux: false,
+		isTTY: true,
+		attachStatus: 1,
+	});
+
+	expect(await restart(h)).toBe(1);
+	expect(h.printed.at(-1)).toBe(
+		'Restarted pappardelle-app, but tmux attach exited 1',
+	);
+});
+
 test('restart without a terminal confirms the TUI and skips attaching', async () => {
 	const h = await harness({
 		sessions: ['pappardelle-app'],
@@ -187,7 +216,7 @@ test('restart without a terminal confirms the TUI and skips attaching', async ()
 		isTTY: false,
 	});
 
-	expect(await restartRepo('app', h.deps)).toBe(0);
+	expect(await restartRepo('app', h.deps)).toStrictEqual({kind: 'restarted'});
 	expect(h.attached).toStrictEqual([]);
 });
 
@@ -198,7 +227,7 @@ test('restart with no TUI running launches nothing', async () => {
 		inTmux: false,
 	});
 
-	expect(await restartRepo('app', h.deps)).toBe(0);
+	expect(await restartRepo('app', h.deps)).toStrictEqual({kind: 'restarted'});
 	expect(mutations(h)).toStrictEqual([]);
 	expect(h.attached).toStrictEqual([]);
 	expect(
@@ -232,8 +261,10 @@ for (const [name, behavior, message] of [
 			inTmux: false,
 		});
 
-		expect(await restartRepo('app', h.deps)).toBe(1);
-		expect(h.printed.at(-1)).toBe(message);
+		expect(await restart(h)).toBe(1);
+		expect(
+			h.printed.filter(line => !line.startsWith('Restarting')),
+		).toStrictEqual([message]);
 		expect(h.attached).toStrictEqual([]);
 	});
 }

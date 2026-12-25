@@ -2,7 +2,12 @@ import {test, expect} from 'bun:test';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
 import {testState} from '../test/helpers/state.ts';
 import type {PappardelleConfig} from './config.ts';
-import {closedLine, heldLine, PartnerReconciler} from './partner-reconcile.ts';
+import {
+	closedLine,
+	heldLine,
+	LAUNCH_MS,
+	PartnerReconciler,
+} from './partner-reconcile.ts';
 import {readStations} from './space-parents-sqlite.ts';
 import type {StateDaos} from './state-daos.ts';
 
@@ -28,6 +33,7 @@ function kitchen(
 	const forgot: string[] = [];
 	const lines: string[] = [];
 	const added: string[] = [];
+	const clock = {now: 0};
 	const reconciler = new PartnerReconciler(
 		{
 			repoName: 'repo',
@@ -52,11 +58,12 @@ function kitchen(
 			added(key) {
 				added.push(key);
 			},
+			now: () => clock.now,
 			home: '/home',
 		},
 		config,
 	);
-	return {reconciler, sessions, starts, forgot, lines, added};
+	return {reconciler, sessions, starts, forgot, lines, added, clock};
 }
 
 test('a stopped launched partner is started for its automations, an exited one relaunched', async () => {
@@ -142,6 +149,39 @@ test('a stopped partner whose launch changed stays down', async () => {
 	await k.reconciler.reconcile(withAgents({bot: {agent_profile: 'agy'}}));
 	expect(k.starts).toEqual([]);
 	expect([...k.sessions]).toEqual([]);
+});
+
+test('an edit made while a restarted partner is still launching restarts it again', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {description: 'one'}}), ['bot']);
+	await k.reconciler.reconcile(withAgents({bot: {description: 'two'}}));
+	// Its new terminal isn't there yet, or still shows the launch's shell.
+	k.sessions.delete('bot');
+	k.clock.now += LAUNCH_MS - 1;
+	await k.reconciler.reconcile(withAgents({bot: {description: 'three'}}));
+	expect(k.starts).toEqual(['bot', 'bot']);
+});
+
+test('a partner that was stopped after its restart stays down on the next edit', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {description: 'one'}}), ['bot']);
+	await k.reconciler.reconcile(withAgents({bot: {description: 'two'}}));
+	k.sessions.delete('bot');
+	k.clock.now += LAUNCH_MS;
+	await k.reconciler.reconcile(withAgents({bot: {description: 'three'}}));
+	expect(k.starts).toEqual(['bot']);
+});
+
+test('a first prompt changed while a restarted partner is still launching runs at once', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {description: 'one'}}), ['bot']);
+	await k.reconciler.reconcile(withAgents({bot: {description: 'two'}}));
+	k.sessions.delete('bot');
+	await k.reconciler.reconcile(
+		withAgents({bot: {description: 'two', initialization_command: 'triage'}}),
+	);
+	expect(k.starts).toEqual(['bot', 'bot']);
+	expect(k.forgot).toEqual(['bot']);
 });
 
 test('an emoji edit leaves a running partner alone', async () => {

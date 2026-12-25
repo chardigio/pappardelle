@@ -5,47 +5,12 @@ import {once} from 'node:events';
 import {readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
+import {cli, HANG_MS, run} from '../test/helpers/run-command.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {internalEntryCommand} from './runtime.ts';
 
-// Far above a source run's start-up on a slow runner; an entry that never
-// ends is killed here.
-const HANG_MS = 20_000;
 const TEST_TIMEOUT_MS = 30_000;
-
-type Run = {code: number | null; stdout: string; stderr: string};
-
-async function run(
-	argv: string[],
-	options: {cwd?: string; env?: Record<string, string>; stdin?: 'pipe'} = {},
-): Promise<Run> {
-	const [command, ...args] = argv;
-	const child = spawn(command!, args, {
-		cwd: options.cwd,
-		env: {...process.env, ...options.env},
-		stdio: [options.stdin ?? 'ignore', 'pipe', 'pipe'],
-	});
-	teardown(() => child.kill('SIGKILL'));
-	const hang = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
-	let stdout = '';
-	let stderr = '';
-	child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
-		stdout += chunk;
-	});
-	child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
-		stderr += chunk;
-	});
-	const [code] = (await once(child, 'close')) as [number | null];
-	clearTimeout(hang);
-	return {code, stdout, stderr};
-}
-
-const cli = (...args: string[]) => [
-	process.execPath,
-	path.join(import.meta.dirname, 'cli.tsx'),
-	...args,
-];
 
 function repoWithConfig(config: string): string {
 	const repo = tempDir('cli-exit-');
@@ -102,6 +67,28 @@ test(
 			const result = await run(cli(...args), {cwd: repo});
 			expect({args, code: result.code}).toEqual({args, code: 1});
 			expect(result.stderr).toContain('No .pappardelle.yml found');
+		}
+	},
+	TEST_TIMEOUT_MS * 2,
+);
+
+test(
+	'words after -- run no command, even ones that name it',
+	async () => {
+		// An open stops at an invalid config, so none of these gets as far as
+		// filing an issue.
+		const repo = repoWithConfig('version: 1\nteam_prefix: 7\n');
+		for (const words of [
+			['close', 'STE-1'],
+			['highlight', 'STE-1'],
+			['link-pr'],
+			['promote', 'STE-1'],
+			['restart'],
+			['send'],
+		]) {
+			const result = await run(cli('--yes', '--', ...words), {cwd: repo});
+			expect({words, code: result.code}).toEqual({words, code: 1});
+			expect(result.stderr).toContain('Invalid .pappardelle.yml configuration');
 		}
 	},
 	TEST_TIMEOUT_MS * 2,

@@ -150,7 +150,6 @@ resolve_repo_config() {
 }
 
 PROJECT_CONFIG_PATH=$(resolve_repo_config .pappardelle.yml)
-CONFIG_PATH="$PROJECT_CONFIG_PATH"
 # Personal defaults shared across every repo. Must stay in step with
 # getDefaultHomeConfigDir() in source/config.ts, which is what the TUI reads.
 HOME_CONFIG_PATH="$HOME/.pappardelle/.pappardelle.yml"
@@ -165,17 +164,6 @@ if [[ -f "$REPO_ROOT/.envrc" ]]; then
     # shellcheck source=/dev/null
     source "$REPO_ROOT/.envrc"
     set -e
-fi
-
-# Check for config file
-if [[ ! -f "$CONFIG_PATH" ]]; then
-    echo -e "${YELLOW}Error: No .pappardelle.yml found at repository root.${NC}" >&2
-    echo "" >&2
-    echo "Pappardelle requires a configuration file to operate." >&2
-    echo "Please create .pappardelle.yml at: $REPO_ROOT/.pappardelle.yml" >&2
-    echo "" >&2
-    echo "See _dev/scripts/pappardelle/pappardelle-config.md for the configuration schema." >&2
-    exit 1
 fi
 
 # Check for yq (YAML processor)
@@ -334,9 +322,10 @@ space_get() {
     esac
 }
 
-# The TUI rejects the whole config when any part of it is invalid, so idow does
-# too, before it fetches the issue or makes a worktree. Run before the yq merge
-# below so a YAML error is reported by the validator, not by yq.
+# The TUI rejects a missing config, and the whole config when any part of it is
+# invalid, so idow does too, before it fetches the issue or makes a worktree.
+# Run before the yq merge below so a YAML error is reported by the validator,
+# not by yq.
 pappardelle_state check-config --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT" || exit 1
 # Resolved once, as the TUI resolves it, and exported so `space get`, the
 # space's programs and their hooks all see the same backend.

@@ -88,15 +88,15 @@ test('update rejects asking to both restart and leave TUIs', () => {
 });
 
 test('unexpectedSubcommandArgs rejects extra positional words on restart and update', () => {
-	expect(unexpectedSubcommandArgs(['restart', 'extra'])).toBe(
+	expect(unexpectedSubcommandArgs(parseCli(['restart', 'extra']))).toBe(
 		'Unknown command pappardelle restart extra\nUsage: pappardelle restart [--hard [--yes]]',
 	);
-	expect(unexpectedSubcommandArgs(['update', 'extra'])).toBe(
+	expect(unexpectedSubcommandArgs(parseCli(['update', 'extra']))).toBe(
 		'Unknown command pappardelle update extra\nUsage: pappardelle update [--restart-tuis | --no-restart-tuis]',
 	);
-	expect(unexpectedSubcommandArgs(['restart'])).toBe(null);
-	expect(unexpectedSubcommandArgs(['update'])).toBe(null);
-	expect(unexpectedSubcommandArgs(['close', 'STA-1'])).toBe(null);
+	expect(unexpectedSubcommandArgs(parseCli(['restart']))).toBe(null);
+	expect(unexpectedSubcommandArgs(parseCli(['update']))).toBe(null);
+	expect(unexpectedSubcommandArgs(parseCli(['close', 'STA-1']))).toBe(null);
 });
 
 test('plugin commands other than install are rejected, not run as a prompt', () => {
@@ -454,9 +454,9 @@ test('a flag before a command is refused, naming the command', () => {
 		['--yes', 'plugin', 'install'],
 		['--resume', 'space', 'list'],
 	]) {
-		const {input} = parseCli(argv);
-		expect(flagsBeforeCommand(argv, input)).toStartWith(
-			`Flags go after ${input[0]}: `,
+		const cli = parseCli(argv);
+		expect(flagsBeforeCommand(argv, cli)).toStartWith(
+			`Flags go after ${cli.command}: `,
 		);
 	}
 });
@@ -469,7 +469,7 @@ test('a flag after its command, or before a prompt, an issue key, words after --
 		['--profile', 'mcp', '--', 'mcp', 'is', 'slow'],
 		['--json', 'spaces'],
 	]) {
-		expect(flagsBeforeCommand(argv, parseCli(argv).input)).toBe(null);
+		expect(flagsBeforeCommand(argv, parseCli(argv))).toBe(null);
 	}
 });
 
@@ -535,4 +535,18 @@ test('promote answers --help and rejects a flag it does not know, so nothing is 
 		message:
 			'Unknown flag --epic for pappardelle promote\nUsage: pappardelle promote [issue-key]\nRun pappardelle promote --help for details',
 	});
+});
+
+test('words after -- are a prompt, never a command', () => {
+	for (const [argv, command] of [
+		[['close', 'STA-1'], 'close'],
+		[['--yes', 'close', 'STA-1'], 'close'],
+		[['close', '--', 'STA-1'], 'close'],
+		[['--yes', '--', 'close', 'STA-1'], undefined],
+		[['--', 'restart'], undefined],
+	] as const) {
+		const cli = parseCli(argv);
+		expect({argv, command: cli.command}).toEqual({argv, command});
+		expect(cli.input.at(-1)).toBe(argv.at(-1)!);
+	}
 });

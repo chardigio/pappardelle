@@ -312,6 +312,10 @@ export class LinearProvider implements IssueTrackerProvider {
 		return this.stateColors.get(stateName);
 	}
 
+	forgetIssue(issueKey: string): void {
+		this.issueCache.delete(issueKey);
+	}
+
 	clearCache(): void {
 		this.issueCache.clear();
 	}

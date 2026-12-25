@@ -289,6 +289,15 @@ export function isOpencodeCommand(command: string): boolean {
 	return name === 'opencode' || name === 'opencode2';
 }
 
+/** Whether an OpenCode TUI runs on its own server, which it keeps to itself, not the shared service. */
+export function hasOwnOpencodeServer(
+	profile: Pick<ResolvedAgentProfile, 'command' | 'args'>,
+): boolean {
+	return /(?:^|\s)--(?:standalone|server)(?:[\s=]|$)/.test(
+		`${profile.command} ${profile.args}`,
+	);
+}
+
 export function commandName(command: string): string | undefined {
 	const word = unwrapCommand(command)?.word;
 	return word === undefined ? undefined : path.posix.basename(word);

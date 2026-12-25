@@ -422,10 +422,12 @@ User input: "update homepage"
 ### Missing Config File
 
 ```
-Error: No .pappardelle.yml found at repository root.
+Error: No .pappardelle.yml found for this repo.
 
 Pappardelle requires a configuration file to operate.
-Please create .pappardelle.yml at: /path/to/repo/.pappardelle.yml
+
+Create .pappardelle.yml at: /path/to/repo/.pappardelle.yml
+Or set machine-wide defaults in: ~/.pappardelle/.pappardelle.yml
 
 See https://github.com/chardigio/pappardelle for the configuration schema.
 ```
@@ -652,9 +654,6 @@ The bash scripts will be updated to:
 ```bash
 # Load config
 CONFIG_PATH="$(git rev-parse --show-toplevel)/.pappardelle.yml"
-if [[ ! -f "$CONFIG_PATH" ]]; then
-    error "No .pappardelle.yml found at repository root"
-fi
 
 # Select profile based on input
 select_profile() {
@@ -1174,6 +1173,7 @@ In the rail:
 - `instructions_file` holds a launched partner's standing instructions. Every launch, resumed ones included, prompts the partner to read the file and follow it, so a resumed partner takes a turn when it starts. On a fresh start the sentence follows `initialization_command`, so that skill gets it as its arguments. An edit to the file counts from the next launch; a changed path restarts a running partner. When the file is missing, the partner still starts and the log says so. A pane that comes back through [program resume](docs/protocols.md#program-resume) runs the command its agent reported instead, without the prompt
 - An **attach** partner shows a session that runs on its own tmux server: `socket` is a `-L` name, or a path for `-S`. Pappardelle never starts or kills it. When the session is down, the pane says so and attaches again within 5 seconds of its return. `initialization_command` and `instructions_file` are rejected on an attach partner, since nothing is launched
 - Edits to `agents:` apply to a running TUI. An added partner gets its row. A removed one is closed, unless it still has open child spaces: then its row stays, marked `removed`, and it closes after its last child does. A launched partner whose launch changed (its agent profile, that profile's env, its description, its `instructions_file`) is restarted if it is running and resumes its session; an attach partner whose session changed is shown again. A changed `initialization_command` drops the partner's recorded conversation, so its next start is fresh and runs the new first prompt; a running partner is closed and started again at once, and a stopped one waits to be selected. An emoji edit restarts nothing. A config that can't be read, or reads as missing, changes no partner: they keep running and keep their rows until a config loads
+- A launched partner on Codex runs without Codex's app-server daemon, and one on OpenCode runs with `--standalone`, unless its profile names a `--server`. The daemon and OpenCode's shared service each run one Pappardelle MCP server for the main checkout, which would take the partner for the sous-chef
 - `agent_profile` on an attach partner only records the model and effort for the program that starts it, and nothing falls back to the top-level `agent_profile`. That program reads the flags with `pappardelle agent-profile flags <name>`, which prints the profile's `args`, model, effort and mode on one line (`--model opus --effort high`), or an empty line when the partner names no profile. In a shell: `eval "flags=($(pappardelle agent-profile flags trotbot))"`, then `claude "${flags[@]}"`
 - `attach.tmux` names the tmux binary that runs the partner's server, with `~` for the home folder. A client from a different tmux build can fail to talk to a server, so name the binary when the partner uses its own copy. When the file is missing, Pappardelle uses the `tmux` on PATH
 - The viewer attaches with tmux's `ignore-size`, so it never takes the window size from a client that a person attached, such as a terminal window on the partner. When the viewer is the only client, the session takes the size of the pane, as it does for any tmux client. Two viewers follow the one used last. `attach.resize: true` makes the viewer an ordinary client, which resizes the session when you use it
@@ -1415,7 +1415,7 @@ Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, s
 - The hooks need a Python whose SQLite is 3.37 or newer. A hook that cannot write to the database records nothing, and logs why to `~/.pappardelle/logs/hook-events.log` at most once a minute. Hook status does not use SQLite and is not affected
 - A database that cannot be opened or read does not stop the TUI. The rail keeps running without the spaces and other state it could not read, reports the failed reads in its error list, and reads the database again once it can, with no restart
 - Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, what a repo's automations record (`automations.json`, `automation-failures.json`, `automation-groups.json`), `supervise.jsonl`, logs and config stay files
-- `PAPPARDELLE_STATE_DB` moves the database and `PAPPARDELLE_STATUS_SOCKET` moves the status daemon's socket. Both exist for tests
+- `PAPPARDELLE_STATE_DB` moves the database, `PAPPARDELLE_STATUS_SOCKET` the status daemon's socket and `PAPPARDELLE_TMUX_SOCKET` the inner tmux server's. They exist for tests. The repo's `.envrc` may set them as plain values, and an empty value means unset
 
 ### Upgrading from state kept in files
 

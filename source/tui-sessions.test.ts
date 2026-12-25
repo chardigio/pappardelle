@@ -116,9 +116,9 @@ test('when two repos could own a session, the one named exactly like it does', a
 test("a restart closes the viewers and reruns the command in the TUI's own pane", async () => {
 	const h = await setup(['pappardelle-web', 'pappardelle-app']);
 
-	expect(await restartAndVerifyTui(app, COMMAND, FAKE_CLI_PATH, h.deps)).toBe(
-		true,
-	);
+	expect(
+		await restartAndVerifyTui(app, COMMAND, FAKE_CLI_PATH, h.deps),
+	).toStrictEqual({kind: 'restarted'});
 
 	expect(h.calls.filter(args => args[0] !== 'display-message')).toStrictEqual([
 		['list-panes', '-t', '=pappardelle-app:^', '-F', '#{pane_id}'],
@@ -146,8 +146,10 @@ test("a restart closes the viewers and reruns the command in the TUI's own pane"
 test("a refused restart reports tmux's own error", async () => {
 	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'refused'});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(h.printed.at(-1)).toBe(`Couldn't restart pappardelle-app: ${REFUSAL}`);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: `Couldn't restart pappardelle-app: ${REFUSAL}`,
+	});
 	expect(fs.existsSync(restartLockPath(h.root, 'app'))).toBe(false);
 });
 
@@ -156,12 +158,12 @@ test('a TUI that comes up on another cli.js fails, naming both', async () => {
 		'pappardelle-app': {cliPath: '/old/dist/cli.js'},
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, FAKE_CLI_PATH, h.deps)).toBe(
-		false,
-	);
-	expect(h.printed.at(-1)).toBe(
-		`pappardelle-app is running /old/dist/cli.js, not ${FAKE_CLI_PATH}`,
-	);
+	expect(
+		await restartAndVerifyTui(app, COMMAND, FAKE_CLI_PATH, h.deps),
+	).toStrictEqual({
+		kind: 'failed',
+		reason: `pappardelle-app is running /old/dist/cli.js, not ${FAKE_CLI_PATH}`,
+	});
 });
 
 test('with no expected cli.js, whichever build comes up is reported', async () => {
@@ -169,7 +171,9 @@ test('with no expected cli.js, whichever build comes up is reported', async () =
 		'pappardelle-app': {cliPath: '/old/dist/cli.js'},
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 	expect(h.printed.at(-1)!.includes('is running /old/dist/cli.js')).toBe(true);
 });
 
@@ -177,19 +181,19 @@ test('a TUI that exits during startup fails without waiting out the timeout', as
 	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'exits'});
 	h.deps.timing = {...FAST, readyTimeoutMs: 60_000};
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(
-		h.printed.at(-1)!.startsWith('pappardelle-app exited during startup'),
-	).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining('pappardelle-app exited during startup'),
+	});
 });
 
 test('a TUI that never reports ready times out', async () => {
 	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'silent'});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(
-		h.printed.at(-1)!.startsWith('pappardelle-app did not report ready'),
-	).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining('pappardelle-app did not report ready'),
+	});
 });
 
 test('a marker left by the previous TUI does not count as ready', async () => {
@@ -203,7 +207,10 @@ test('a marker left by the previous TUI does not count as ready', async () => {
 		backendEnv: null,
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining('pappardelle-app did not report ready'),
+	});
 });
 
 test("a marker written from another pane does not count as this TUI's", async () => {
@@ -219,10 +226,10 @@ test("a marker written from another pane does not count as this TUI's", async ()
 		});
 	}, 30);
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(
-		h.printed.at(-1)!.startsWith('pappardelle-app did not report ready'),
-	).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining('pappardelle-app did not report ready'),
+	});
 });
 
 test('a TUI whose panes were rearranged is restarted in the pane its marker names', async () => {
@@ -236,7 +243,9 @@ test('a TUI whose panes were rearranged is restarted in the pane its marker name
 		backendEnv: null,
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 	expect(
 		h.calls.filter(args => args[0] === 'kill-pane').map(args => args[3]),
 	).toStrictEqual(['%5']);
@@ -253,7 +262,9 @@ test('a marker naming a pane that left the window falls back to the first pane',
 		backendEnv: null,
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 	expect(
 		h.calls.filter(args => args[0] === 'kill-pane').map(args => args[3]),
 	).toStrictEqual(['%0']);
@@ -265,10 +276,12 @@ test('a state dir the lock cannot be created in fails at once with the reason', 
 	fs.writeFileSync(path.join(h.root, 'app'), 'not a directory');
 	h.deps.timing = {...FAST, lockTimeoutMs: 60_000};
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(h.printed.at(-1)!).toMatch(
-		/^Couldn't restart pappardelle-app: E(EXIST|NOTDIR)/,
-	);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringMatching(
+			/^Couldn't restart pappardelle-app: E(EXIST|NOTDIR)/,
+		),
+	});
 	expect(restarted(h.calls, ['pappardelle-app'])).toStrictEqual([]);
 });
 
@@ -282,7 +295,9 @@ test('a second restart waits for the first instead of overlapping it', async () 
 		fs.unlinkSync(restartLockPath(h.root, 'app'));
 	}, 60);
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 	expect(restarted(h.calls, ['pappardelle-app'])).toStrictEqual([
 		'pappardelle-app',
 	]);
@@ -292,11 +307,11 @@ test('a restart that stays locked gives up and leaves the TUI alone', async () =
 	const h = await setup(['pappardelle-app']);
 	fs.writeFileSync(restartLockPath(h.root, 'app'), `${process.pid}\n`);
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining(`another restart (pid ${process.pid})`),
+	});
 	expect(restarted(h.calls, ['pappardelle-app'])).toStrictEqual([]);
-	expect(
-		h.printed.at(-1)!.includes(`another restart (pid ${process.pid})`),
-	).toBe(true);
 });
 
 test('a lock left by a dead process is taken over', async () => {
@@ -304,7 +319,9 @@ test('a lock left by a dead process is taken over', async () => {
 	// Pids are capped far below this on every supported platform.
 	fs.writeFileSync(restartLockPath(h.root, 'app'), '2147483646\n');
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 });
 
 test('several TUIs restart one at a time, the current session last', async () => {

@@ -53,7 +53,7 @@ import {
 	resumeOrLaunch,
 } from './config-launch-flags.ts';
 import {reportWhileInvalid} from './config-report.ts';
-import {codexRemoteArgs} from './codex-daemon.ts';
+import {codexPartnerArgs, codexRemoteArgs} from './codex-daemon.ts';
 import {createLogger} from './logger.ts';
 import type {PaneLaunchFiles} from './resume-launch.ts';
 import {restoreScript} from './resume-panes.ts';
@@ -746,11 +746,16 @@ export async function prepareAgentLaunch(
 			userHome: homedir(),
 		}),
 	};
-	const remote = isCodexCommand(profile.command)
-		? await codexRemoteArgs(profile.command, cwd, {...process.env, ...env})
+	const codexArgs = isCodexCommand(profile.command)
+		? inputs.partner
+			? await codexPartnerArgs(profile.command, {...process.env, ...env})
+			: await codexRemoteArgs(profile.command, cwd, {...process.env, ...env})
 		: '';
-	const launched = remote
-		? {...profile, args: profile.args ? `${remote} ${profile.args}` : remote}
+	const launched = codexArgs
+		? {
+				...profile,
+				args: profile.args ? `${codexArgs} ${profile.args}` : codexArgs,
+			}
 		: profile;
 	return {
 		kind: 'prepared',

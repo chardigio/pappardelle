@@ -1,4 +1,4 @@
-import type {TerminalBackend} from './backend-port.ts';
+import type {RestartOutcome, TerminalBackend} from './backend-port.ts';
 import type {TerminalBackendName} from './backend.ts';
 import {listKnownRepos} from './state-db.ts';
 import {cliFilePath} from './runtime.ts';
@@ -87,13 +87,15 @@ export async function restartRail(
 	}
 
 	const restarted = await rail.railTools.restart();
-	return restarted.kind === 'restarted' ? 0 : 1;
+	if (restarted.kind === 'restarted') return 0;
+	print(restarted.reason);
+	return 1;
 }
 
 export async function restartRepo(
 	repoName: string,
 	deps: RestartCommandDeps,
-): Promise<number> {
+): Promise<RestartOutcome> {
 	const tui = listRunningTuis(deps.tmux, await deps.knownRepos()).find(
 		running => running.repo === repoName,
 	);
@@ -101,12 +103,24 @@ export async function restartRepo(
 		deps.print(
 			`No running Pappardelle TUI for ${repoName}. Start one with pappardelle.`,
 		);
-		return 0;
+		return {kind: 'restarted'};
 	}
 
-	if (!(await restartAndVerifyTui(tui, deps.launchCommand, deps.cliPath, deps)))
-		return 1;
-	return deps.inTmux || !deps.isTTY ? 0 : deps.attach(tui.session);
+	const restarted = await restartAndVerifyTui(
+		tui,
+		deps.launchCommand,
+		deps.cliPath,
+		deps,
+	);
+	if (restarted.kind === 'failed' || deps.inTmux || !deps.isTTY)
+		return restarted;
+	const status = deps.attach(tui.session);
+	return status === 0
+		? restarted
+		: {
+				kind: 'failed',
+				reason: `Restarted ${tui.session}, but tmux attach exited ${status}`,
+			};
 }
 
 export async function hardRestart(

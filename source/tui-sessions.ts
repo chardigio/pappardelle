@@ -1,3 +1,4 @@
+import type {RestartOutcome} from './backend-port.ts';
 import {bunIsolationArgs, cliFilePath} from './runtime.ts';
 import {pathExists} from './path-exists.ts';
 import {homedir} from 'node:os';
@@ -238,7 +239,8 @@ async function waitForTuiMarker(
 			paneId,
 			'#{pane_dead}',
 		]);
-		if (pane.status !== 0 || pane.stdout.trim() === '1') {
+		// tmux answers for a pane that is gone too, with an empty line.
+		if (pane.status !== 0 || pane.stdout.trim() !== '0') {
 			return {status: 'exited'};
 		}
 
@@ -247,21 +249,26 @@ async function waitForTuiMarker(
 	}
 }
 
+function restartFailure(reason: string): RestartOutcome {
+	return {kind: 'failed', reason};
+}
+
 // With an `expectedCliPath`, a TUI that comes up on any other build is a
-// failure. Returns whether the TUI is confirmed running.
+// failure.
 export async function restartAndVerifyTui(
 	tui: RunningTui,
 	command: string,
 	expectedCliPath: string | null,
 	deps: RestartTuiDeps,
-): Promise<boolean> {
+): Promise<RestartOutcome> {
 	const timing = {...DEFAULT_RESTART_TIMING, ...deps.timing};
 	const lockDeadline = Date.now() + timing.lockTimeoutMs;
 	let lock = await tryRestartLock(deps.repoStateRoot, tui.repo);
 	while (!lock.held) {
 		if (lock.error !== undefined || Date.now() >= lockDeadline) {
-			deps.print(`Couldn't restart ${tui.session}: ${lockRefusal(lock)}`);
-			return false;
+			return restartFailure(
+				`Couldn't restart ${tui.session}: ${lockRefusal(lock)}`,
+			);
 		}
 
 		await Bun.sleep(timing.pollMs);
@@ -280,8 +287,9 @@ export async function restartAndVerifyTui(
 			? restartPane(pane.paneId, command, deps.tmux)
 			: pane;
 		if (!restarted.ok) {
-			deps.print(`Couldn't restart ${tui.session}: ${restarted.reason}`);
-			return false;
+			return restartFailure(
+				`Couldn't restart ${tui.session}: ${restarted.reason}`,
+			);
 		}
 
 		const ready = await waitForTuiMarker(
@@ -290,19 +298,17 @@ export async function restartAndVerifyTui(
 			timing,
 		);
 		if (ready.status === 'exited') {
-			deps.print(
+			return restartFailure(
 				`${tui.session} exited during startup; see ~/.pappardelle/logs`,
 			);
-			return false;
 		}
 
 		if (ready.status === 'timeout') {
-			deps.print(
+			return restartFailure(
 				`${tui.session} did not report ready within ${Math.round(
 					timing.readyTimeoutMs / 1000,
 				)}s`,
 			);
-			return false;
 		}
 
 		const {cliPath, sha} = ready.marker;
@@ -310,14 +316,13 @@ export async function restartAndVerifyTui(
 			expectedCliPath !== null &&
 			!(await sameFile(cliPath, expectedCliPath))
 		) {
-			deps.print(
+			return restartFailure(
 				`${tui.session} is running ${cliPath}, not ${expectedCliPath}`,
 			);
-			return false;
 		}
 
 		deps.print(`${tui.session} is running ${cliPath} (${sha})`);
-		return true;
+		return {kind: 'restarted'};
 	} finally {
 		await lock.release();
 	}
@@ -333,7 +338,9 @@ export async function restartTuis(
 	const failed: string[] = [];
 	for (const tui of orderCurrentLast(tuis, tui => tui.session === current)) {
 		// One at a time: restarting the current session may end this process.
-		if (!(await restartAndVerifyTui(tui, command, null, deps))) {
+		const restarted = await restartAndVerifyTui(tui, command, null, deps);
+		if (restarted.kind === 'failed') {
+			deps.print(restarted.reason);
 			failed.push(tui.session);
 		}
 	}

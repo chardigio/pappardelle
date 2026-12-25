@@ -20,8 +20,10 @@ import {
 } from './config.ts';
 import {readCheckout, type CheckoutLookup} from './space-target.ts';
 import {
+	configExists,
 	currentConfig,
 	fileConfigSource,
+	missingConfigMessage,
 	openConfig,
 	requireConfig,
 	resolveBackend,
@@ -346,8 +348,8 @@ const verbs: Record<string, Verb> = {
 	},
 
 	/**
-	 * Whether the config idow reads is usable, checked with the validator the
-	 * TUI runs, so idow refuses the same configs. Takes the same roots as
+	 * Whether the config idow reads exists and is usable, checked as the TUI
+	 * checks it, so idow refuses the same configs. Takes the same roots as
 	 * `check-agent-profile`.
 	 */
 	async 'check-config'(args) {
@@ -356,9 +358,14 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'check-config needs --project-root <dir> and --main-root <dir>',
 			);
-		const {load} = await idowConfig(paths);
-		if (load.kind !== 'invalid') return 0;
-		console.error(`Error: ${formatConfigErrors(load.errors)}`);
+		const snapshot = await idowConfig(paths);
+		if (!configExists(snapshot)) {
+			console.error(missingConfigMessage(paths.projectDir!));
+			return 1;
+		}
+
+		if (snapshot.load.kind !== 'invalid') return 0;
+		console.error(`Error: ${formatConfigErrors(snapshot.load.errors)}`);
 		return 1;
 	},
 

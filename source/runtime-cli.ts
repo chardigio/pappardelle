@@ -24,6 +24,7 @@ import {
 	openConfig,
 	resolveBackend,
 } from './config-repository.ts';
+import {loadRepoEnvrc} from './envrc.ts';
 import {isParseArgsError} from './parse-args-error.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
 import {createStateDaos} from './state-daos.ts';
@@ -244,6 +245,7 @@ const verbs: Record<string, Verb> = {
 
 async function run(name: string, verb: Verb, args: string[]): Promise<number> {
 	const here = readCheckout(process.env);
+	await loadRepoEnvrc(here);
 	const config = await openConfig(
 		fileConfigSource({paths: configPathsOf(here)}),
 	);

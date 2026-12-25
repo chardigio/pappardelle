@@ -48,6 +48,23 @@ test('idow creates and reopens real worktrees in the main repository namespace',
 	expect(reopened.includes('Created worktree:')).toBe(false);
 });
 
+test('idow opens a space with only a home config, and refuses with none', async () => {
+	const fixture = setup();
+	const homeDir = path.join(fixture.home, '.pappardelle');
+	const homeLayer = path.join(homeDir, '.pappardelle.yml');
+	fs.mkdirSync(homeDir);
+	fs.renameSync(path.join(fixture.main, '.pappardelle.yml'), homeLayer);
+	fs.rmSync(path.join(fixture.main, '.pappardelle.local.yml'));
+	const output = await fixture.run();
+	expect(output.includes('Workspace test-abc is ready!'), output).toBe(true);
+	expect(output.includes('Profile:   Main config'), output).toBe(true);
+
+	fs.rmSync(homeLayer);
+	const refused = await rejectionOf(fixture.run());
+	expect(refused.message).toContain('No .pappardelle.yml found for this repo');
+	expect(refused.message).toContain(homeLayer);
+});
+
 test("a new worktree links the main checkout's CLAUDE.local.md", async () => {
 	const fixture = setup(true);
 	const notes = path.join(fixture.main, 'CLAUDE.local.md');

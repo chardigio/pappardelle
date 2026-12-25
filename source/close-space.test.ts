@@ -58,9 +58,10 @@ test('without an issue only the global hooks run', () => {
 test('runCloseHooks passes the space key and repo context to the hooks', async () => {
 	const calls: unknown[] = [];
 	const result = await runCloseHooks(
-		{name: 'STA-1', worktreePath: '/wt/STA-1', trackerIssue: null},
+		{name: 'STA-1', trackerIssue: null},
 		{
 			config: fixedConfig(config),
+			worktreePath: async key => `/wt/${key}`,
 			async runDeinit(commands, worktreePath, context) {
 				calls.push({commands: names(commands), worktreePath, context});
 				return {success: false, failedCommand: 'global'};
@@ -107,7 +108,7 @@ agent_profiles:
 `,
 	);
 	const result = await runCloseHooks(
-		{name: 'STA-1', worktreePath: dir, trackerIssue: null},
+		{name: 'STA-1', trackerIssue: null},
 		closeHooksDeps(
 			await openConfig(
 				fileConfigSource({
@@ -115,6 +116,7 @@ agent_profiles:
 				}),
 			),
 			{repoName: 'repo', repoRoot: dir, mainRoot: dir},
+			{get: () => ({kind: 'unknown'})},
 		),
 	);
 	expect(result.kind).toBe('config-invalid');

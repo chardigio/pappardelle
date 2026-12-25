@@ -26,16 +26,13 @@ test('a test run has its status socket with its database, outside the user’s s
 	expect(path.dirname(dbPath)).not.toBe(DEFAULT_STATE_DIR);
 });
 
-test('an empty variable is the default database and socket, not a temporary database', () => {
+test('an empty variable is the default database and sockets, not a temporary database', () => {
 	expect(
 		readStateSettings({
 			PAPPARDELLE_STATE_DB: '',
 			PAPPARDELLE_STATUS_SOCKET: '',
+			PAPPARDELLE_TMUX_SOCKET: '',
 		}),
 	).toStrictEqual(readStateSettings({}));
-});
-
-test('an empty inner tmux socket is kept, not replaced by the default one', () => {
 	expect(readStateSettings({}).innerSocket).toBe('pappardelle_inner');
-	expect(readStateSettings({PAPPARDELLE_TMUX_SOCKET: ''}).innerSocket).toBe('');
 });

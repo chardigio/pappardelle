@@ -27,7 +27,6 @@ import type {StateDaos} from './state-daos.ts';
 import {MAIN_WORKTREE_KEY, tearDownSpace} from './space-utils.ts';
 import {childrenOf} from './station.ts';
 import {qaSimulatorCleanup} from './qa-simulator.ts';
-import {getWorktreePath} from './tmux.ts';
 import type {IssueReads} from './tracker.ts';
 
 // `pappardelle close <space>`: the CLI twin of pressing x in the TUI, for
@@ -46,7 +45,6 @@ export type CloseCommandDeps = {
 	isPartnerAgent?: (key: string) => Promise<boolean>;
 	stations: () => StationsLookup;
 	getIssue: (key: string) => Promise<TrackerIssue | null>;
-	worktreePath: (key: string) => Promise<string | null>;
 	runHooks: (space: ClosingSpace) => Promise<CloseHooksOutcome>;
 	killSpaceSessions: (key: string) => Promise<KillOutcome>;
 	cleanup: (key: string) => Promise<boolean>;
@@ -102,7 +100,6 @@ export async function runCloseCommand(
 	deps.print('Running pre_workspace_deinit hooks...');
 	const deinit = await deps.runHooks({
 		name: key,
-		worktreePath: await deps.worktreePath(key),
 		trackerIssue,
 	});
 	switch (deinit.kind) {
@@ -229,9 +226,11 @@ export function defaultCloseCommandDeps(
 	return {
 		registry: daos.registry,
 		getIssue: async key => issues.getIssue(key),
-		worktreePath: async key => getWorktreePath(daos.spaceIdentities, key),
 		async runHooks(space) {
-			return runCloseHooks(space, closeHooksDeps(config, checkout));
+			return runCloseHooks(
+				space,
+				closeHooksDeps(config, checkout, daos.spaceIdentities),
+			);
 		},
 		async killSpaceSessions(key) {
 			return runtime.kill({repo, key});

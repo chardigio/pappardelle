@@ -1,10 +1,10 @@
 import {execFile, execFileSync} from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 import {describe, expect, test} from 'bun:test';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {startIsolatedRex} from '../test/helpers/isolated-rex.ts';
 import {TEST_REAL_REX} from '../test/helpers/test-run-env.ts';
+import {stubRex} from '../test/helpers/stub-rex.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {KIND_LABEL} from './herdr/terminals.ts';
 import {createStateDaos} from './state-daos.ts';
@@ -195,34 +195,6 @@ test('current-space is none in a terminal that is gone, and in one of another re
 	expect(await ask('other', agent.address)).toStrictEqual(none);
 	expect(await ask('repo', 't-gone')).toStrictEqual(none);
 });
-
-/**
- * A `rex` whose `do` worker answers every request with an empty result and,
- * like the real one, runs until its stdin closes. It logs the server each
- * run was pointed at, `default` for none.
- */
-function stubRex(): {bin: string; servers: () => string[]} {
-	const bin = tempDir('rtc-rex-');
-	const log = path.join(bin, 'servers');
-	fs.writeFileSync(
-		path.join(bin, 'rex'),
-		[
-			'#!/bin/sh',
-			`if [ "$1" = -S ]; then echo "$2"; else echo default; fi >>'${log}'`,
-			'while [ "$1" != do ]; do shift; done',
-			'while IFS= read -r len; do',
-			'  id=$(head -c "$len" | sed \'s/.*"id":\\([0-9]*\\).*/\\1/\')',
-			'  printf \'{"id":%s,"ok":true,"result":{}}\\n\' "$id"',
-			'done',
-		].join('\n'),
-		{mode: 0o755},
-	);
-	return {
-		bin,
-		servers: () =>
-			fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [],
-	};
-}
 
 /** `agent-live` on Rex through the stub, with `env` over a throwaway HOME. */
 async function rexAgentLive(

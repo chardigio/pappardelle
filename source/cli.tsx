@@ -28,6 +28,7 @@ import {
 	processBackendDeps,
 	railToolsFor,
 	readSettings,
+	withRailRexServer,
 	type Settings,
 } from './backends.ts';
 import {layoutInputs} from './layout-plan.ts';
@@ -35,7 +36,6 @@ import {listOpenSpaces} from './space-registry.ts';
 import {rendererOutput, type RendererOutput} from './renderer-output.ts';
 import {StatusReporter, statusReportWriter} from './status-report.ts';
 import {
-	getDefaultHomeConfigDir,
 	configPathsOf,
 	checkAgentProfile,
 	unknownAgentProfileMessage,
@@ -50,6 +50,7 @@ import {
 	currentConfig,
 	configExists,
 	fileConfigSource,
+	missingConfigMessage,
 	openConfig,
 	providerSettings,
 	resolveBackend,
@@ -65,6 +66,7 @@ import {
 
 // Capture stderr early so OpenTUI/React rendering errors go to the log file
 captureStderr();
+import {loadRepoEnvrc} from './envrc.ts';
 import {bootstrapRepo} from './repo-bootstrap.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
 import {isLinearIssueUrl, spaceKeyTyped} from './issue-utils.ts';
@@ -217,16 +219,7 @@ async function requireUsableConfig(
 	if (lookup.kind !== 'checkout') throw notInRepo();
 
 	if (!configExists(await currentConfig(repoConfig))) {
-		throw unusable(
-			'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
-			'',
-			'\x1b[33mPappardelle requires a configuration file to operate.\x1b[0m',
-			'',
-			`Create .pappardelle.yml at: ${lookup.checkout.repoRoot}/.pappardelle.yml`,
-			`Or set machine-wide defaults in: ${getDefaultHomeConfigDir()}/.pappardelle.yml`,
-			'',
-			'See https://github.com/chardigio/pappardelle for the configuration schema.',
-		);
+		throw unusable(missingConfigMessage(lookup.checkout.repoRoot));
 	}
 
 	return lookup.checkout;
@@ -259,13 +252,7 @@ async function main(): Promise<number> {
 
 	// A subcommand's modules load when it runs, so starting the TUI doesn't pay
 	// for them.
-	if (process.argv[2] === 'mcp' && process.argv[3] === 'install') {
-		const {defaultMcpInstallDeps, installMcpServer} =
-			await import('./mcp-install.ts');
-		return installMcpServer(await defaultMcpInstallDeps());
-	}
-
-	if (process.argv[2] === 'mcp') {
+	if (process.argv[2] === 'mcp' && process.argv[3] !== 'install') {
 		await import('./mcp-cli.ts');
 		return 0;
 	}
@@ -280,6 +267,14 @@ async function main(): Promise<number> {
 	) {
 		process.chdir(mainRootOf(lookup));
 		lookup = readCheckout(process.env);
+	}
+
+	await loadRepoEnvrc(lookup);
+
+	if (process.argv[2] === 'mcp') {
+		const {defaultMcpInstallDeps, installMcpServer} =
+			await import('./mcp-install.ts');
+		return installMcpServer(await defaultMcpInstallDeps());
 	}
 
 	const repoNameHere = () => {
@@ -493,13 +488,13 @@ async function main(): Promise<number> {
 	// Neither restart nor update takes positional arguments; reject extra words
 	// here (after parseCli reads flags in any order) so `--yes restart extra` cannot
 	// fall through to the new-issue prompt branch.
-	const unexpectedArgs = unexpectedSubcommandArgs(cli.input);
+	const unexpectedArgs = unexpectedSubcommandArgs(cli);
 	if (unexpectedArgs !== null) {
 		console.error(unexpectedArgs);
 		return 2;
 	}
 
-	const misplacedFlags = flagsBeforeCommand(process.argv.slice(2), cli.input);
+	const misplacedFlags = flagsBeforeCommand(process.argv.slice(2), cli);
 	if (misplacedFlags !== null) {
 		console.error(misplacedFlags);
 		return 2;
@@ -548,11 +543,11 @@ async function main(): Promise<number> {
 
 	const pappardelleDir = installationRoot;
 
-	const isRestart = cli.input.length === 1 && cli.input[0] === 'restart';
+	const isRestart = cli.command === 'restart';
 
 	// Dispatched before requireUsableConfig so these work from any directory, not just a
 	// repo with a .pappardelle.yml.
-	if (cli.input.length === 1 && cli.input[0] === 'update') {
+	if (cli.command === 'update') {
 		const settings = await readSettings(process.env);
 		return runUpdateCommand(
 			{restartTuis: cli.flags.restartTuis},
@@ -596,7 +591,7 @@ async function main(): Promise<number> {
 
 	// The detached half of a self-close. Its cwd is the main repo root and its key
 	// is already resolved, and the worktree it was asked from may be gone.
-	if (cli.input[0] === 'close' && cli.flags.teardownOnly) {
+	if (cli.command === 'close' && cli.flags.teardownOnly) {
 		if (cli.input.length !== 2) return 1;
 		const checkout = requireCheckout(lookup);
 		const {settings, daos, issues} = await bootstrapRepo(
@@ -624,13 +619,24 @@ async function main(): Promise<number> {
 
 	if (isRestart && cli.flags.hard) {
 		const settings = await readSettings(process.env);
-		const tools = railToolsFor(backendName, repoNameHere, settings);
+		await prepareStateDb({settings: settings.state});
+		const repo = repoNameOf(lookup);
+		const rail =
+			repo === undefined
+				? null
+				: createStateDaos({settings: settings.state, repo}).tuiMarker.read();
+		const tools = railToolsFor(
+			backendName,
+			repoNameHere,
+			withRailRexServer(settings, rail),
+		);
 		if (!tools?.hardRestart) {
-			console.log(railNotSupported('pappardelle restart --hard', backendName));
+			console.error(
+				railNotSupported('pappardelle restart --hard', backendName),
+			);
 			return 1;
 		}
 
-		await prepareStateDb({settings: settings.state});
 		const res = await tools.hardRestart(cli.flags.yes ?? false);
 		if (res.kind === 'failed') {
 			console.error(res.reason);
@@ -640,7 +646,7 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
-	if (cli.input[0] === 'link-pr') {
+	if (cli.command === 'link-pr') {
 		try {
 			if (cli.input.length !== 2)
 				throw new Error(
@@ -697,12 +703,12 @@ async function main(): Promise<number> {
 
 	if (isRestart) {
 		return restartRail(await terminalBackend({settings, daos}), line => {
-			console.log(line);
+			console.error(line);
 		});
 	}
 
 	// Handle `pappardelle highlight STA-XXX`: record the request and exit
-	if (cli.input[0] === 'highlight') {
+	if (cli.command === 'highlight') {
 		const issueKey = cli.input[1];
 		if (!issueKey) {
 			console.error('Usage: pappardelle highlight <issue-key> [--focus]');
@@ -717,7 +723,7 @@ async function main(): Promise<number> {
 	}
 
 	// Handle `pappardelle send STA-XXX text` — submit a prompt to a space's agent
-	if (cli.input[0] === 'send') {
+	if (cli.command === 'send') {
 		const {
 			key: rawKey,
 			text: argText,
@@ -779,8 +785,9 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
-	if (cli.input[0] === 'station-chef' || cli.input[0] === 'promote') {
-		const [verb, rawKey] = cli.input;
+	if (cli.command === 'station-chef' || cli.command === 'promote') {
+		const {command: verb} = cli;
+		const [, rawKey] = cli.input;
 		if (cli.input.length > 2) {
 			console.error(
 				`Usage: ${verb === 'promote' ? PROMOTE_USAGE : STATION_CHEF_USAGE}`,
@@ -847,7 +854,7 @@ async function main(): Promise<number> {
 		return 1;
 	}
 
-	if (cli.input[0] === 'close') {
+	if (cli.command === 'close') {
 		const rawKey = cli.input[1];
 		if (!rawKey || cli.input.length !== 2) {
 			console.error('Usage: pappardelle close <issue-key> [--yes]');
@@ -868,7 +875,7 @@ async function main(): Promise<number> {
 		);
 	}
 
-	if (cli.input[0] === 'spaces') {
+	if (cli.command === 'spaces') {
 		const {runSpacesCommand} = await import('./spaces-command.ts');
 		const {runtime, tmuxDetails} = await terminalBackend({settings, daos});
 		return runSpacesCommand({
@@ -890,7 +897,7 @@ async function main(): Promise<number> {
 		});
 	}
 
-	if (cli.input[0] === 'read') {
+	if (cli.command === 'read') {
 		const rawKey = cli.input[1];
 		if (!rawKey || cli.input.length > 2) {
 			console.error('Usage: pappardelle read <issue-key> [--turns N] [--json]');

@@ -7,8 +7,11 @@
 
 import path from 'node:path';
 import {codexControlSocket} from './codex-app-server.ts';
+import {codexHome, MCP_SERVER, registeredServer} from './codex-config.ts';
 import {quoteLaunchValue, unwrapCommand} from './config-launch-flags.ts';
+import {expandHome} from './expand-home.ts';
 import {createLogger} from './logger.ts';
+import {pathExists} from './path-exists.ts';
 import {processFailure, runProcess, succeeded} from './subprocess.ts';
 
 const log = createLogger('codex-daemon');
@@ -67,4 +70,44 @@ export async function codexRemoteArgs(
 	}
 
 	return `--remote ${quoteLaunchValue(`unix://${codexControlSocket(daemonEnv)}`)}`;
+}
+
+/**
+ * The args that hand a Codex partner's PAPPARDELLE_* variables to its
+ * Pappardelle MCP server, or '' where Codex has no such server: it refuses to
+ * start on settings for one it doesn't know. Codex passes a server none of
+ * them by itself, and a partner runs in the main checkout, so without its name
+ * the server would answer it as the main space. They keep Codex in-process:
+ * the daemon runs one server for every thread.
+ */
+export async function codexPartnerArgs(
+	command: string,
+	env: NodeJS.ProcessEnv,
+): Promise<string> {
+	const home = expandHome(
+		codexHome({...env, ...unwrapCommand(command)?.env}),
+		env['HOME'],
+	);
+	const file = path.join(home, 'config.toml');
+	if (!(await pathExists(file))) return '';
+	let server;
+	try {
+		server = registeredServer(await Bun.file(file).text());
+	} catch (error) {
+		log.warn(
+			`Could not read ${file}, so this partner's MCP server takes it for the main space`,
+			error instanceof Error ? error : undefined,
+		);
+		return '';
+	}
+
+	if (!server) return '';
+	// The override replaces the list the user gave the server.
+	const names = new Set([
+		...(server.env_vars ?? []).filter(name => typeof name === 'string'),
+		...Object.keys(env).filter(name => name.startsWith('PAPPARDELLE_')),
+	]);
+	return `-c ${quoteLaunchValue(
+		`mcp_servers.${MCP_SERVER}.env_vars=${JSON.stringify([...names])}`,
+	)}`;
 }
