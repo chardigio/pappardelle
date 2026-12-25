@@ -91,7 +91,12 @@ export class WrittenLinks {
 	async add(words: readonly ExpandedWord[], cwd: Values) {
 		if (this.complete) return;
 		const made = await linksMade(words, cwd, this.policy);
-		this.record(made, PLACES.has(linkMaker(words[0]!.spelled)));
+		const [first, ...args] = words;
+		this.record(
+			made,
+			/^(?:cp|ln)$/.test(linkMaker(first!.spelled)) &&
+				args.some(word => SYMBOLIC.test(word.spelled)),
+		);
 	}
 
 	/** Records that anything in `directories` may be a link. */
@@ -145,10 +150,11 @@ export class WrittenLinks {
 		}
 
 		// l/.. is where l leads, not where l is.
-		for (const {index} of target.matchAll(/\/\.\.(?=\/|$)/g)) {
-			const before = await this.passed(target.slice(0, index), true);
-			const rest = target.slice(index + '/../'.length);
-			passed.push(...before.map(each => ({...each, rest, to: null})));
+		const up = /^(.*)\/\.\.(?:\/(.*))?$/.exec(target);
+		if (up) {
+			const [, before = '', rest = ''] = up;
+			for (const each of await this.passed(before, true))
+				passed.push({...each, rest, to: null});
 		}
 
 		return passed;
@@ -350,9 +356,7 @@ function placed(
 	);
 	if (to && Math.max(...pairs) > MAX_PAIRS)
 		return to.flatMap((at): Made[] => [
-			links
-				? {kind: 'link', at, to: null}
-				: {kind: 'unpacked', at: path.posix.dirname(at), inUse: null},
+			{kind: 'link', at, to: null},
 			{kind: 'unpacked', at, inUse: null, twin: true},
 		]);
 	return to
@@ -458,9 +462,9 @@ export const extracts = (args: readonly ExpandedWord[]): boolean =>
 		).test(spelled),
 	);
 
-/** gh pr checkout, gh repo clone, also after gh's options. */
+/** gh pr checkout, gh -R o/r repo clone, gh issue develop 5 --checkout. */
 const GH_CHECKOUT =
-	/^(?:-\S+ (?:\S+\/\S+ )?)*(?:\w+ (?:-\S+ (?:\S+\/\S+ )?)*)?(?:checkout|clone|co|fork)\b/;
+	/^(?:-\S+ (?:(?:\S+\/|\$)\S+ )?)*(?:\w+ (?:-\S+ (?:(?:\S+\/|\$)\S+ )?)*)?(?:checkout|clone|co|fork)\b|^(?:issue develop|repo create)\b.* --(?:checkout|clone)\b/;
 /** The programs that unpack files, and the arguments they do it with. */
 const UNPACKS: ReadonlyMap<string, RegExp> = new Map([
 	['7z', /(?:^| )[ex] /],
@@ -513,7 +517,15 @@ async function linksMade(
 	const has = (option: RegExp) => args.some(word => mayBe(word, option));
 	// They can keep the whole path of what they copy, or only what is in it.
 	if (name === 'rsync' || (name === 'cp' && has(/^--pa/)))
-		return has(KEEPS_LINKS) ? unpacked(cwd, args) : [];
+		return has(KEEPS_LINKS)
+			? together(
+					// The last operand may be an option's value, so any but the first.
+					...args
+						.filter(word => !isOption(word))
+						.slice(1)
+						.map(word => unpackedIn(pathsOf(word, cwd), cwd)),
+				)
+			: [];
 	if (PLACES.has(name)) {
 		const [into] = valuesAfter(args, /^(?:-[A-Za-su-z]*t|--t[\w-]*(?:=|$))/);
 		const symbolic = has(SYMBOLIC);

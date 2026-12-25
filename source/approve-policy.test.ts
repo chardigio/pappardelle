@@ -1239,6 +1239,8 @@ test('an option, an alias or a rename hides no link', async () => {
 		'cp -l .claude/settings.json s.json; echo x > s.json',
 		'cp -al .claude c; echo x > c/settings.json',
 		'gh co 5 && rm -rf packages/a/dist',
+		'gh pr -R "$REPO" checkout 5 && rm -rf packages/a/dist',
+		'gh issue develop 5 --checkout && rm -rf packages/a/dist',
 		'gh pr co 5 && rm -rf packages/a/dist',
 		'glab -R o/r mr co 5 && rm -rf packages/a/dist',
 		'rsync -aR sub/h /tmp/q-a/; rm -rf /tmp/q-a/sub/h/x',
@@ -1266,6 +1268,13 @@ test('a command that only looks like one that makes links holds nothing', async 
 		'pip install patch requests && rm -rf packages/a/dist',
 		'rsync -a src/ /tmp/q-a/s/ && rm -rf /tmp/q-a/s/x',
 		'ln -s a l && git push origin sd-x',
+		'cd packages/a && cp src/x.ts "$OUT" && git push origin sd-x',
+		'cp src/x.ts "$OUT"; echo x > .vscode/settings.json',
+		'for f in p q r s t; do mv "$f.new" "$f"; done; rm -rf packages/a/dist',
+		'rsync -a dist/ host:/srv/ && rm -rf packages/a/dist',
+		'rsync -a --exclude .git ./ /tmp/q-a/w/',
+		'ln -s /home/u/.codex /tmp/q-a/home/.codex',
+		'npx vitest -t "link opens page" && rm -rf packages/a/dist',
 	])
 		expect(await approved(command), command).toBe(true);
 });
@@ -1295,6 +1304,9 @@ test('a prompt with no known directory is taken to run in the worktree', async (
 	for (const command of [
 		'ln -s /home/u /tmp/q-a/l; rm -rf /tmp/q-a/l/x',
 		'ln -s /tmp/q-a a; ln -s /home/u a/l; rm -rf /tmp/q-a/l/x',
+		'cd "$D"; ln -s /home/u l; rm -rf /tmp/q-a/l/x',
+		`cd source; ln -s /home/u l; rm -rf ${policy.worktree}/source/l/x`,
+		'env -C /tmp/q-a ln -s /home/u l; rm -rf /tmp/q-a/l/x',
 	])
 		expect(await judge(command), command).toBe(false);
 });

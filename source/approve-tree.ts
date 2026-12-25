@@ -54,6 +54,8 @@ import {
 const MAX_NESTING = 5;
 /** How many programs may each run the next: strace nice bash …. */
 const MAX_CHAIN = 10;
+/** Where a command with one of these runs is no longer where it started. */
+const MOVES = /\b(?:cd|chdir|popd|pushd)\b|\benv\b.*\s-C|\s-execdir\b/;
 /** How many places links may lead one write to. */
 const MAX_LINKS = 200;
 
@@ -185,9 +187,12 @@ export async function checkTree(
 			return found;
 		},
 	};
-	const start =
-		surroundings.cwd ?? (policy.worktree ? [policy.worktree] : null);
-	const links = new WrittenLinks(once, surroundings.cwd ? null : start);
+	const links = new WrittenLinks(
+		once,
+		surroundings.cwd || !policy.worktree || MOVES.test(command)
+			? null
+			: [policy.worktree],
+	);
 	const verdict = await checkScript(command, once, links, surroundings);
 	if (verdict.kind === 'hold' || links.none) return verdict;
 	// Again, now that every link it can make is known, whichever runs first.
@@ -428,7 +433,8 @@ class Check {
 					? [named]
 					: word.spelled.split(/[\s;&|()`]+/).map(each => programName(each));
 				const runs = names.some(each => runsWhenNamed(each));
-				if (!runs && !names.some(each => makesLinks(each))) continue;
+				if (!runs && !names.some(each => makesLinks(each) && !WORDS.has(each)))
+					continue;
 				const verdict = await anywhere.scripts([word.spelled]);
 				if (verdict.kind === 'approve') continue;
 				if (runs) return verdict;
@@ -440,8 +446,7 @@ class Check {
 				if (verdict.kind === 'hold' || !TAKES_TEXT.has(named)) return verdict;
 			} else if (
 				makesLinks(named) &&
-				// npm version patch --no-git-tag-version
-				!/^(?:link|patch|rename)$/.test(named) &&
+				!WORDS.has(named) &&
 				index < words.length - 1
 			) {
 				await this.links.add(words.slice(index), null);
@@ -692,7 +697,7 @@ class Check {
 					value.startsWith('/') ? value : `${from}/${value}`,
 				);
 				for (const target of placed ?? [value])
-					if (await this.linkedToAgentConfig(target, roots)) return held;
+					if (await this.linkedToAgentConfig(target, roots, what)) return held;
 			}
 		}
 
@@ -708,6 +713,7 @@ class Check {
 	private async linkedToAgentConfig(
 		target: string,
 		roots: readonly string[],
+		what: string,
 	): Promise<boolean> {
 		// A link to a link adds where that one leads.
 		const paths = new Set([target]);
@@ -726,7 +732,8 @@ class Check {
 					: path.posix.join(path.posix.dirname(at), to, rest);
 				if (
 					led.startsWith('/')
-						? (HOME_CONFIG.test(led) &&
+						? (what !== 'ln' &&
+								HOME_CONFIG.test(led) &&
 								!this.policy.roots.some(root => led.startsWith(root))) ||
 							(await this.isAgentConfig(led, roots))
 						: namesAgentConfig(led.replace(/^(?:\.\.\/)+/, ''))
@@ -946,6 +953,9 @@ function mayBeAgentConfig(relative: string): boolean {
 		name => glob.match(name) && isAgentConfig([name, ...rest].join('/')),
 	);
 }
+
+/** Link makers that are more often only a word: npm version patch. */
+const WORDS = new Set(['link', 'patch', 'rename']);
 
 /** Agent configuration in a home directory: ~/.claude/settings.json. */
 const HOME_CONFIG =
