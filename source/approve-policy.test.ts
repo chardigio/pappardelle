@@ -1034,3 +1034,288 @@ test('the rules over the parsed command leave everyday commands alone', async ()
 		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
 	}
 });
+
+test('a delete through a link the same command makes holds', async () => {
+	for (const command of [
+		'ln -s /home/u /tmp/q-a/l; rm -rf /tmp/q-a/l/x',
+		'ln -s /home/u l && rm -rf l/x',
+		'ln -s /home/u l; rm -rf l/',
+		'ln -s /home/u l; find l/ -delete',
+		'ln -s /home/u l; find l/x -name y -exec rm {} +',
+		'ln -s /home/u l && cd l && rm -rf x',
+		'ln -s /home/u/work && rm -rf work/x',
+		'ln -s /home/u/work . && rm -rf work/x',
+		'ln -s -t /tmp/q-a /home/u && rm -rf /tmp/q-a/u/x',
+		'ln -s /home/u L; rm -rf l/x',
+		// ln puts it inside a directory that is there, and replaces a link.
+		'ln -sfn /home/u dist; rm -rf dist/u/x',
+		'ln -sfn /home/u dist; rm -rf dist/x',
+		'cp -s /home/u l; rm -rf l/x',
+		'ln -s -S .bak /home/u l; rm -rf l/x',
+		'ln {-s,-f} /home/u l; rm -rf l/x',
+		'ln -s /home/u /tmp/q-*/l; rm -rf /tmp/q-a/l/x',
+		// Through another link made here.
+		'ln -s /tmp/q-a a; ln -s /home/u a/l; rm -rf /tmp/q-a/l/x',
+		'ln -s /tmp/q-a a; tar xf a.tgz -C a; rm -rf /tmp/q-a/p/x',
+	]) {
+		expect(await approved(command), command).toBe(false);
+	}
+});
+
+test('a link is found wherever in the command it is made', async () => {
+	for (const command of [
+		'(ln -s /home/u l); rm -rf l/x',
+		'f() { ln -s /home/u l; }; f; rm -rf l/x',
+		'f() { ln -s /home/u $1; }; f l; rm -rf l/x',
+		'for i in a b; do ln -s /home/u $i; done; rm -rf b/x',
+		'for i in 1 2; do rm -rf l/x; ln -s /home/u l; done',
+		'L=l; ln -s /home/u $L; rm -rf l/x',
+		'ln -s /home/u $L; rm -rf a/b',
+		'rm -rf l/x & ln -s /home/u l',
+		"trap 'rm -rf l/x' EXIT; ln -s /home/u l",
+		"bash -c 'ln -s /home/u l'; rm -rf l/x",
+		'strace ln -s /home/u l; rm -rf l/x',
+		"nix-shell --run 'ln -s /home/u l'; rm -rf l/x",
+		'cat list | xargs ln -s /home/u; rm -rf a/b',
+		'find . -name x -exec ln -sfn /home/u {} +; rm -rf a/x/y',
+		'. ./env.sh; ln -s /home/u l; rm -rf /tmp/q-a/l/x',
+		'cd "$D"; tar xf a.tgz -C out; rm -rf /tmp/q-a/out/p/x',
+		'cd "$D"; cp -a h l; rm -rf /tmp/q-a/l/x',
+		'D=$(mktemp -d) && cd "$D" && git clone https://x/r.git && rm -rf "$D/r/a/b"',
+		'ln $F /home/u l; rm -rf l/x',
+		'F=-s; [ -n "$V" ] && F=-sf; ln $F /home/u l; rm -rf l/x',
+		'ln -s $ARGS; rm -rf /tmp/q-a/l/x',
+	]) {
+		expect(await approved(command), command).toBe(false);
+	}
+});
+
+test('a link that is moved or copied is still a link', async () => {
+	// h is a link to the home directory on the disk.
+	for (const command of [
+		'mv h l; rm -rf l/x',
+		'git mv h l; rm -rf l/x',
+		'cp -a h l; rm -rf l/x',
+		'cp -r h /tmp/q-a; rm -rf /tmp/q-a/h/x',
+		'ln h l; rm -rf l/x',
+		'cp -a . /tmp/q-a/w; rm -rf /tmp/q-a/w/h/x',
+		'rsync -a ./ /tmp/q-a/w/; rm -rf /tmp/q-a/w/h/x',
+		'mv * /tmp/q-a; rm -rf /tmp/q-a/h/x',
+		'ln -s /home/u l; mv l m; cp -a m n; rm -rf n/x',
+	]) {
+		expect(await approved(command), command).toBe(false);
+	}
+});
+
+test('files that are unpacked or checked out may be links', async () => {
+	for (const command of [
+		'tar xf a.tgz -C /tmp/q-a && rm -rf /tmp/q-a/p/x',
+		'tar xf a.tgz && rm -rf p/x',
+		'unzip a.zip -d /tmp/q-a; rm -rf /tmp/q-a/p/x',
+		'git checkout x && rm -rf packages/a/dist',
+		'git checkout x -- packages/a && rm -rf packages/a/dist',
+		'git -C sub pull; rm -rf packages/a/dist',
+		'git clone https://x/r.git /tmp/q-a/r && rm -rf /tmp/q-a/r/a/b',
+		'git worktree add /tmp/q-a/w && rm -rf /tmp/q-a/w/a/b',
+		'patch -p1 < x.diff; rm -rf a/b',
+		'unzip -o a.zip; rm -rf a/b',
+		'patch -d /tmp/q-a/r -p1 < x.diff; rm -rf /tmp/q-a/r/a/b',
+		'find . | cpio -pdm /tmp/q-a/w; rm -rf /tmp/q-a/w/a/b',
+		'tar xzfC a.tgz /tmp/q-a/w; rm -rf /tmp/q-a/w/a/b',
+		'rsync -a host:/srv/x /tmp/q-a/; rm -rf /tmp/q-a/x/y',
+		'docker cp c:/x /tmp/q-a/r; rm -rf /tmp/q-a/r/a/b',
+		'gh pr checkout 5 && rm -rf packages/a/dist',
+		'glab mr checkout 5 && rm -rf packages/a/dist',
+		'git clone . /tmp/q-a/r && rm -rf /tmp/q-a/r/a/b',
+		'git clone -b feature/x git@x:r.git && rm -rf r/a/b',
+		'git checkout x -- packages/* && rm -rf packages/a/dist',
+		`git checkout x -- ':/packages' && rm -rf packages/a/dist`,
+		'git --work-tree=/tmp/q-a/r checkout x; rm -rf /tmp/q-a/r/a/b',
+		'GIT_WORK_TREE=/tmp/q-a/r git checkout -f; rm -rf /tmp/q-a/r/a/b',
+	]) {
+		expect(await approved(command), command).toBe(false);
+	}
+});
+
+test('a tmux socket or a write to agent configuration through a new link holds', async () => {
+	for (const command of [
+		'ln -s /tmp/tmux-1000 /tmp/q-a/l; tmux -S /tmp/q-a/l/default kill-server',
+		'ln -s "$PWD" c; echo x > c/.claude/settings.json',
+		`ln -s ${worktree} /tmp/q-a/c; cp x /tmp/q-a/c/.mcp.json`,
+		'ln -s $X c; cp x c/settings.json',
+		'ln -s ../.claude/settings.json sub/c; echo x > sub/c',
+		'cd "$X"; ln -s ../.claude sub/c; echo x > sub/c/settings.json',
+	]) {
+		expect(await approved(command), command).toBe(false);
+	}
+});
+
+test('a new link leaves everyday commands alone', async () => {
+	for (const command of [
+		'git checkout main && rm -rf dist',
+		'git checkout -b sd-x && rm -rf packages/a/dist',
+		'git checkout -- package.json && rm -rf packages/a/dist',
+		'git stash list; rm -rf packages/a/dist',
+		'git merge main && bun install && echo x > source/a.ts',
+		'tar xf a.tgz && rm a.tgz',
+		'tar xf a.tgz -C /tmp/q-a && rm -rf /tmp/q-a/p',
+		'git clone https://x/r.git /tmp/q-a/r && rm -rf /tmp/q-a/r/.git',
+		'git archive HEAD | tar -x -C /tmp/q-a/r && ln -s "$PWD/node_modules" /tmp/q-a/r/node_modules',
+		'cp -a source /tmp/q-a/s && rm -rf /tmp/q-a/s/x',
+		'mv /tmp/q-a/out/* /tmp/q-a && rmdir /tmp/q-a/out',
+		'mv a b; rm -rf b/c',
+		'ln -s /home/u l; rm l',
+		'rm -rf node_modules; ln -s /home/u/node_modules node_modules',
+		'ln -sfn /usr/bin/bun /tmp/q-a/bun; ln -sfn /usr/bin/git /tmp/q-a/git',
+		'ln -s $X c; echo x > c/notes.md',
+		'ln -s $X c; rm -rf packages/a/dist',
+		'tar xf /tmp/a.tgz -C ~/.local && rm /tmp/a.tgz',
+		'cp -a dist ~/out && rm -rf dist',
+		'mv "$A" "$B"; rm -f /tmp/z',
+		'git -C /tmp/q-a/r checkout main && rm -rf dist',
+		'git restore packages/a/x.ts && rm -rf packages/a/dist',
+		'git pull && cp x .vscode/settings.json',
+		'unzip -l a.zip; rm -rf packages/a/dist',
+		'npm version patch && rm -rf packages/a/dist',
+		`curl -d "here's the link" http://localhost:3000`,
+		`npx vitest -t "won't mv files"`,
+	]) {
+		expect(await approved(command), command).toBe(true);
+	}
+});
+
+test('a push through a link the command makes is held', async () => {
+	for (const command of [
+		'ln -s /home/u l; git -C l push origin sd-x',
+		'ln -s /home/u l; cd l && git push origin sd-x',
+	])
+		expect(await approved(command), command).toBe(false);
+	expect(await approved('git merge main && git push origin sd-x')).toBe(true);
+});
+
+test('a git command in the main checkout leaves a delete in a temp directory alone', async () => {
+	expect(await approved('git pull && rm -f /tmp/msg.txt', main)).toBe(true);
+	expect(
+		await approved('ln -s /home/u /tmp/q-a/l; rm -rf /tmp/q-a/l/x', main),
+	).toBe(false);
+});
+
+test('a long loop of copies is judged without following every pair', async () => {
+	const names = Array.from({length: 60}, (_, index) => `f${index}`).join(' ');
+	expect(
+		await approved(`for f in ${names}; do cp -a src/$f out/$f; done`),
+	).toBe(true);
+	expect(
+		await approved(
+			`for f in ${names}; do ln -s /home/u/$f out/$f; done; rm -rf out/f1/x`,
+		),
+	).toBe(false);
+});
+
+test('an option, an alias or a rename hides no link', async () => {
+	for (const command of [
+		'ln -s -tdist /home/u/work; rm -rf dist/work/x',
+		'rsync -a ./ /tmp/q-a/w/ --exclude node_modules; rm -rf /tmp/q-a/w/h/x',
+		'rsync -aS ./ /tmp/q-a/w/; rm -rf /tmp/q-a/w/h/x',
+		'git -C packages clone https://x/r.git && rm -rf packages/r/a/b',
+		'ln -s /home/u/main/src l; git -C l/.. push origin sd-x',
+		'ln -s /tmp/q-a/s a; ln -s /home/u a/../l; rm -rf /tmp/q-a/l/x',
+		'ln -s /home/u/main $L; git -C l push origin sd-x',
+		'ln -s . $L; cp x l/.mcp.json',
+		'ln -sr . sub/l; cp x sub/l/.mcp.json',
+		'git restore --staged -W -s other packages/a; rm -rf packages/a/dist',
+		'cp -a --parents packages/h /tmp/q-a/; rm -rf /tmp/q-a/packages/h/x',
+		'ln -s /home/u/f l; shred l',
+		'docker container cp c:/x /tmp/q-a/r; rm -rf /tmp/q-a/r/a/b',
+		'7z -y x a.7z; rm -rf p/x',
+		'git apply --stat --apply x.diff; rm -rf packages/a/dist',
+		'ln --sy /home/u l; rm -rf l/x',
+		'tar --ext -f a.tgz; rm -rf p/x',
+		'link h l; rm -rf l/x',
+		'rename h l h; rm -rf l/x',
+		`find sub -name h -exec mv {} l \\; ; rm -rf l/x`,
+		'find sub -name h -exec mv -t /tmp/q-a {} + ; rm -rf /tmp/q-a/h/x',
+		'ln /tmp/tmux-1000/default /tmp/q-a/s2; tmux -S /tmp/q-a/s2 kill-server',
+		'cp -l .claude/settings.json s.json; echo x > s.json',
+		'cp -al .claude c; echo x > c/settings.json',
+		'gh co 5 && rm -rf packages/a/dist',
+		'gh pr -R "$REPO" checkout 5 && rm -rf packages/a/dist',
+		'gh issue develop 5 --checkout && rm -rf packages/a/dist',
+		'gh pr co 5 && rm -rf packages/a/dist',
+		'glab -R o/r mr co 5 && rm -rf packages/a/dist',
+		'rsync -aR sub/h /tmp/q-a/; rm -rf /tmp/q-a/sub/h/x',
+	])
+		expect(await approved(command), command).toBe(false);
+	const many = Array.from({length: 501}, (_, index) => `z${index}`).join(' ');
+	expect(
+		await approved(
+			`ln -s ${many} /tmp/q-a/d/; ln -s /home/u l; git -C l push origin sd-x`,
+		),
+	).toBe(false);
+});
+
+test('a command that only looks like one that makes links holds nothing', async () => {
+	for (const command of [
+		'constructor foo',
+		'git worktree add /tmp/q-a/w x && rm -rf dist/assets',
+		'git clone https://x/r.git /tmp/q-a/r && rm -rf dist/assets',
+		'gh pr create --title "Fix checkout" --body x && rm -rf packages/a/dist',
+		'gh pr list --search "checkout" && rm -rf packages/a/dist',
+		'git checkout -q -b x && rm -rf packages/a/dist',
+		'git switch --create x && rm -rf packages/a/dist',
+		'git bisect log; rm -rf packages/a/dist',
+		'npm version patch --no-git-tag-version && rm -rf packages/a/dist',
+		'pip install patch requests && rm -rf packages/a/dist',
+		'rsync -a src/ /tmp/q-a/s/ && rm -rf /tmp/q-a/s/x',
+		'ln -s a l && git push origin sd-x',
+		'cd packages/a && cp src/x.ts "$OUT" && git push origin sd-x',
+		'cp src/x.ts "$OUT"; echo x > .vscode/settings.json',
+		'for f in p q r s t; do mv "$f.new" "$f"; done; rm -rf packages/a/dist',
+		'rsync -a dist/ host:/srv/ && rm -rf packages/a/dist',
+		'rsync -a --exclude .git ./ /tmp/q-a/w/',
+		'ln -s /home/u/.codex /tmp/q-a/home/.codex',
+		'npx vitest -t "link opens page" && rm -rf packages/a/dist',
+	])
+		expect(await approved(command), command).toBe(true);
+});
+
+test('a long loop in the space holds only what goes through what it made', async () => {
+	const names = Array.from({length: 16}, (_, index) => `f${index}`).join(' ');
+	const loop = `for f in ${names}; do cp -a "src/$f" "/tmp/q-a/s/$f"; done`;
+	expect(await approved(`${loop}; rm -rf /tmp/q-a/s/old`)).toBe(true);
+	expect(await approved(`${loop}; rm -rf /tmp/q-a/s/f3/x`)).toBe(false);
+	expect(
+		await approved(`ln -s /home/u l; ${loop}; git -C l push origin sd-x`),
+	).toBe(false);
+});
+
+test('a prompt with no known directory is taken to run in the worktree', async () => {
+	const judge = async (command: string) => {
+		const verdict = await checkApproval(command, policy, {startDir: null});
+		return verdict.kind === 'approve';
+	};
+
+	for (const command of [
+		'git checkout main && rm -rf /tmp/q-a/dist',
+		'cp -a src out && rm -rf /tmp/q-a/out',
+		'tar xf a.tgz && rm -rf /tmp/q-a/out',
+	])
+		expect(await judge(command), command).toBe(true);
+	for (const command of [
+		'ln -s /home/u /tmp/q-a/l; rm -rf /tmp/q-a/l/x',
+		'ln -s /tmp/q-a a; ln -s /home/u a/l; rm -rf /tmp/q-a/l/x',
+		'cd "$D"; ln -s /home/u l; rm -rf /tmp/q-a/l/x',
+		`cd source; ln -s /home/u l; rm -rf ${policy.worktree}/source/l/x`,
+		'env -C /tmp/q-a ln -s /home/u l; rm -rf /tmp/q-a/l/x',
+	])
+		expect(await judge(command), command).toBe(false);
+});
+
+test('a link to agent configuration outside the space holds a write', async () => {
+	expect(
+		await approved(
+			'ln -s /home/u/.claude /tmp/q-a/l; echo x > /tmp/q-a/l/settings.json',
+		),
+	).toBe(false);
+	expect(await approved('ln -sfn dot /tmp/q-a/home/.codex')).toBe(true);
+});
