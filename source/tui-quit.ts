@@ -5,6 +5,7 @@ import {closePopupLayer, type PopupLayer} from './popup/layer.ts';
 import {rendererOutput} from './renderer-output.ts';
 import {raceTimeout, TIMED_OUT} from './sleep.ts';
 import type {StatusReporter} from './status-report.ts';
+import {KILL_GRACE_MS} from './subprocess.ts';
 
 const log = createLogger('tui-quit');
 
@@ -13,6 +14,9 @@ const QUIT_REPORT_DRAIN_MS = 200;
 
 // A host that stopped answering must not keep the process from exiting.
 export const LAYOUT_CLOSE_TIMEOUT_MS = 5000;
+
+// The two graces endProcessTree gives a popup's command, and one to close it.
+const POPUPS_CLOSE_TIMEOUT_MS = 3 * KILL_GRACE_MS;
 
 const quits = new WeakMap<CliRenderer, Promise<void>>();
 
@@ -42,7 +46,7 @@ export async function quitTui(
 	const running = quits.get(renderer);
 	if (running) return running;
 	const quit = (async () => {
-		closePopupLayer(popups);
+		const popupsClosed = closePopupLayer(popups);
 		if (statusReporter.clear())
 			await raceTimeout(
 				// Fails with the error `closed` gives below.
@@ -59,6 +63,9 @@ export async function quitTui(
 			);
 		});
 		if (!layout) return;
+		// Closing the layout can take down the client a popup is on. What its
+		// command started is found through the command, so that has to be running.
+		await raceTimeout(popupsClosed, POPUPS_CLOSE_TIMEOUT_MS);
 		try {
 			const closed = await raceTimeout(layout.close(), closeTimeoutMs);
 			if (closed === TIMED_OUT)

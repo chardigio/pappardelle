@@ -308,11 +308,11 @@ test('a quitting TUI closes the popup on screen, and one already closed is left 
 	await new Promise(resolve => {
 		setTimeout(resolve, 0);
 	});
-	closePopupLayer(services.popups);
+	void closePopupLayer(services.popups);
 	expect(await result).toBe('cancelled');
 	expect(dialog.closes()).toBe(1);
 	expect(handlerRan).toBe(false);
-	closePopupLayer(services.popups);
+	void closePopupLayer(services.popups);
 	expect(dialog.closes()).toBe(1);
 });
 
@@ -333,7 +333,7 @@ test('a popup still opening when the TUI quits closes once it shows', async () =
 		}),
 	);
 	await tick();
-	closePopupLayer(services.popups);
+	void closePopupLayer(services.popups);
 	releaseShow();
 
 	expect(await result).toBe('cancelled');
@@ -351,7 +351,7 @@ test('a popup asked for just before the TUI quits never opens', async () => {
 		{},
 		{
 			async client() {
-				closePopupLayer(services.popups);
+				void closePopupLayer(services.popups);
 				return {args: [], size: {cols: 100, rows: 40}};
 			},
 			async show() {
@@ -376,10 +376,30 @@ test('a command popup asked for as the TUI quits never opens', async () => {
 			return 0;
 		},
 	};
-	closePopupLayer(popups);
+	void closePopupLayer(popups);
 
 	expect(
 		await runCommandPopup(popups, 'true', {cwd: '/', title: 'check'}),
 	).toBeUndefined();
 	expect(ran).toBe(false);
+});
+
+test('a quitting TUI ends the command popup on screen', async () => {
+	const {popups} = memoryTuiServices();
+	popups.host = {
+		clientSize: async () => ({cols: 100, rows: 40}),
+		openTerminal: async () => undefined,
+		runCommand: async (_command, {signal}) =>
+			new Promise(resolve => {
+				signal.addEventListener('abort', () => {
+					resolve(undefined);
+				});
+			}),
+	};
+	const running = runCommandPopup(popups, 'claude', {cwd: '/', title: 'check'});
+	expect(popups.shown.size).toBe(1);
+
+	void closePopupLayer(popups);
+	expect(await running).toBeUndefined();
+	expect(popups.shown.size).toBe(0);
 });

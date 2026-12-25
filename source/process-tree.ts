@@ -6,6 +6,8 @@ import {readlink} from 'node:fs/promises';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
 import {
+	endGroup,
+	KILL_GRACE_MS,
 	processFailure,
 	runProcess,
 	runProcessSync,
@@ -180,6 +182,22 @@ const sendSignal: SendSignal = (pid, signal) => {
 	process.kill(pid, signal);
 };
 
+/**
+ * The order to signal a terminal's processes in. The terminal hangs up its
+ * foreground job when the session's leader exits, and a shell above that job
+ * that has no hangup of its own yet runs what comes after it: `agent
+ * --continue || agent` starts a fresh agent. So every process is signalled
+ * before its children, and the leader last.
+ */
+function parentsFirst(
+	processes: Map<number, ProcessInfo>,
+	leader: number,
+): (a: number, b: number) => number {
+	const order = (pid: number) =>
+		pid === leader ? Infinity : (depthBelow(processes, pid, leader) ?? 0);
+	return (a, b) => order(a) - order(b);
+}
+
 function signalListed(
 	sessionId: number,
 	signal: NodeJS.Signals,
@@ -189,15 +207,9 @@ function signalListed(
 		send = sendSignal,
 	}: {inspector: ProcessInspector; send?: SendSignal},
 ): number {
-	// The terminal hangs up its foreground job when the session's leader exits,
-	// and a shell above that job that has no hangup of its own yet runs what
-	// comes after it: `agent --continue || agent` starts a fresh agent. So
-	// every process is signalled before its children, and the leader last.
-	const order = (pid: number) =>
-		pid === sessionId ? Infinity : (depthBelow(processes, pid, sessionId) ?? 0);
 	const members = [...processes.keys()]
 		.filter(pid => pid !== process.pid && inspector.session(pid) === sessionId)
-		.sort((a, b) => order(a) - order(b));
+		.sort(parentsFirst(processes, sessionId));
 	const signalled: number[] = [];
 	for (const pid of members) {
 		try {
@@ -249,6 +261,68 @@ export async function endSession(
 	}
 }
 
+const TREE_POLL_MS = 50;
+
+/**
+ * Ends what a terminal's first process started, and nothing else: its session,
+ * and whatever descends from that in sessions of its own, as the commands
+ * claude runs do. SIGTERM once each, then SIGKILL for what is left after the
+ * grace. A process in a session of its own whose parent ended before this was
+ * called is not found: nothing links it to the terminal any more.
+ */
+export async function endProcessTree(leader: number): Promise<void> {
+	// By start time as well: a process whose parent has gone is still known,
+	// and one that was given its pid since is not.
+	const known = new Map<number, string>();
+	const begun = Date.now();
+	for (;;) {
+		const processes = await listProcesses();
+		if (!processes) return endGroup(leader);
+		const isKnown = ({pid, started}: ProcessInfo) =>
+			known.get(pid) === started ||
+			(known.size === 0 && pid === leader) ||
+			systemProcesses.session(pid) === leader;
+		const left = [...processes.keys()]
+			.filter(pid => [...ancestry(processes, pid)].some(info => isKnown(info)))
+			.sort(parentsFirst(processes, leader));
+		if (left.length === 0) return;
+
+		const elapsed = Date.now() - begun;
+		if (elapsed >= 2 * KILL_GRACE_MS) {
+			log.warn(`Could not end ${left.join(', ')}, started by ${leader}`);
+			return;
+		}
+
+		const isKilling = elapsed >= KILL_GRACE_MS;
+		for (const pid of left) {
+			const {started} = processes.get(pid)!;
+			if (!isKilling && known.get(pid) === started) continue;
+			known.set(pid, started);
+			try {
+				process.kill(pid, isKilling ? 'SIGKILL' : 'SIGTERM');
+			} catch {}
+		}
+
+		await Bun.sleep(TREE_POLL_MS);
+	}
+}
+
+/** A process, its parent, and so on up. */
+function* ancestry(
+	processes: Map<number, ProcessInfo>,
+	pid: number,
+): Generator<ProcessInfo> {
+	const seen = new Set<number>();
+	for (
+		let current = processes.get(pid);
+		current && !seen.has(current.pid);
+		current = processes.get(current.ppid)
+	) {
+		seen.add(current.pid);
+		yield current;
+	}
+}
+
 /**
  * How many parents up from `pid` the pane's first process is: 0 for the
  * first process itself, undefined when `pid` doesn't descend from it.
@@ -258,14 +332,10 @@ export function depthBelow(
 	pid: number,
 	root: number,
 ): number | undefined {
-	let depth = 0;
-	for (let current = processes.get(pid); current; depth++) {
-		if (current.pid === root) return depth;
-		if (current.ppid === current.pid || depth > processes.size)
-			return undefined;
-		current = processes.get(current.ppid);
-	}
-	return undefined;
+	const depth = [...ancestry(processes, pid)].findIndex(
+		info => info.pid === root,
+	);
+	return depth === -1 ? undefined : depth;
 }
 
 /**

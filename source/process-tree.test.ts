@@ -3,10 +3,13 @@ import {once} from 'node:events';
 import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {isAlive, stopPids} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {untilValue} from '../test/helpers/wait.ts';
 import {
 	depthBelow,
+	endProcessTree,
 	endSession,
 	parsePsListing,
 	systemProcesses,
@@ -66,6 +69,52 @@ test('ending a session goes on after a listing that failed', async () => {
 	});
 	const [, signal] = (await ended) as [number | null, NodeJS.Signals | null];
 	expect(signal).toBe('SIGHUP');
+});
+
+test("ending a process tree ends what ignores SIGTERM and what left the leader's session, and nothing else", async () => {
+	const dir = tempDir('process-tree-');
+	// One in the leader's session that ignores the signals, and one started
+	// in a session of its own, as claude's shell commands are.
+	const detached = path.join(dir, 'detached.ts');
+	writeFileSync(
+		detached,
+		`const child = Bun.spawn(['sleep', '60'], {detached: true, stdio: ['ignore', 'ignore', 'ignore']});
+await Bun.write(${JSON.stringify(path.join(dir, 'detached'))}, String(child.pid));
+await child.exited;`,
+	);
+	const leader = spawn(
+		'/bin/sh',
+		[
+			'-c',
+			`(trap '' HUP TERM; sh -c 'echo $$ > "$0"; exec sleep 60' '${dir}/stubborn') & '${process.execPath}' '${detached}'; wait`,
+		],
+		{detached: true, stdio: 'ignore'},
+	);
+	const bystander = spawn('sleep', ['60'], {stdio: 'ignore'});
+	const ended = once(leader, 'exit');
+	const readPid = async (name: string) =>
+		untilValue(
+			async () => {
+				const file = Bun.file(path.join(dir, name));
+				return (await file.exists()) ? Number(await file.text()) : 0;
+			},
+			pid => pid > 0,
+			{what: `the pid of ${name}`},
+		);
+	const pids = await Promise.all(
+		['stubborn', 'detached'].map(async name => readPid(name)),
+	);
+	teardown(async () => {
+		bystander.kill();
+		leader.kill('SIGKILL');
+		await stopPids(pids, 0);
+	});
+	expect(systemProcesses.session(pids[1]!)).not.toBe(leader.pid);
+
+	await endProcessTree(leader.pid!);
+	await ended;
+	expect(pids.map(pid => isAlive(pid))).toStrictEqual([false, false]);
+	expect(isAlive(bystander.pid!)).toBe(true);
 });
 
 test('ps lines parse with the start time kept whole', () => {

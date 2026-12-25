@@ -188,7 +188,7 @@ agent_profiles:
 	expect(titles).toStrictEqual(['Agent profile']);
 	expect(services.popups.shown.size).toBe(1);
 
-	closePopupLayer(services.popups);
+	void closePopupLayer(services.popups);
 	await until(() => nested.closes() === 1);
 	expect(outer.closes()).toBe(0);
 	close();
