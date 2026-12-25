@@ -427,10 +427,14 @@ export type PopupHost = {
 		},
 		title?: string,
 	): Promise<PopupTerminal | {cancelled: true} | undefined>;
-	/** Run an interactive shell command in a floating terminal; resolves with its exit code. */
+	/**
+	 * Run an interactive shell command in a floating terminal; resolves with its
+	 * exit code. An abort ends the command and all it started and closes the
+	 * terminal, also one still opening, and resolves undefined once it has.
+	 */
 	runCommand(
 		command: string,
-		options: {cwd: string; title: string},
+		options: {cwd: string; title: string; signal: AbortSignal},
 	): Promise<number | undefined>;
 };
 

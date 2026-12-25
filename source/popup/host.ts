@@ -1,16 +1,18 @@
 import type {TuiServices} from '../tui-services.tsx';
 import {createLogger, type LogEntry} from '../logger.ts';
+import {raceTimeout, TIMED_OUT} from '../sleep.ts';
 import {neverStarted, ProcessError, runProcess} from '../subprocess.ts';
 import type {ConfirmPayload, PopupActions, PopupSpec} from './spec.ts';
 import type {PopupSize} from './size.ts';
 import {
+	closePopupOnClient,
 	openPopupTerminal,
 	findPopupClient,
 	popupClosesLanded,
 	type PopupClient,
 	type PopupTerminal,
 } from './terminal.ts';
-import {heldCommandScript} from './held-command.ts';
+import {holdCommand} from './held-command.ts';
 import type {PopupLayer, ShownPopup} from './layer.ts';
 import {tmuxArgv} from '../tmux-argv.ts';
 
@@ -92,7 +94,8 @@ const showInTmux =
 /**
  * Run a shell command in a popup over the TUI, sized for an interactive
  * program such as claude. A failing command keeps the popup open so its error
- * can be read. Resolves with the command's exit code.
+ * can be read. Resolves with the command's exit code, or with undefined when
+ * a quitting TUI ended it.
  */
 export async function runCommandPopup(
 	popups: PopupLayer,
@@ -100,42 +103,103 @@ export async function runCommandPopup(
 	{cwd, title}: {cwd: string; title: string},
 ): Promise<number | undefined> {
 	if (popups.isClosed) return undefined;
-	if (popups.host) {
-		return popups.host.runCommand(command, {cwd, title});
+	const closing = new AbortController();
+	const options = {cwd, title, signal: closing.signal};
+	const running = popups.host
+		? popups.host.runCommand(command, options)
+		: runInTmuxPopup(command, options);
+	const popup: ShownPopup = {
+		closed: running.then(() => {}).catch(() => {}),
+		close() {
+			closing.abort();
+		},
+	};
+	popups.shown.add(popup);
+	try {
+		return await running;
+	} finally {
+		popups.shown.delete(popup);
 	}
+}
 
+// A tmux that stopped answering must not keep a quitting TUI's process running.
+const POPUP_CLOSE_MS = 1000;
+
+async function runInTmuxPopup(
+	command: string,
+	{cwd, title, signal}: {cwd: string; title: string; signal: AbortSignal},
+): Promise<number | undefined> {
 	const client = await findPopupClient();
-	const args = [
-		'display-popup',
-		...client.args,
-		'-E',
-		'-w',
-		'90%',
-		'-h',
-		'90%',
-		'-T',
-		title,
-		'-d',
-		cwd,
-		'-e',
-		`PATH=${process.env['PATH'] ?? ''}`,
-		// Separate arguments, which tmux runs without the user's default-shell:
-		// fish reads quotes nested this deep differently.
-		'/bin/sh',
-		'-c',
-		heldCommandScript(command),
-	];
 	await popupClosesLanded();
-	if (popups.isClosed) return undefined;
-	const popup = await runProcess('tmux', tmuxArgv(args), {output: 'ignore'});
-	if (neverStarted(popup)) {
-		log.warn(
-			`Popup for ${title} failed to open`,
-			new ProcessError('tmux', args, popup),
-		);
-	}
+	const held = await holdCommand(command);
+	try {
+		if (signal.aborted) return undefined;
+		const args = [
+			'display-popup',
+			...client.args,
+			'-E',
+			'-w',
+			'90%',
+			'-h',
+			'90%',
+			'-T',
+			title,
+			'-d',
+			cwd,
+			'-e',
+			`PATH=${process.env['PATH'] ?? ''}`,
+			// Separate arguments, which tmux runs without the user's default-shell:
+			// fish reads quotes nested this deep differently.
+			'/bin/sh',
+			'-c',
+			held.script,
+		];
+		const waiting = new AbortController();
+		const running = runProcess('tmux', tmuxArgv(args), {
+			output: 'ignore',
+			signal: waiting.signal,
+		});
+		const gone = running.then(() => {});
+		await Promise.race([gone, aborted(signal)]);
+		// Also for a popup closed under its command, whose hangup the command may
+		// have ignored.
+		if (signal.aborted || (await held.exitCode()) === undefined) {
+			const close = () => {
+				closePopupOnClient(client.args);
+			};
 
-	return popup.kind === 'exited' ? popup.code : undefined;
+			await held.end(gone, close);
+			// tmux closes the popup itself once its shell has ended. A -C sent
+			// meanwhile could close one opened since.
+			if ((await raceTimeout(gone, POPUP_CLOSE_MS)) === TIMED_OUT) {
+				close();
+				if ((await raceTimeout(gone, POPUP_CLOSE_MS)) === TIMED_OUT) {
+					log.warn(`tmux did not close the popup for ${title}`);
+					waiting.abort();
+				}
+			}
+		}
+
+		const popup = await running;
+		if (signal.aborted) return undefined;
+		if (neverStarted(popup)) {
+			log.warn(
+				`Popup for ${title} failed to open`,
+				new ProcessError('tmux', args, popup),
+			);
+		}
+
+		return popup.kind === 'exited' ? popup.code : undefined;
+	} finally {
+		await held.dispose();
+	}
+}
+
+async function aborted(signal: AbortSignal): Promise<void> {
+	if (signal.aborted) return;
+	await new Promise(resolve => {
+		signal.addEventListener('abort', resolve, {once: true});
+	});
 }
 
 function popupTitle(spec: PopupSpec): string {

@@ -104,19 +104,26 @@ export async function findPopupClient(): Promise<PopupClient> {
 		: {args: [], size: fallback};
 }
 
+/**
+ * The part of a popup's script that tells the TUI its shell's pid and tty.
+ * Written whole and then renamed, so the TUI never reads half a line.
+ */
+export function reportPopupShell(readyPath: string): string {
+	const pending = shellQuote(`${readyPath}.tmp`);
+	return `echo "$$ $(tty)" > ${pending} && mv ${pending} ${shellQuote(readyPath)}`;
+}
+
 export function buildPopupReadyScript(
 	readyPath: string,
 	ownerPid: number,
 ): string {
-	const pending = shellQuote(`${readyPath}.tmp`);
 	return [
 		// The popup's tty starts cooked, so a key typed right behind the one that
 		// opened the popup would be echoed over the first frame and Enter would
 		// arrive as a line feed, which OpenTUI reports as `linefeed`, not Return.
 		// Raw from the start, the keys wait unchanged for the renderer.
 		'stty -icanon -echo -icrnl min 1 time 0 2>/dev/null',
-		// Written whole and then renamed, so the TUI never reads half a line.
-		`echo "$$ $(tty)" > ${pending} && mv ${pending} ${shellQuote(readyPath)}`,
+		reportPopupShell(readyPath),
 		// The TUI kills this shell to close the popup. If the TUI dies first,
 		// nothing would, and the popup would hold the client's keys forever.
 		`while kill -0 ${ownerPid} 2>/dev/null; do sleep 1; done`,
@@ -226,7 +233,7 @@ let closesOnClient = Promise.resolve();
  * Asks tmux to take the popup off the client, without waiting for it: the
  * TUI quits right after, and `PopupTerminal.closed` says when it is gone.
  */
-function closePopupOnClient(client: string[]): void {
+export function closePopupOnClient(client: string[]): void {
 	const closing = runProcess(
 		'tmux',
 		tmuxArgv(['display-popup', ...client, '-C']),

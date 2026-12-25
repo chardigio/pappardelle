@@ -2140,6 +2140,8 @@ export default function App({
 							}),
 						repository.current().layers,
 					);
+					// Quitting ended claude, and nothing is left to show a reload.
+					if (popups.isClosed) return;
 					if (exitCode !== 0) {
 						log.warn(`claude for the config fix exited with ${exitCode}`);
 					}

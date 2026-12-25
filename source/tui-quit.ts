@@ -14,6 +14,9 @@ const QUIT_REPORT_DRAIN_MS = 200;
 // A host that stopped answering must not keep the process from exiting.
 export const LAYOUT_CLOSE_TIMEOUT_MS = 5000;
 
+// A popup's command has 1 s to end before it is killed, and as long after.
+const POPUPS_CLOSE_TIMEOUT_MS = 3000;
+
 const quits = new WeakMap<CliRenderer, Promise<void>>();
 
 /**
@@ -42,7 +45,7 @@ export async function quitTui(
 	const running = quits.get(renderer);
 	if (running) return running;
 	const quit = (async () => {
-		closePopupLayer(popups);
+		const popupsClosed = closePopupLayer(popups);
 		if (statusReporter.clear())
 			await raceTimeout(
 				// Fails with the error `closed` gives below.
@@ -59,6 +62,9 @@ export async function quitTui(
 			);
 		});
 		if (!layout) return;
+		// Closing the layout can take down the client a popup is on. What its
+		// command started is found through the command, so that has to be running.
+		await raceTimeout(popupsClosed, POPUPS_CLOSE_TIMEOUT_MS);
 		try {
 			const closed = await raceTimeout(layout.close(), closeTimeoutMs);
 			if (closed === TIMED_OUT)

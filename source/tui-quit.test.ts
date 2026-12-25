@@ -122,7 +122,7 @@ test('quitting closes the popup on screen before it waits for the layout', async
 	const popups = createPopupLayer(null);
 	let closes = 0;
 	popups.shown.add({
-		closed: new Promise(() => {}),
+		closed: Promise.resolve(),
 		close() {
 			closes++;
 		},
@@ -134,6 +134,30 @@ test('quitting closes the popup on screen before it waits for the layout', async
 	});
 	await settled(tuiClosed(renderer));
 	expect(closes).toBe(1);
+	slow.finish();
+});
+
+test('the layout closes only once the popups on screen are gone', async () => {
+	const renderer = await testRenderer();
+	const popups = createPopupLayer(null);
+	let closePopup!: () => void;
+	popups.shown.add({
+		closed: new Promise(resolve => {
+			closePopup = resolve;
+		}),
+		close() {},
+	});
+	const slow = slowLayout();
+	void quitTui(renderer, {
+		layout: slow.layout,
+		popups,
+		statusReporter: new StatusReporter(() => true),
+	});
+	await renderer.closed;
+	await settled(tuiClosed(renderer));
+	expect(slow.closes()).toBe(0);
+	closePopup();
+	await until(() => slow.closes() === 1);
 	slow.finish();
 });
 

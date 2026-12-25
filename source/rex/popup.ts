@@ -12,7 +12,7 @@ import path from 'node:path';
 import type tty from 'node:tty';
 import type {PopupHost} from '../backend-port.ts';
 import {createLogger} from '../logger.ts';
-import {heldCommandScript} from '../popup/held-command.ts';
+import {holdCommand} from '../popup/held-command.ts';
 import {
 	buildPopupReadyScript,
 	killPopupShell,
@@ -338,18 +338,19 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 			}
 		},
 
-		async runCommand(command, {cwd, title}): Promise<number | undefined> {
-			const dir = await mkdtemp(path.join(tmpdir(), 'pappardelle-rex-cmd-'));
-			const statusPath = path.join(dir, 'exit-code');
-			const script = heldCommandScript(command, statusPath);
+		async runCommand(
+			command,
+			{cwd, title, signal},
+		): Promise<number | undefined> {
+			const held = await holdCommand(command);
 
 			const envPairs = process.env['PATH']
 				? [`PATH=${process.env['PATH']}`]
 				: [];
 			const argv =
 				envPairs.length > 0
-					? ['/usr/bin/env', ...envPairs, '/bin/sh', '-c', script]
-					: ['/bin/sh', '-c', script];
+					? ['/usr/bin/env', ...envPairs, '/bin/sh', '-c', held.script]
+					: ['/bin/sh', '-c', held.script];
 
 			onMutationStart();
 			const created = await client.call<{
@@ -380,7 +381,7 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 			onMutationEnd(created.ok ? created.value.revision : undefined);
 
 			if (!created.ok || !created.value.layer_id) {
-				await rm(dir, {recursive: true, force: true});
+				await held.dispose();
 				if (!created.ok) {
 					log.warn(
 						`Popup for ${title} failed to open: ${describeFailure(created.failure)}`,
@@ -395,16 +396,21 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 
 			try {
 				let exitCode: number | undefined;
-				let closedByUser = false;
-				const isClosed = () => closedByUser;
+				let isGone = false;
+				let markGone = () => {};
+				const gone = new Promise<void>(resolve => {
+					markGone = resolve;
+				});
+				const isOver = () => isGone || signal.aborted;
 				const unsub = subscribeLayer?.(layerId, blockId, {
 					onClose() {
-						closedByUser = true;
+						isGone = true;
+						markGone();
 					},
 				});
 
 				try {
-					while (!isClosed()) {
+					while (!isOver()) {
 						if (blockId) {
 							const proc = await readBlockProcess(sessionId, blockId, client);
 							if (!proc.ok) break;
@@ -417,20 +423,22 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 
 						await Bun.sleep(100);
 					}
+
+					exitCode ??= await held.exitCode();
+					// Also for a layer closed under its command, whose hangup the
+					// command may have ignored.
+					if (signal.aborted || exitCode === undefined)
+						await held.end(gone, () => {
+							void closeLayer(layerId);
+						});
 				} finally {
 					unsub?.();
 				}
 
-				if (exitCode === undefined && (await Bun.file(statusPath).exists())) {
-					const text = await Bun.file(statusPath).text();
-					const parsed = Number(text.trim());
-					if (Number.isFinite(parsed)) exitCode = parsed;
-				}
-
 				await closeLayer(layerId);
-				return exitCode;
+				return signal.aborted ? undefined : exitCode;
 			} finally {
-				await rm(dir, {recursive: true, force: true});
+				await held.dispose();
 			}
 		},
 	};

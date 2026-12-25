@@ -1,9 +1,10 @@
 import type {PopupHost} from '../backend-port.ts';
 
-/** A popup on screen. */
+/** A popup on screen, or a command popup on its way there. */
 export type ShownPopup = {
 	/** Resolves once the popup has closed, whoever closed it. */
 	closed: Promise<void>;
+	/** Closes it, ending a command it runs. */
 	close: () => void;
 };
 
@@ -21,12 +22,15 @@ export function createPopupLayer(host: PopupHost | null): PopupLayer {
 }
 
 /**
- * Close every dialog on screen, and those still opening once they show, and
- * open no more popups. An open one keeps a read pending on its terminal, which
- * would keep a quitting TUI's process running and the popup on the client,
- * taking its keys.
+ * Close every popup on screen, and those still opening once they show, and
+ * open no more. An open dialog keeps a read pending on its terminal, and a
+ * command popup is waited for, which would keep a quitting TUI's process
+ * running and the popup on the client, taking its keys. Resolves once those on
+ * screen are gone, with what they ran.
  */
-export function closePopupLayer(layer: PopupLayer): void {
+export async function closePopupLayer(layer: PopupLayer): Promise<void> {
 	layer.isClosed = true;
-	for (const popup of layer.shown) popup.close();
+	const shown = [...layer.shown];
+	for (const popup of shown) popup.close();
+	await Promise.all(shown.map(async popup => popup.closed));
 }
