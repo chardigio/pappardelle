@@ -4,6 +4,13 @@
 
 import path from 'node:path';
 import {
+	extracts,
+	gitDirectory,
+	HERE,
+	makesLinks,
+	WrittenLinks,
+} from './approve-links.ts';
+import {
 	approve,
 	approvedPlace,
 	below,
@@ -47,6 +54,8 @@ import {
 const MAX_NESTING = 5;
 /** How many programs may each run the next: strace nice bash …. */
 const MAX_CHAIN = 10;
+/** How many places links may lead one write to. */
+const MAX_LINKS = 200;
 
 /** What xargs and parallel add to a command from their input. */
 const FROM_INPUT: ExpandedWord = {
@@ -165,6 +174,29 @@ type Surroundings = {
 export async function checkTree(
 	command: string,
 	policy: ApprovalPolicy,
+	surroundings: Surroundings,
+): Promise<ApprovalVerdict> {
+	const real = new Map<string, Promise<string>>();
+	const once: ApprovalPolicy = {
+		...policy,
+		async realpath(target) {
+			const found = real.get(target) ?? policy.realpath(target);
+			real.set(target, found);
+			return found;
+		},
+	};
+	const links = new WrittenLinks(once);
+	const verdict = await checkScript(command, once, links, surroundings);
+	if (verdict.kind === 'hold' || links.none) return verdict;
+	// Again, now that every link it can make is known, whichever runs first.
+	await links.finish();
+	return checkScript(command, once, links, surroundings);
+}
+
+async function checkScript(
+	command: string,
+	policy: ApprovalPolicy,
+	links: WrittenLinks,
 	{cwd, fed = false, whole = command, depth = 0}: Surroundings,
 ): Promise<ApprovalVerdict> {
 	if (depth > MAX_NESTING)
@@ -183,7 +215,10 @@ export async function checkTree(
 		const seen = JSON.stringify(invocation);
 		if (checked.has(seen)) continue;
 		checked.add(seen);
-		const verdict = await new Check(policy, invocation, whole, depth).run();
+		const verdict = await new Check(policy, links, invocation, {
+			whole,
+			depth,
+		}).run();
 		if (verdict.kind === 'hold') return verdict;
 	}
 
@@ -195,9 +230,9 @@ class Check {
 
 	constructor(
 		private readonly policy: ApprovalPolicy,
+		private readonly links: WrittenLinks,
 		private readonly invocation: Invocation,
-		private readonly whole: string,
-		private readonly depth: number,
+		private readonly script: {whole: string; depth: number},
 	) {
 		this.cwd = invocation.cwd;
 	}
@@ -206,9 +241,9 @@ class Check {
 	private get anywhere(): Check {
 		return new Check(
 			this.policy,
+			this.links,
 			{...this.invocation, cwd: null},
-			this.whole,
-			this.depth,
+			this.script,
 		);
 	}
 
@@ -276,6 +311,9 @@ class Check {
 
 		const own = await this.ownRules(name, words, chain);
 		if (own.kind === 'hold') return own;
+		// GIT_WORK_TREE and GIT_DIR put its files somewhere else.
+		const elsewhere = name === 'git' && GIT_ELSEWHERE.test(this.script.whole);
+		await this.links.add(words, elsewhere ? null : this.cwd);
 		const written = await this.writes(filesWritten(name, args), name);
 		return written.kind === 'hold' ? written : this.inner(name, words, chain);
 	}
@@ -324,12 +362,19 @@ class Check {
 				return hold(`git ${sub} ${source} reaches state every space shares`);
 		}
 		if (sub === 'push') {
-			if (GIT_ELSEWHERE.test(this.whole))
+			if (GIT_ELSEWHERE.test(this.script.whole))
 				return hold("a push from another repository's git directory");
 			// A='origin main'; git push $A is a push to main in bash.
 			const unread = words.find(word => word.several);
 			if (unread)
 				return hold(`a push with ${unread.source}, which can't be read`);
+			for (const from of gitDirectory(words, this.cwd) ?? []) {
+				const [link] = await this.links.passed(from, true);
+				if (link)
+					return hold(
+						`a push through ${link.at}, which the command may make a link`,
+					);
+			}
 		}
 
 		return this.anywhere.scripts(gitScripts(spelled, rest));
@@ -337,11 +382,11 @@ class Check {
 
 	private async scripts(scripts: readonly string[]): Promise<ApprovalVerdict> {
 		for (const script of scripts) {
-			const verdict = await checkTree(script, this.policy, {
+			const verdict = await checkScript(script, this.policy, this.links, {
 				cwd: this.cwd,
 				fed: this.invocation.fed,
-				whole: this.whole,
-				depth: this.depth + 1,
+				whole: this.script.whole,
+				depth: this.script.depth + 1,
 			});
 			if (verdict.kind === 'hold') return verdict;
 		}
@@ -380,13 +425,19 @@ class Check {
 				const names = code
 					? [named]
 					: word.spelled.split(/[\s;&|()`]+/).map(each => programName(each));
-				if (!names.some(each => runsWhenNamed(each))) continue;
+				const runs = names.some(each => runsWhenNamed(each));
+				if (!runs && !names.some(each => makesLinks(each))) continue;
 				const verdict = await anywhere.scripts([word.spelled]);
-				if (verdict.kind === 'hold') return verdict;
+				if (verdict.kind === 'approve') continue;
+				if (runs) return verdict;
+				// Text such as "won't mv files", or a script that can't be read.
+				this.links.addIn(null);
 			} else if (runsWhenNamed(named)) {
 				const verdict = await anywhere.program(words.slice(index), chain + 1);
 				// That read the words after it too, unless they are its text.
 				if (verdict.kind === 'hold' || !TAKES_TEXT.has(named)) return verdict;
+			} else if (makesLinks(named) && index < words.length - 1) {
+				await this.links.add(words.slice(index), null);
 			}
 		}
 
@@ -432,8 +483,11 @@ class Check {
 	/** Whether every value of a socket is under a /tmp/q-* directory. */
 	private async isolated(sockets: Values): Promise<boolean> {
 		if (!sockets) return false;
-		for (const socket of sockets)
+		for (const socket of sockets) {
 			if (!(await isIsolatedSocket(socket, this.policy))) return false;
+			if (await this.links.reach(socket, true)) return false;
+		}
+
 		return true;
 	}
 
@@ -470,10 +524,14 @@ class Check {
 				return hold(
 					`${what} of ${source}, a glob that can pass through a link`,
 				);
-			const place = await placeOf(target, this.policy, {
-				followLast: entersLink(target),
-			});
+			const followLast = entersLink(target);
+			const place = await placeOf(target, this.policy, {followLast});
 			if (place.kind === 'hold') return hold(`${what}: ${place.reason}`);
+			const link = await this.links.reach(target, followLast);
+			if (link)
+				return hold(
+					`${what} of ${source} through ${link}, which the command may make a link`,
+				);
 		}
 
 		return approve;
@@ -525,6 +583,10 @@ class Check {
 				: names.findIndex(name => DELETES.has(name));
 			if (at === -1) {
 				const from: Check = inPlace ? this : this.anywhere;
+				// {} is anything under a start.
+				if (names.some(name => makesLinks(name)))
+					for (const {values} of starts)
+						this.links.addIn(values && this.absolute(values));
 				for (const found of [
 					...starts.map(start => ({at: from, word: start})),
 					...patterns.map(pattern => ({at: this.anywhere, word: pattern})),
@@ -582,6 +644,7 @@ class Check {
 				!(await approvedPlace(target, this.policy))
 			)
 				return false;
+			if (await this.links.reach(target, entersLink(target))) return false;
 		}
 
 		return true;
@@ -607,17 +670,48 @@ class Check {
 			for (const value of values) {
 				if (value === '') continue;
 				const targets = this.absolute([value]);
-				if (!targets) {
-					if (namesAgentConfig(value)) return held;
-					continue;
-				}
-
-				for (const target of targets)
+				if (!targets && namesAgentConfig(value)) return held;
+				for (const target of targets ?? [])
 					if (await this.isAgentConfig(target, roots)) return held;
+				for (const target of targets ?? [value])
+					if (await this.linkedToAgentConfig(target, roots)) return held;
 			}
 		}
 
 		return approve;
+	}
+
+	/** Whether a link the command makes can lead a write to agent config. */
+	private async linkedToAgentConfig(
+		target: string,
+		roots: readonly string[],
+	): Promise<boolean> {
+		// A link to a link adds where that one leads.
+		const paths = new Set([target]);
+		for (const each of paths) {
+			if (paths.size > MAX_LINKS) return true;
+			for (const link of await this.links.passed(each, true)) {
+				const {at, rest, to} = link;
+				if (to === null) {
+					// As for a write to $X/rest.
+					if (rest && namesAgentConfig(rest)) return true;
+					continue;
+				}
+
+				const led = to.startsWith('/')
+					? path.posix.join(to, rest)
+					: path.posix.join(path.posix.dirname(at), to, rest);
+				if (
+					led.startsWith('/')
+						? await this.isAgentConfig(led, roots)
+						: namesAgentConfig(led.replace(/^(?:\.\.\/)+/, ''))
+				)
+					return true;
+				paths.add(led);
+			}
+		}
+
+		return false;
 	}
 
 	private async isAgentConfig(
@@ -636,14 +730,6 @@ class Check {
 		});
 	}
 }
-
-const HERE: ExpandedWord = {
-	source: '.',
-	spelled: '.',
-	values: ['.'],
-	fromCommand: false,
-	several: false,
-};
 
 /** Settings whose value git runs as a command. */
 const GIT_RUNS =
@@ -808,14 +894,8 @@ function filesWritten(
 	}
 
 	if (name === 'tar') {
-		const extracts = args.some(({spelled}, index) =>
-			(index === 0
-				? /^(?:-?[A-Za-z]*x[A-Za-z]*|--(?:extract|get))$/
-				: /^(?:-[A-Za-z]*x[A-Za-z]*|--(?:extract|get))$/
-			).test(spelled),
-		);
 		// It writes names of its own where it runs.
-		return extracts ? [...operands, ...options, HERE] : options;
+		return extracts(args) ? [...operands, ...options, HERE] : options;
 	}
 
 	return [
