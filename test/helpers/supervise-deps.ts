@@ -87,6 +87,7 @@ export function superviseDeps(
 		now: () => new Date(2026, 10, 9, 12, 0),
 		async sleep() {},
 		async waitForStatusChange() {},
+		stopStatusWatch() {},
 		send: async () => 'sent',
 		isPartnerAgent: async () => false,
 		messageSender: async key => key,

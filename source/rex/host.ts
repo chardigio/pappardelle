@@ -503,9 +503,10 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 				client.call<RexSessionView>('session.view', undefined, {sessionId}),
 				readBlockSize(sessionId, railBlockId, client),
 			]);
-			// A freshly created dedicated session starts at Rex's 80x24 default
-			// with `owner: null` until the Rex GUI selects and sizes it. Wait
-			// briefly for the real window size so we don't start stacked at 80x24.
+			// A rail block Pappardelle just made, for a new session or a restart,
+			// starts at Rex's 80x24 default with `owner: null` until the Rex GUI
+			// selects and sizes it. Wait briefly for the real window size so we
+			// don't start stacked at 80x24.
 			let railSize = initialRailSize;
 			if (
 				isRealRexClient(client) &&
@@ -2519,9 +2520,9 @@ function rexLayoutSession(init: {
 					| undefined;
 				if (!inner?.type) return;
 				// A client that connects reads the OSC 7501 records the Rex server keeps
-				// for each block. Every `rex capture` and pappardelle CLI call connects
-				// one, so a resync here would clear and re-add the records and ring the
-				// terminal again.
+				// for each block. Every `rex capture` and `rex events` connects one, so a
+				// resync here would clear and re-add the records and ring the terminal
+				// again.
 				if (inner.type === 'client_connected') {
 					void fetchView().then(res => {
 						if (res.ok) reportFocus(res.value.window);

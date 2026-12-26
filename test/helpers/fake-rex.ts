@@ -571,6 +571,14 @@ export function fakeRex(options: FakeRexOptions = {}) {
 					const s = needSession();
 					if (!s.ok) return s;
 					sessions.delete(s.value.session_id);
+					// As Rex does, the session's own streams hear of it and stay open.
+					const streams = [...subscribers];
+					for (const sub of streams)
+						if (!sub.sessionId || sub.sessionId === s.value.session_id)
+							sub.onEvent({
+								type: 'session_destroyed',
+								payload: {session_id: s.value.session_id},
+							});
 					return succeeded({} as T);
 				}
 

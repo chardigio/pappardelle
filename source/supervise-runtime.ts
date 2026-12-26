@@ -85,7 +85,7 @@ import {
 	wakeLoopLockPath,
 } from './tui-marker.ts';
 import {createLogger} from './logger.ts';
-import {firstChange} from './status-client.ts';
+import {changeWaits} from './status-client.ts';
 import {getWorktreePath} from './tmux.ts';
 import {createInterface} from 'node:readline';
 
@@ -510,6 +510,14 @@ export async function defaultSuperviseDeps(
 		});
 	};
 	const pendingCalls = fileCallsDao();
+	const statusChanges = changeWaits(listener => {
+		const stopHooks = claudeStatus.watch(listener);
+		const stopReports = runtime.watchReports(repoName, listener);
+		return () => {
+			stopHooks();
+			stopReports();
+		};
+	});
 	return {
 		repo: () => repoName,
 		followConfig() {
@@ -554,16 +562,8 @@ export async function defaultSuperviseDeps(
 		railTools: backend.railTools,
 		now,
 		sleep: Bun.sleep,
-		async waitForStatusChange(ms) {
-			await firstChange(listener => {
-				const stopHooks = claudeStatus.watch(listener);
-				const stopReports = runtime.watchReports(repoName, listener);
-				return () => {
-					stopHooks();
-					stopReports();
-				};
-			}, ms);
-		},
+		waitForStatusChange: statusChanges.wait,
+		stopStatusWatch: statusChanges.close,
 		async send(key, text, options) {
 			const result = await submitPrompt(runtime, space(key), text, options);
 			if (typeof result !== 'string') {
