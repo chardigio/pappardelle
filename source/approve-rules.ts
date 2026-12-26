@@ -3,6 +3,7 @@
 // paths are inside a space.
 
 import path from 'node:path';
+import {bare} from './shell-quote.ts';
 
 export type ApprovalVerdict =
 	| {kind: 'approve'; reason?: string}
@@ -57,10 +58,6 @@ export const RUNS_INPUT =
 /** A git directory given by the environment, so a push isn't the space's. */
 export const GIT_ELSEWHERE = /\bGIT_(?:DIR|WORK_TREE)=/;
 export const ASSIGNMENT = /^[A-Za-z_]\w*=/;
-/** A word as the shell reads it for a name: r''m and \\rm are rm. */
-export function bare(word: string): string {
-	return word.replaceAll(/["'\\]/g, '');
-}
 
 // Deploys, cloud and production access, and publishing: what an agent may
 // never do without the chef, whatever the model check would say. Each entry

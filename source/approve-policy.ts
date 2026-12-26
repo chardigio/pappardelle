@@ -10,7 +10,6 @@ import {
 	approve,
 	approvedPlace,
 	ASSIGNMENT,
-	bare,
 	below,
 	DELETES,
 	entersLink,
@@ -40,6 +39,7 @@ import {
 	type ApprovalVerdict,
 } from './approve-rules.ts';
 import {checkTree} from './approve-tree.ts';
+import {bare} from './shell-quote.ts';
 import {expandBraces, PLAIN_BARE} from './shell-walk.ts';
 
 export {

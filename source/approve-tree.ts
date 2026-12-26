@@ -43,9 +43,10 @@ import {
 	type ApprovalPolicy,
 	type ApprovalVerdict,
 } from './approve-rules.ts';
+import {runsSubscript} from './shell-parser.ts';
 import {
 	invocationsOf,
-	scriptIn,
+	scriptsIn,
 	type ExpandedWord,
 	type Invocation,
 	type Values,
@@ -215,6 +216,12 @@ async function checkScript(
 	});
 	if (reading.kind === 'unreadable')
 		return hold(`it can't be read for certain: ${reading.reason}`);
+
+	const subscript = reading.words.find(({source, spelled, values}) =>
+		[source, spelled, ...(values ?? [])].some(text => runsSubscript(text)),
+	);
+	if (subscript)
+		return hold(`${subscript.source} has a subscript that runs a command`);
 
 	const checked = new Set<string>();
 	for (const invocation of reading.invocations) {
@@ -410,10 +417,10 @@ class Check {
 		const spelled = words.map(word => word.spelled);
 		const at = shellScriptAt(spelled);
 		if (at !== null) {
-			const script = words[at] ? scriptIn(words[at]) : null;
-			return script === null
+			const scripts = words[at] ? scriptsIn(words[at]) : null;
+			return scripts === null
 				? hold(`${name} -c runs a script that can't be read`)
-				: this.scripts([script]);
+				: this.scripts(scripts);
 		}
 
 		if (takesText(name, spelled)) return approve;

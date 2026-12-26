@@ -1349,3 +1349,35 @@ test('syntax that a shell reads another way holds', async () => {
 		expect(await approved(command), command).toBe(true);
 	}
 });
+
+test("a variable or directory the shell may set another way isn't trusted", async () => {
+	for (const command of [
+		"x='a[b[c[1]]+$(rm -rf /home/u)]'; : $((x))",
+		'D=/tmp/q-a/x; read -aD <<< /home/u; rm -rf "$D"',
+		'D=/tmp/q-a/x; print -rvD /home/u; rm -rf "$D"',
+		'D=/tmp/q-a/x; print -z /home/u; getln D; rm -rf "$D"',
+		'PS1=/tmp/q-a/x; prompt=/home/u; rm -rf "$PS1"',
+		'cd /home/u; DIRSTACK=/tmp/q-a/x; rm -rf "$DIRSTACK"',
+		'AB=/tmp/q-a/x; read A{B,C} <<< /home/u; rm -rf "$AB"',
+		'D=/tmp/q-aZ/home/u; eval "IF""S=Z"; rm -rf $D',
+		'D=/tmp/q-aZ/home/u; I=IF; eval "${I}S=Z"; rm -rf $D',
+		"eval 'CDP''ATH=/home/u'; cd x && rm -rf y",
+		'dirstack=(/home/u); cd +1; rm -rf x',
+		'set -T; sub=/home/u; cd sub && rm -rf x',
+		'options[cdablevars]=on; sub=/home/u; cd sub && rm -rf x',
+		'for X in a "\'; git push origin main; \'"; do bash -c "echo \'$X\'"; done',
+		'for X in a "\'; rm -rf /home/u; \'"; do bash -c "echo \'$X\'"; done',
+		'if D=$(mktemp -d >/dev/null); then rm -rf "$D/home/u"; fi',
+		'D=$(mktemp -d >/dev/null) && rm -rf "$D/home/u"',
+		'PATH=/tmp/q-a:$PATH; rm -rf "$(mktemp -d)"',
+	]) {
+		expect(await approved(command), command).toBe(false);
+	}
+
+	for (const command of [
+		'D=$(mktemp -d 2>/dev/null) && rm -rf "$D"',
+		'read -r B; rm -rf /tmp/q-a/x',
+	]) {
+		expect(await approved(command), command).toBe(true);
+	}
+});
