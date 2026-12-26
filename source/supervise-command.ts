@@ -2714,7 +2714,7 @@ async function execute(
 
 			if (command.resolution === 'approve' && !hold.approvable) {
 				deps.err(
-					`${hold.id} is a Codex edit or a prompt cut off the screen, which an approval can't match; answer it in ${hold.key} or dismiss it`,
+					`${hold.id} is a Codex edit or a prompt that can't be read whole, which an approval can't match; answer it in ${hold.key} or dismiss it`,
 				);
 				return POLICY_REFUSED_EXIT;
 			}

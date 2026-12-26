@@ -63,6 +63,8 @@ export type PermissionPrompt = {
 	 * agy hid lines inside the command block): the full call cannot be read.
 	 */
 	cutOff: boolean;
+	/** Set when lines of the command read as the question or as options. */
+	unclear?: boolean;
 };
 
 export type QuestionDialog = {
@@ -524,6 +526,16 @@ function parseCodexApproval(lines: string[]): PermissionPrompt | null {
 		}
 	}
 
+	// A line of the command can read as the question, and one of the command or
+	// of a label that wraps as an option. Codex counts its options from 1, so
+	// any other count has such a line in it.
+	const numbers = body
+		.slice(firstOption)
+		.flatMap(line => /^\s*(?:›\s*)?(\d+)\.\s/.exec(line)?.[1] ?? []);
+	const isAmbiguous =
+		numbers.some((number, index) => Number(number) !== index + 1) ||
+		lines.slice(0, questionAt).some(line => CODEX_APPROVAL.test(line));
+
 	// Each field runs on to the next blank line, wrapped in a narrow pane.
 	const field = (name: string) =>
 		details.flatMap((line, index) => {
@@ -560,6 +572,7 @@ function parseCodexApproval(lines: string[]): PermissionPrompt | null {
 		command: isCommand ? command.join('\n') : (files ?? []).join('\n'),
 		question: lines[questionAt]!.trim(),
 		options,
+		...(isAmbiguous ? {unclear: true} : {}),
 		choose: 'shortcut',
 		...(files ? {files} : {}),
 		cutOff: false,
