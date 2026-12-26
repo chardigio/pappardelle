@@ -1,7 +1,8 @@
 // Linear issue tracker provider — wraps linctl CLI
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
-import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
+import {runTiedProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
+import {issueRead} from './issue-read.ts';
 import {MAX_RETRIES, withRetries, type SleepFn} from './retry.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
@@ -114,7 +115,7 @@ export class LinearProvider implements IssueTrackerProvider {
 		stateColorCache?: StateColorCache,
 		graphql?: LinearGraphQLClient,
 	) {
-		this.execCli = execCli ?? runProcess;
+		this.execCli = execCli ?? runTiedProcess;
 		this.sleepFn = sleepFn ?? Bun.sleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 		this.graphql = graphql;
@@ -149,13 +150,10 @@ export class LinearProvider implements IssueTrackerProvider {
 		onTimeout: OnTimeout,
 		missingWarning: string,
 	): Promise<Record<string, unknown> | undefined> {
+		const {args, timeoutMs} = issueRead.linear(issueKey);
 		return withRetries(
 			async () => {
-				const output = await this.runLinctl(
-					['issue', 'get', issueKey, '--json'],
-					10_000,
-					missingWarning,
-				);
+				const output = await this.runLinctl(args, timeoutMs, missingWarning);
 				return output === undefined
 					? undefined
 					: (JSON.parse(output) as Record<string, unknown>);

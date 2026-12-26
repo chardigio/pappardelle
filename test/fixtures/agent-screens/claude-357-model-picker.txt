@@ -1,0 +1,40 @@
+
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude Code[0m [38;2;168;168;168mv2.1.357
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;168;168;168mOpus 5.6 · API Usage Billing
+[38;2;215;119;87m ▝▝   ▝▝ [39m  [38;2;168;168;168m/tmp/q-d3rp/repo
+
+[38;2;215;119;87m▎[39m [1mAuto mode is now Claude Code's default permission mode.
+[0m[38;2;215;119;87m▎[39m [38;2;168;168;168mAuto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky 
+[38;2;215;119;87m▎[39m [38;2;168;168;168mactions and prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.
+[38;2;215;119;87m▎[39m [38;2;168;168;168m]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes\https://code.claude.com/docs/en/permission-modes]8;;\
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[39m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  [1mSelect model
+[0m  [38;2;168;168;168mYour pick is the default for new sessions. For other models, use --model.
+
+[39m  [38;2;177;185;249m❯[39m [38;2;168;168;168m1. [38;2;78;186;101mDefault (recommended)[39m [38;2;78;186;101m✔[39m  [38;2;168;168;168mUse the default model (currently [38;2;215;119;87mOpus 5.6[38;2;168;168;168m) · $4/$20 per Mtok
+[39m    [38;2;168;168;168m2. [39mOpus                     [38;2;215;119;87mOpus 5.6[38;2;168;168;168m · For complex work and everyday tasks · $4/$20 per Mtok
+[39m    [38;2;168;168;168m3. [39mFable                    [38;2;168;168;168mFable 5.2 · For your toughest challenges · $8/$40 per Mtok
+[39m    [38;2;168;168;168m4. [39mSonnet                   [38;2;168;168;168mSonnet 5.6 · Most efficient for simpler tasks · $2/$10 per Mtok
+[39m    [38;2;168;168;168m5. [39mHaiku                    [38;2;168;168;168mHaiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 
+[39m                                [38;2;168;168;168mfor prompts over 100k)[39m                                                      
+
+  [38;2;215;119;87m◐[38;2;168;168;168m Medium effort (default) ←/→ to adjust
+
+[39m  [38;2;168;168;168m↑/↓ to navigate · s to use this session only · enter to save · esc to cancel

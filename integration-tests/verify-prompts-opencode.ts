@@ -28,6 +28,7 @@ import type {AgentPrompts} from '../source/agent-prompts.ts';
 import {opencodePrompts} from '../source/opencode-prompts.ts';
 import {opencodeService} from '../source/opencode-service.ts';
 import type {PendingPrompt} from '../source/pending-prompt.ts';
+import {installedAgent} from './installed-agent.ts';
 
 assert.ok(
 	process.argv.includes('--live'),
@@ -36,15 +37,8 @@ assert.ok(
 
 // A mise shim refuses to run once XDG_CONFIG_HOME moves, so the isolated
 // runs below need the binary it points at.
-const opencodeBin =
-	process.env['OPENCODE_BIN'] ??
-	execFileSync(
-		'sh',
-		['-c', 'mise which opencode 2>/dev/null || command -v opencode'],
-		{
-			encoding: 'utf8',
-		},
-	).trim();
+const opencodeBin = process.env['OPENCODE_BIN'] ?? installedAgent('opencode');
+assert.ok(opencodeBin, 'opencode is not installed');
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'prompts-oc-')));
 const project = path.join(root, 'project');
 const xdg = (name: string) => path.join(root, 'xdg', name);
@@ -187,9 +181,11 @@ try {
 	);
 
 	const prompts = opencodePrompts({
-		service: opencodeService({executable: opencodeBin, env, cwd: project}),
+		service: opencodeService({
+			command: {executable: opencodeBin, env, cwd: project},
+			turn: null,
+		}),
 		cwd: project,
-		ownServer: false,
 	});
 	// No session until the first message.
 	const before = await prompts.read(nothingShown);

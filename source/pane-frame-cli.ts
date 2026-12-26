@@ -263,13 +263,23 @@ interceptInput(renderer, process.stdin, (chunk, parse) => {
 		else parse(Buffer.from(segment.bytes));
 	}
 
-	// The rest of a sequence the read ended in arrives at once if it is coming.
-	if (inputRouter.isHolding)
-		heldInput = setTimeout(() => {
-			const held = inputRouter.release();
-			if (held) childPty.current?.write(held);
-		}, 3);
+	if (!process.stdin.isPaused()) releaseHeldInput();
 });
+// The program was too far behind for its input to be read until now.
+process.stdin.on('resume', () => {
+	inputRouter.readAgain();
+	releaseHeldInput();
+});
+
+// The rest of a sequence the read ended in arrives at once if it is coming.
+function releaseHeldInput(): void {
+	if (!inputRouter.isHolding) return;
+	heldInput = setTimeout(() => {
+		const held = inputRouter.release();
+		if (held) childPty.current?.write(held);
+	}, 3);
+}
+
 // The terminal a paste came from has already made it safe to paste. The
 // embedded terminal's own encoding would replace Escape, Ctrl+C and Delete in
 // it with spaces, so only its bracketing is used: what it puts around a
@@ -428,7 +438,8 @@ learnCellSize(terminalCellSize());
 // which only the child can see, so the child publishes it before starting and
 // signals the rail, which is waiting for it. A child without a program yet
 // waits for the rail's signal first, so that its tty still appears only once
-// the program is about to run.
+// the program is about to run. The shell that follows the program is added
+// here, as tmux 3.4 prints an option's `$SHELL` with a backslash before it.
 const child = new PtyProcess(
 	[
 		...childEnv,
@@ -436,7 +447,7 @@ const child = new PtyProcess(
 			? [
 					'/bin/sh',
 					'-c',
-					't=$(tty); tmux -S "$1" wait-for "$5" && exec /bin/sh -c "$(tmux -S "$1" set-option -p -t "$2" "$3" "$t" \\; wait-for -S "$6" \\; show-option -pqv -t "$2" "$4")"',
+					't=$(tty); tmux -S "$1" wait-for "$5" && exec /bin/sh -c "$(tmux -S "$1" set-option -p -t "$2" "$3" "$t" \\; wait-for -S "$6" \\; show-option -pqv -t "$2" "$4"); exec \\"\\$SHELL\\" -l"',
 					'sh',
 					outerSocket,
 					paneId,
@@ -495,6 +506,7 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
 }
 
 childPty.current = child;
+child.holdBack(process.stdin);
 // Bun runs on while a top-level await is pending, and a child that outlives
 // its hangup never exits for this process to see, so its exit is not awaited
 // here.

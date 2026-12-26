@@ -1,6 +1,6 @@
 // The verbs' rules over the tmux runtime's companion panes, against a tmux
 // stand-in.
-import {test, expect, beforeAll, afterAll} from 'bun:test';
+import {test, expect, beforeAll} from 'bun:test';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {char, ctrl, named} from './agent-keys.ts';
 import type {CompanionPanes, SplitSpec, StoredSplits} from './backend-port.ts';
@@ -23,18 +23,16 @@ import {
 	spacesNamedBy,
 	type TestTmuxState,
 } from '../test/helpers/state.ts';
+import {fileTeardown} from '../test/helpers/teardown.ts';
 
-const stateTeardowns: Array<() => unknown> = [];
+const cleanup = fileTeardown();
 let derived: TestTmuxState;
 beforeAll(async () => {
 	derived = await testTmuxState({
-		cleanup: fn => stateTeardowns.push(fn),
+		cleanup,
 		repo: 'repo',
 		spaces: ['STA-1'],
 	});
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
 });
 
 type Pane = {

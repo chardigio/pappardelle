@@ -12,11 +12,12 @@ import {
 	partnerMemoryDir,
 	recordPartnerIdentities,
 	resolvePartnerLaunch,
+	sharesOpencodeDirectory,
 } from './partner-agents.ts';
 import type {PappardelleConfig, ResolvedAgentProfile} from './config.ts';
-import type {SpaceIdentity} from './space-identity.ts';
 import type {Stations} from './station.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
+import {testState} from '../test/helpers/state.ts';
 
 test('no agents key lists nothing (off by default)', () => {
 	expect(listPartnerAgents({})).toEqual([]);
@@ -228,6 +229,61 @@ test('a configured partner is never held, nor a space parent', () => {
 	expect(heldPartners({agents: {}}, spaceChild)).toEqual([]);
 });
 
+const sharing = ({
+	agents,
+	launched,
+	stations = kitchen({}, []),
+}: {
+	agents?: PappardelleConfig['agents'];
+	launched: Record<string, string>;
+	stations?: Stations;
+}) =>
+	sharesOpencodeDirectory(
+		testConfig({
+			agent_profiles: {
+				oc: {command: 'opencode'},
+				codex: {command: 'codex'},
+				claude: {command: 'claude'},
+			},
+			agents,
+		}),
+		stations,
+		partner => {
+			const name = launched[partner];
+			return name ? {name, isClaude: name === 'claude'} : undefined;
+		},
+	);
+
+test('main shares its directory with a partner launched on OpenCode', () => {
+	expect(sharing({agents: {bot: {}}, launched: {bot: 'oc'}})).toBe(true);
+});
+
+test('a partner that never launched, runs another CLI or is attached leaves main alone in its directory', () => {
+	expect(sharing({launched: {}})).toBe(false);
+	expect(sharing({agents: {bot: {}}, launched: {}})).toBe(false);
+	for (const cli of ['claude', 'codex'])
+		expect(sharing({agents: {bot: {}}, launched: {bot: cli}})).toBe(false);
+	const attach = {socket: 'bots', session: 'bot'};
+	expect(sharing({agents: {bot: {attach}}, launched: {bot: 'oc'}})).toBe(false);
+});
+
+test('a partner counts by what it launched on, not by what the config gives it now', () => {
+	expect(
+		sharing({
+			agents: {bot: {agent_profile: 'claude'}},
+			launched: {bot: 'oc'},
+		}),
+	).toBe(true);
+});
+
+test('a held OpenCode partner and main share a directory, even once its agent profile is deleted', () => {
+	const stations = kitchen({'STA-1': 'bot'}, ['STA-1']);
+	for (const profile of ['oc', 'deleted']) {
+		expect(sharing({launched: {bot: profile}, stations})).toBe(true);
+	}
+	expect(sharing({launched: {bot: 'claude'}, stations})).toBe(false);
+});
+
 const launchConfig = (
 	agent: Record<string, unknown> = {},
 	extra: Partial<PappardelleConfig> = {},
@@ -414,27 +470,39 @@ test('a held partner keeps its row after the configured ones, marked removed', (
 	]);
 });
 
-test('each partner gets a stored identity in the main root, since no idow run records one', async () => {
-	const recorded: SpaceIdentity[] = [];
-	await recordPartnerIdentities(
-		{
-			async record(identity) {
-				recorded.push(identity);
+test("each partner is stored at main's stored checkout, not the clone a verb runs in, and keeps its session names", async () => {
+	const {
+		daos: {spaceIdentities},
+	} = await testState();
+	const stored = async (key: string, worktreePath: string, session: string) =>
+		spaceIdentities.record({
+			repo: 'repo',
+			key,
+			worktreePath,
+			tmux: {
+				socket: 'sock',
+				agentSession: session,
+				companionSession: `${session}-companion`,
 			},
-		},
+		});
+	await stored('main', '/repo', 'agent-main');
+	await stored('reviewer', '/repo-before-it-moved', 'agent-reviewer');
+
+	await recordPartnerIdentities(
+		spaceIdentities,
 		{agents: {trotbot: {}, reviewer: {}}},
-		{repo: 'repo', mainRoot: '/repo', socket: 'sock'},
+		{repo: 'repo', mainRoot: '/clone/repo', socket: 'clone-sock'},
 	);
-	expect(
-		recorded.map(identity => [identity.key, identity.worktreePath]),
-	).toEqual([
-		['trotbot', '/repo'],
-		['reviewer', '/repo'],
-	]);
-	expect(recorded[0]!.tmux.socket).toBe('sock');
-	expect(recorded[0]!.tmux.agentSession).not.toBe(
-		recorded[1]!.tmux.agentSession,
-	);
+
+	expect(spaceIdentities.get('trotbot')).toMatchObject({
+		identity: {worktreePath: '/repo', tmux: {socket: 'sock'}},
+	});
+	expect(spaceIdentities.get('reviewer')).toMatchObject({
+		identity: {
+			worktreePath: '/repo',
+			tmux: {socket: 'sock', agentSession: 'agent-reviewer'},
+		},
+	});
 });
 
 test("an attach partner's harness is its own agent profile's, not the top-level one", () => {

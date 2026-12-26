@@ -9,11 +9,10 @@ import {
 	writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {stopProcessesNaming} from '../test/helpers/processes.ts';
+import {stopPids, stopProcessesNaming} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {
@@ -21,7 +20,6 @@ import {
 	subscribeRaw,
 	type RawConnection,
 } from '../test/helpers/status-daemon.ts';
-import {isPidAlive} from './file-lock.ts';
 import {shellQuoteStatus} from './program-status-monitor.ts';
 
 const project = path.resolve(import.meta.dirname, '..');
@@ -96,10 +94,7 @@ function fixture(python: boolean, staleNode = false) {
 		} catch {}
 		// kill-server returns before pane processes exit, and an exiting pane can
 		// still write under the directory while it is being removed.
-		const deadline = Date.now() + 5000;
-		while (panePids.some(pid => isPidAlive(pid)) && Date.now() < deadline) {
-			await delay(50);
-		}
+		await stopPids(panePids, 5000);
 
 		// A monitor that outlived its pane would start a daemon once the hub
 		// served here is gone, and one still stopping writes under the root.
@@ -309,6 +304,38 @@ for (const launcher of ['tui', 'shell'] as const) {
 			},
 		);
 	}
+	tmuxTest(
+		`${launcher} agent runs again when its pane is respawned, and is monitored anew`,
+		async () => {
+			const h = fixture(false);
+			h.launch(launcher, h.blockedAgent);
+			await untilUp(
+				() => h.status()?.info.status === 'blocked',
+				'initial blocked report',
+			);
+			const started = path.join(h.root, 'started');
+			rmSync(started);
+			h.tmux('respawn-pane', '-k', '-t', '=agent-repo-TEST-1:');
+			await untilUp(() => existsSync(started), 'the agent to run again');
+
+			h.launch(launcher, h.blockedAgent);
+			h.tmux('send-keys', '-t', '=agent-repo-TEST-1:', 'reply', 'Enter');
+			const pid = h
+				.tmux(
+					'display-message',
+					'-p',
+					'-t',
+					'=agent-repo-TEST-1:',
+					'#{pane_pid}',
+				)
+				.trim();
+			await untilUp(
+				() => h.status()?.pane.pid === pid && h.status()?.atShell === true,
+				'the new agent to be seen to end',
+			);
+			expect().pass();
+		},
+	);
 	for (const isClaude of [true, false]) {
 		tmuxTest(
 			`${launcher} records the primary session for a ${isClaude ? 'Claude' : 'Codex'} profile and rejects a nested agent`,

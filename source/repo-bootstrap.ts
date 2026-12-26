@@ -4,7 +4,7 @@ import {
 	type ProviderSettings,
 } from './config-repository.ts';
 import {readSettings, type Settings} from './backends.ts';
-import {inlineConfigErrors} from './config-errors.ts';
+import {invalidConfigLine} from './config-errors.ts';
 import {errorMessage} from './error-message.ts';
 import {reportConfigEvent, reportWhileInvalid} from './config-report.ts';
 import {isDeepStrictEqual} from './deep-equal.ts';
@@ -55,7 +55,7 @@ export async function bootstrapRepo(
 	const configured = providerSettings(config.current());
 	if (configured.layerErrors.length > 0)
 		reportWhileInvalid(
-			`The tracker and VCS host settings of a config file that can't be used are ignored: ${inlineConfigErrors(configured.layerErrors)}`,
+			`The tracker and VCS host settings of a config file that can't be used are ignored: ${invalidConfigLine(configured.layerErrors)}`,
 		);
 	let builtFrom: ProviderChoice = configured;
 	let providers: Providers;

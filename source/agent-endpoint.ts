@@ -2,7 +2,6 @@
 // it recorded, and the command its side tools run as. Space messages and
 // prompt lookups both start here.
 
-import {homedir} from 'node:os';
 import path from 'node:path';
 import {isOwnerAlive, type AgentSession} from './agent-sessions.ts';
 import {
@@ -13,7 +12,12 @@ import {
 	hasOwnOpencodeServer,
 } from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
-import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
+import type {ReportedStatus} from './backend-port.ts';
+import {
+	agentHome,
+	profileSideCommand,
+	sideCommandSpawn,
+} from './side-command.ts';
 import {commandFailedMessage, runProcess} from './subprocess.ts';
 
 /** How a side command, such as `codex queue`, runs for the space's agent. */
@@ -79,11 +83,49 @@ export function lastLine(text: string): string {
 	return lines.at(-1) ?? '';
 }
 
+/** An agent's current or last turn, as its status reports tell it. */
+export type ReportedTurn =
+	/** `sessions`: the ids it gave of those in the turn; empty when it gave none. */
+	| {kind: 'running'; sessions: readonly string[]}
+	/** `at`: when its status last changed, in epoch ms. */
+	| {kind: 'ended'; at: number}
+	| {kind: 'unreported'};
+
+export function reportedTurn(reported: ReportedStatus | null): ReportedTurn {
+	if (!reported?.authoritative) return {kind: 'unreported'};
+	switch (reported.info.status) {
+		case 'working':
+		case 'blocked': {
+			return {kind: 'running', sessions: reported.sessionsInTurn ?? []};
+		}
+
+		case 'idle':
+		case 'done':
+		case 'error': {
+			return {kind: 'ended', at: reported.updatedAt};
+		}
+
+		case 'unknown': {
+			return {kind: 'unreported'};
+		}
+	}
+}
+
 export type AgentEndpoint =
 	| {kind: 'claude'}
 	/** `threadId` null: no session recorded by the agent that runs now. */
 	| {kind: 'codex'; command: ChannelCommand; threadId: string | null}
-	| {kind: 'opencode'; command: ChannelCommand; ownServer: boolean}
+	| {
+			kind: 'opencode';
+			command: ChannelCommand;
+			/** Why its session can't be reached through OpenCode's service, or null when it can. */
+			unreachable: string | null;
+			/**
+			 * The turn its session must have had, where other agents may have
+			 * sessions in its directory. Null where the directory is its own.
+			 */
+			turn: ReportedTurn | null;
+	  }
 	| {kind: 'agy'; brainDir: string; conversationId: string | null}
 	| {kind: 'other'};
 
@@ -99,33 +141,47 @@ export function agyBrainDir(home: string): string {
 export function agentEndpoint(target: {
 	profile: Pick<ResolvedAgentProfile, 'command' | 'args' | 'env'>;
 	session: AgentSession | undefined;
-	processes: () => ReadonlyMap<number, {started: string}>;
+	/** Undefined when they could not be listed: no session is then known to be the running agent's. */
+	processes: () => ReadonlyMap<number, {started: string}> | undefined;
 	/** The agent's directory, where its side commands run. */
 	cwd: string;
+	/** Whether another OpenCode agent's sessions are in that directory too. */
+	sharesOpencodeDirectory: () => boolean;
+	/** See `AgentEndpoint`'s `turn`. */
+	turn: ReportedTurn | null;
 	baseEnv?: NodeJS.ProcessEnv;
 }): AgentEndpoint {
 	const {command: program} = target.profile;
 	if (isClaudeCommand(program)) return {kind: 'claude'};
-	const side = profileSideCommand(target.profile);
+	const side = profileSideCommand(target.profile, target.baseEnv);
 	if (!side) return {kind: 'other'};
 	const {executable, env} = sideCommandSpawn(side, target.baseEnv);
 	const command = {executable, env, cwd: target.cwd};
-	const ownedSession = () =>
-		target.session && isOwnerAlive(target.session, target.processes())
-			? target.session.sessionId
+	const ownedSession = () => {
+		const {session} = target;
+		if (!session) return null;
+		const processes = target.processes();
+		return processes && isOwnerAlive(session, processes)
+			? session.sessionId
 			: null;
+	};
 	if (isOpencodeCommand(program))
 		return {
 			kind: 'opencode',
 			command,
-			ownServer: hasOwnOpencodeServer(target.profile),
+			unreachable: hasOwnOpencodeServer(target.profile)
+				? 'OpenCode runs a server of its own, which Pappardelle has no way to reach'
+				: target.sharesOpencodeDirectory()
+					? "OpenCode's service can't tell its session from another agent's in the same directory"
+					: null,
+			turn: target.turn,
 		};
 	if (isCodexCommand(program))
 		return {kind: 'codex', command, threadId: ownedSession()};
 	if (isAgyCommand(program))
 		return {
 			kind: 'agy',
-			brainDir: agyBrainDir(env['HOME'] || homedir()),
+			brainDir: agyBrainDir(agentHome(env, target.cwd)),
 			conversationId: ownedSession(),
 		};
 	return {kind: 'other'};

@@ -1,8 +1,9 @@
 // Jira issue tracker provider — wraps acli (Atlassian CLI)
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
-import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
+import {runTiedProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
 import {pLimit} from './concurrency.ts';
+import {ACLI_TIMEOUT_MS, issueRead} from './issue-read.ts';
 import {MAX_RETRIES, withRetries, type SleepFn} from './retry.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
@@ -18,9 +19,6 @@ import type {
 
 const log = createLogger('jira-provider');
 const CACHE_TTL_MS = 60_000;
-// Jira Cloud has taken 20-50s to answer acli at times, regardless of the
-// fields asked for.
-const ACLI_TIMEOUT_MS = 60_000;
 
 // acli defaults to a limited field set that excludes labels. These are the
 // fields mapJiraIssue reads; asking `view` for '*all' returns ~100KB per issue.
@@ -204,7 +202,7 @@ export class JiraProvider implements IssueTrackerProvider {
 	) {
 		// Strip trailing slash
 		this.baseUrl = baseUrl.replace(/\/+$/, '');
-		this.execCli = execCli ?? runProcess;
+		this.execCli = execCli ?? runTiedProcess;
 		this.sleepFn = sleepFn ?? Bun.sleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 	}
@@ -277,15 +275,7 @@ export class JiraProvider implements IssueTrackerProvider {
 		onTimeout: OnTimeout,
 		missingWarning: string,
 	): Promise<Record<string, unknown> | undefined> {
-		const args = [
-			'jira',
-			'workitem',
-			'view',
-			issueKey,
-			'--fields',
-			fields,
-			'--json',
-		];
+		const {args} = issueRead.jira(issueKey, fields);
 		return withRetries(
 			async () => {
 				const outcome = await this.acli(args, missingWarning);

@@ -7,7 +7,7 @@ import {Buffer} from 'node:buffer';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {stripVTControlCharacters} from 'node:util';
-import type {FileRecord} from './file-record.ts';
+import type {KeptRecord} from './automation-records.ts';
 import {createLogger} from './logger.ts';
 import {
 	automationStateDir,
@@ -85,9 +85,9 @@ export type AutomationRunnerDeps = {
 	raise(line: string): void;
 	dismiss(line: string): void;
 	/** When each automation's last scheduled run started, by `automationKey`, kept across restarts. */
-	lastRuns: Pick<FileRecord<number>, 'get' | 'set'>;
+	lastRuns: Pick<KeptRecord<string, number>, 'get' | 'set'>;
 	/** Why each failing automation failed, by `automationKey`, kept across restarts. */
-	failures: Pick<FileRecord<string>, 'entries' | 'set' | 'delete'>;
+	failures: Pick<KeptRecord<string, string>, 'entries' | 'set' | 'delete'>;
 	home?: string;
 };
 
@@ -120,14 +120,6 @@ type Running = {
 export function automationKey(partner: string, automation: string): string {
 	return `${partner}/${automation}`;
 }
-
-/** A last run as its file holds it. */
-export const parseLastRun = (value: unknown): number | undefined =>
-	typeof value === 'number' ? value : undefined;
-
-/** A failure as its file holds it. */
-export const parseFailure = (value: unknown): string | undefined =>
-	typeof value === 'string' ? value : undefined;
 
 /** Output past `MAX_OUTPUT_BYTES` is cut, saying how much was left out. */
 export function cutOutput(text: string, maxBytes = MAX_OUTPUT_BYTES): string {

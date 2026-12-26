@@ -14,6 +14,7 @@ import type {
 	AgySubagentManageApproval,
 	CodexDialog,
 	PermissionPrompt,
+	PromptTextField,
 } from './agent-screen.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import {checkApproval, placeOf, type ApprovalPolicy} from './approve-policy.ts';
@@ -22,11 +23,28 @@ import {
 	screenAction,
 	unwrapped,
 	type ApprovalAction,
+	type PendingPrompt,
 } from './pending-prompt.ts';
 import type {SuperviseCommand} from './supervise-args.ts';
 import type {ActionEntry} from './supervise-log.ts';
 
 export const POLICY_REFUSED_EXIT = 3;
+
+/** Why no option is chosen while the cursor is in a prompt's text field. */
+export const textFieldRefusal = (
+	field: PromptTextField,
+	key: string,
+): {verdict: string; message: string} =>
+	({
+		note: {
+			verdict: 'refused: a note is open',
+			message: `A note is open on ${key}'s prompt, and a number would be typed into it; nothing was pressed. The chef can finish or close it in the pane`,
+		},
+		allow_rule: {
+			verdict: "refused: the cursor is on the don't-ask-again rule",
+			message: `The cursor is on the "don't ask again for" row of ${key}'s prompt, and a number would be typed into its rule; nothing was pressed. The chef can move the cursor to another row in the pane`,
+		},
+	})[field];
 
 /** A call the rules can't place, for the model check. */
 export type CheckRequest = {
@@ -136,12 +154,14 @@ export function codexDialogKeys(
 
 /**
  * The keys that choose `option` on a permission prompt, or null when it
- * can't be chosen exactly: a Codex option with no key of its own.
+ * can't be chosen exactly: a Codex option with no key of its own, or one whose
+ * key the command may have written.
  */
 export function optionKeys(
 	permission: PermissionPrompt,
 	option: number,
 ): AgentKey[] | null {
+	if (permission.unclear) return null;
 	if (permission.choose === 'digit') return numberKeys(option);
 	const shortcut = permission.options.find(
 		candidate => candidate.number === option,
@@ -314,12 +334,37 @@ export async function decideAnswer(
 	}
 
 	const entry = {...base, sent: `${option.number}. ${option.label}`};
-	const keys = optionKeys(permission, chosen);
-	if (!keys) {
+	if (permission.textField) {
+		const {verdict, message} = textFieldRefusal(permission.textField, key);
 		return {
 			kind: 'error',
 			exit: POLICY_REFUSED_EXIT,
-			message: `Option ${chosen} on ${key}'s prompt shows no key that picks it; check it with \`pappardelle screen ${key}\``,
+			message,
+			entry: {...entry, verdict},
+		};
+	}
+
+	const {prompt} = report;
+	// The number may be one of the command's own lines, a No that means Yes, so
+	// whichever it is the prompt is held.
+	if (permission.unclear && !command.force && prompt?.kind === 'approval') {
+		const shown = screenAction(permission);
+		if (shown.kind === 'unreadable')
+			return {
+				kind: 'hold',
+				...holdPlan(heldPrompt(key, permission, prompt), entry, shown.reason),
+			};
+	}
+
+	const keys = optionKeys(permission, chosen);
+	if (!keys) {
+		const why = permission.unclear
+			? "can't be told from the command's own lines"
+			: 'shows no key that picks it';
+		return {
+			kind: 'error',
+			exit: POLICY_REFUSED_EXIT,
+			message: `Option ${chosen} on ${key}'s prompt ${why}; check it with \`pappardelle screen ${key}\``,
 		};
 	}
 
@@ -379,7 +424,6 @@ export async function decideAnswer(
 		};
 	}
 
-	const {prompt} = report;
 	if (prompt?.kind !== 'approval') {
 		return {
 			kind: 'error',
@@ -390,21 +434,7 @@ export async function decideAnswer(
 
 	const {action} = prompt;
 	const structured = prompt.source.kind === 'structured';
-	const held: HeldPrompt = {
-		key,
-		tool: prompt.tool,
-		command: heldCommand(action, permission),
-		filePath:
-			action.kind === 'files' && action.files.length === 1
-				? action.files[0]!
-				: null,
-		cwd: action.kind === 'command' ? action.cwd : null,
-		// A Codex edit read from the screen shows only its paths, so a retry
-		// can't be told from another edit to them.
-		approvable:
-			structured ||
-			(action.kind !== 'unreadable' && permission.files === undefined),
-	};
+	const held = heldPrompt(key, permission, prompt);
 	const hold = (reason: string): AnswerDecision => ({
 		kind: 'hold',
 		...holdPlan(held, entry, reason),
@@ -522,6 +552,31 @@ function promptCall(
 	return {
 		tool: permission.tool,
 		command: heldCommand(screenAction(permission), permission),
+	};
+}
+
+/** The call a hold on this prompt is for. */
+function heldPrompt(
+	key: string,
+	permission: PermissionPrompt,
+	{tool, action, source}: Extract<PendingPrompt, {kind: 'approval'}>,
+): HeldPrompt {
+	return {
+		key,
+		tool,
+		command: heldCommand(action, permission),
+		filePath:
+			action.kind === 'files' && action.files.length === 1
+				? action.files[0]!
+				: null,
+		cwd: action.kind === 'command' ? action.cwd : null,
+		// A Codex edit read from the screen shows only its paths, so a retry
+		// can't be told from another edit to them. An unclear prompt is held on
+		// every retry.
+		approvable:
+			!permission.unclear &&
+			(source.kind === 'structured' ||
+				(action.kind !== 'unreadable' && permission.files === undefined)),
 	};
 }
 

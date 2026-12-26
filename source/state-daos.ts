@@ -2,6 +2,8 @@
 // two status signals the status daemon.
 
 import {SqliteAgentSessionsDao} from './agent-sessions-sqlite.ts';
+import type {AutomationRecordsDao} from './automation-records.ts';
+import {SqliteAutomationRecordsDao} from './automation-records-sqlite.ts';
 import type {ClaudeStatusDao} from './claude-status.ts';
 import {DaemonClaudeStatusDao} from './claude-status-daemon.ts';
 import type {
@@ -70,6 +72,7 @@ export type StateDaos = {
 	programStatus: ProgramStatusDao;
 	resumeRecords: ResumeRecordDao;
 	restoredSpaces: RestoredSpacesDao;
+	automationRecords: AutomationRecordsDao;
 	/** Where the state files and the database live, for a process this one starts. */
 	stateDir: string;
 	dbPath: string;
@@ -144,6 +147,7 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
 		prLinkStamp: new SqlitePrLinkStampDao(openDb, clock),
 		resumeRecords: new SqliteResumeRecordDao(openDb, repo),
 		restoredSpaces: new SqliteRestoredSpacesDao(openDb, repo),
+		automationRecords: new SqliteAutomationRecordsDao(openDb, repo),
 		stateDir,
 		dbPath,
 		tuiMarker: new SqliteTuiMarkerDao(openDb, repo),

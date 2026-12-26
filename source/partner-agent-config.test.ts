@@ -4,13 +4,16 @@ import {
 	validatePartnerAgents as validatePartners,
 } from './partner-agent-config.ts';
 import {WHOLE_CONFIG} from './config-checks.ts';
+import {configErrorText} from './config-errors.ts';
 
 const REFERENCES = {
 	agentProfiles: new Set(['claude', 'codex']),
 	workspaceAware: true,
 };
 const validatePartnerAgents = (agents: unknown) =>
-	validatePartners(agents, REFERENCES, WHOLE_CONFIG);
+	validatePartners(agents, REFERENCES, WHOLE_CONFIG).map(error =>
+		configErrorText(error),
+	);
 
 test('no agents key validates (off by default)', () => {
 	expect(validatePartnerAgents(undefined)).toEqual([]);
@@ -42,7 +45,7 @@ test('validatePartnerAgents rejects names that could collide with a space', () =
 	});
 	expect(errors.some(error => error.startsWith('agents.main:'))).toBe(true);
 	expect(errors.some(error => error.startsWith('agents.STA-1:'))).toBe(true);
-	expect(errors.some(error => error.startsWith('agents.has space:'))).toBe(
+	expect(errors.some(error => error.startsWith('agents."has space":'))).toBe(
 		true,
 	);
 });
@@ -84,7 +87,7 @@ test('validatePartnerAgents rejects a half-set or mixed attach', () => {
 	expect(errors.includes('agents.c.attach: must be an object')).toBe(true);
 	expect(
 		errors.includes(
-			'agents.d: initialization_command does not apply to an attach agent',
+			'agents.d.initialization_command: does not apply to an attach agent',
 		),
 	).toBe(true);
 });
@@ -103,7 +106,7 @@ test('an instructions file is one path, for a launched partner only', () => {
 			attach: {socket: 'bot', session: 'bot'},
 		}),
 	).toEqual([
-		'agents.bot: instructions_file does not apply to an attach agent',
+		'agents.bot.instructions_file: does not apply to an attach agent',
 	]);
 });
 

@@ -3,7 +3,6 @@
 // layers the config repository read; the caller writes it.
 
 import path from 'node:path';
-import {errorMessage} from './error-message.ts';
 import {isMap, isScalar, parseDocument} from 'yaml';
 import {
 	LOCAL_CONFIG_LABEL,
@@ -11,6 +10,7 @@ import {
 	PROJECT_CONFIG_LABEL,
 	type ConfigLayerFile,
 } from './config.ts';
+import {thrownConfigErrors, type ConfigError} from './config-errors.ts';
 import {loadOf, type ConfigRead} from './config-repository.ts';
 import type {ConfigFileWrite} from './config-write.ts';
 import {
@@ -40,7 +40,7 @@ export type PartnerAddPlan =
 	/** Another file defines it, and the files deep-merge, so a replace here would mix the two. */
 	| {kind: 'other-layer'; label: string}
 	| {kind: 'no-project-config'}
-	| {kind: 'invalid-config'; errors: string[]};
+	| {kind: 'invalid-config'; errors: ConfigError[]};
 
 export type PartnerRemovePlan =
 	| {
@@ -113,7 +113,13 @@ export function planPartnerAdd(
 	else if (agents !== undefined && !isMap(agents))
 		return {
 			kind: 'invalid-config',
-			errors: [`${label}: agents: must be a map of partner agents`],
+			errors: [
+				{
+					file: label,
+					path: ['agents'],
+					message: 'must be a map of partner agents',
+				},
+			],
 		};
 	// These are written by hand, not by this tool, so a replace keeps them. An
 	// attach partner takes no instructions file.
@@ -142,7 +148,7 @@ export function planPartnerAdd(
 	} catch (error) {
 		return {
 			kind: 'invalid-config',
-			errors: [errorMessage(error)],
+			errors: thrownConfigErrors(error, label),
 		};
 	}
 

@@ -56,6 +56,15 @@ bun run test:integration status-report
 
 Attaches real tmux clients in ptys to a throwaway server, sets the rail pane's passthrough with the same arguments the layout uses, and sends reports through the production `StatusReporter` and writer. Each client reads its output back with the protocol parser: a report reaches the client showing the rail, still arrives while another window of the session hides it, and a client that showed another session or attached later gets every record at the next resync. Runs in CI.
 
+## Startup trace
+
+```bash
+bun run build
+test/helpers/tmux-guard-run.sh python3 integration-tests/verify-startup-trace.py --output /tmp/startup-trace.json
+```
+
+Runs the built executable outside tmux, with stub CLIs and a throwaway HOME, against a tmux server started before `PAPPARDELLE_STARTUP_TRACE` was set, then restarts it with `pappardelle restart`. Each launch and restart has to record its own launch ID and PID with the launcher as parent, keep the ID out of the pane's start command, and record nothing for `--help`. The records are written to `--output`. It is not run in CI.
+
 ## Interactive agents
 
 To drive real interactive Claude sessions, authenticate Claude Code and opt in explicitly:
@@ -92,6 +101,14 @@ OpenCode's verifier checks native root and child reports, a real model reply, co
 Each scenario has a timeout. Claude uses hooks, while Pi, Codex, OpenCode, and agy use native reports; auth/error/child records and hard limits also use the synthetic fixture. [STE-37 acceptance results](STE-37-verification.md) record the observed native behavior and remaining capability-negotiation constraints.
 
 `PAPPARDELLE_PROGRAM_STATUS_DIR` moves the monitors' leases. `PAPPARDELLE_STATUS_SOCKET` moves the status daemon's socket. `PAPPARDELLE_TMUX_SOCKET` selects the isolated server. `PAPPARDELLE_PROGRAM_STATUS_TRACE_DIR` enables bounded, parsed-event traces for verification; screen output is never saved by the monitor. `PAPPARDELLE_CLAUDE_CONFIG_PATH` isolates launch-time trust writes in synthetic tests.
+
+## agy's message inbox
+
+```bash
+bun integration-tests/verify-inbox-agy.ts
+```
+
+`space_message` reaches a working agy through the files agy's own agents message each other with, a format agy doesn't document. This check fails when an agy release reads or writes them differently, so run it after each agy update. A real agy (`PAPPARDELLE_AGY_BIN` picks the binary) takes one turn in a throwaway HOME against a stub Gemini API, so it needs no account and spends no quota. It skips when agy isn't installed, and doesn't run in CI, which has no agy. The turn is a `--print` one, so it can't see a format agy uses only in its TUI or only for signed-in accounts.
 
 ## Prerequisites
 

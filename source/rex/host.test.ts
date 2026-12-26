@@ -4,6 +4,7 @@
 // detection, Rex floating-layer popups, and end-to-end tests against a live
 // isolated Rex server.
 
+import {rmSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {
@@ -18,6 +19,10 @@ import {
 	type HostHarness,
 } from '../../test/helpers/host-contract.ts';
 import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
+import {
+	stubbornCommand,
+	writtenPid,
+} from '../../test/helpers/stubborn-command.ts';
 import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
@@ -46,6 +51,7 @@ import {
 	type RexSessionView,
 } from './layout-tree.ts';
 import {floatingLayerBounds} from './popup.ts';
+import {isPidAlive} from '../file-lock.ts';
 
 const space: SpaceRef = {repo: 'rexrepo', key: 'REX-1'};
 
@@ -1161,8 +1167,10 @@ test('restarted rail starting unowned after old rail detached panes restores sto
 	await newSession.show(space, startingRequest());
 	const rec = await newSession.reconcile(false, layoutInputs(null, 1, 138));
 	expect(rec.kind).toBe('reconciled');
-	if (rec.kind === 'reconciled' && !rec.plan.stacked) {
-		expect(rec.plan.companionWidth).toBeGreaterThanOrEqual(115);
+	if (rec.kind === 'reconciled') {
+		expect(rec.plan.stacked).toBe(false);
+		if (!rec.plan.stacked)
+			expect(rec.plan.companionWidth).toBeGreaterThanOrEqual(115);
 	}
 
 	await Bun.sleep(25);
@@ -1948,36 +1956,70 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 		// Floating popup terminal opens a live PTY layer and restores rail focus on close.
 		expect(session.popup).toBeDefined();
 		const term = await session.popup!.openTerminal({width: 60, height: 16});
-		expect(term).toBeDefined();
-		if (term && !('cancelled' in term)) {
-			const viewPopup = await iso.client.call<RexSessionView>(
+		if (!term || 'cancelled' in term) {
+			expect.unreachable('the popup terminal did not open');
+			return;
+		}
+
+		const viewPopup = await iso.client.call<RexSessionView>(
+			'session.view',
+			undefined,
+			{sessionId},
+		);
+		expect(
+			viewPopup.ok &&
+				findWindowOfBlock(viewPopup.value, railBlockId)!.layers!.length,
+		).toBe(2);
+		term.close();
+		await until(async () => {
+			const v = await iso.client.call<RexSessionView>(
 				'session.view',
 				undefined,
 				{sessionId},
 			);
-			expect(
-				viewPopup.ok &&
-					findWindowOfBlock(viewPopup.value, railBlockId)!.layers!.length,
-			).toBe(2);
-			term.close();
-			await until(async () => {
-				const v = await iso.client.call<RexSessionView>(
-					'session.view',
-					undefined,
-					{sessionId},
-				);
-				return (
-					v.ok && findWindowOfBlock(v.value, railBlockId)!.layers!.length === 1
-				);
-			});
-		}
+			return (
+				v.ok && findWindowOfBlock(v.value, railBlockId)!.layers!.length === 1
+			);
+		});
 
-		// runCommand executes in a floating layer and returns exit code 0.
+		const popupLayers = async () => {
+			const view = await iso.client.call<RexSessionView>(
+				'session.view',
+				undefined,
+				{sessionId},
+			);
+			if (!view.ok) throw new Error('session.view failed');
+			return findWindowOfBlock(view.value, railBlockId)!.layers!.length - 1;
+		};
+
 		const code = await session.popup!.runCommand('true', {
 			cwd: iso.dir,
 			title: 'check',
+			signal: new AbortController().signal,
 		});
 		expect(code).toBe(0);
+
+		// Aborted, it ends what it runs, a failed command's wait for Enter
+		// included, and leaves no layer behind.
+		const pidPath = path.join(iso.dir, 'pid');
+		for (const command of [
+			stubbornCommand(pidPath).command,
+			'echo $$ > pid; exit 3',
+		]) {
+			const quitting = new AbortController();
+			rmSync(pidPath, {force: true});
+			const running = session.popup!.runCommand(command, {
+				cwd: iso.dir,
+				title: 'check',
+				signal: quitting.signal,
+			});
+			const pid = await writtenPid(pidPath);
+			expect(await popupLayers()).toBe(1);
+			quitting.abort();
+			expect(await running).toBeUndefined();
+			expect(isPidAlive(pid)).toBe(false);
+			expect(await popupLayers()).toBe(0);
+		}
 
 		// Reconcile succeeds and close detaches s1 while keeping both spaces alive.
 		const rec = await session.reconcile(false, INPUTS);

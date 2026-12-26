@@ -10,6 +10,7 @@ import {
 } from './logger.ts';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import React from 'react';
 import {terminalView} from '../test/helpers/terminal-view.ts';
 import {LatestTask} from './latest-task.ts';
@@ -289,5 +290,56 @@ process.kill(process.pid, 'SIGHUP');`,
 		{encoding: 'utf8', env: {...process.env, HOME: home}},
 	);
 	expect(child.stdout).toBe('quit\ntorn down\n');
+	expect(child.status).toBe(0);
+});
+
+// Bun ignores SIGPIPE in a process it runs on its own, but not under the test
+// runner, so the renderer runs in a bun of its own.
+test('a write to a broken pipe fails without closing the TUI or, once it has closed, killing the process', () => {
+	const moduleUrl = Bun.pathToFileURL(
+		path.resolve('source/render-tui.ts'),
+	).href;
+	const home = tempDir('pappardelle-home-');
+	const child = spawnSync(
+		process.execPath,
+		[
+			'-e',
+			`const {closeSync, constants, openSync, writeSync} = await import('node:fs');
+const {PassThrough} = await import('node:stream');
+const {renderTui, rendererExitSignals} = await import(${JSON.stringify(moduleUrl)});
+const fifo = ${JSON.stringify(path.join(home, 'fifo'))};
+Bun.spawnSync(['mkfifo', fifo]);
+function writeToBrokenPipe() {
+	const reader = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+	const writer = openSync(fifo, 'w');
+	closeSync(reader);
+	try {
+		writeSync(writer, 'x');
+	} catch (error) {
+		console.log(error.code);
+	}
+	closeSync(writer);
+}
+const tty = {isTTY: true, columns: 80, rows: 24, setRawMode() {}, ref() {}, unref() {}};
+const {renderer} = await renderTui(null, {
+	renderer: {
+		stdin: Object.assign(new PassThrough(), tty),
+		stdout: Object.assign(new PassThrough(), tty).resume(),
+		exitSignals: rendererExitSignals,
+	},
+});
+writeToBrokenPipe();
+await Bun.sleep(50);
+console.log('destroyed: ' + renderer.isDestroyed);
+renderer.destroy();
+await renderer.closed;
+writeToBrokenPipe();
+await Bun.sleep(50);
+console.log('still running');`,
+		],
+		{encoding: 'utf8', env: {...process.env, HOME: home}},
+	);
+	expect(child.stdout).toBe('EPIPE\ndestroyed: false\nEPIPE\nstill running\n');
+	expect(child.signal).toBe(null);
 	expect(child.status).toBe(0);
 });

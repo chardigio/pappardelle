@@ -65,68 +65,24 @@ elif [[ -x "$SCRIPT_DIR/../dist/pappardelle" ]]; then
     STATUS_MONITOR=("$SCRIPT_DIR/../dist/pappardelle" --internal-status-monitor)
 fi
 
-ISSUE_KEY=""
-REPO_NAME=""
-WORKTREE_PATH=""
+# shellcheck source=scripts/launch-command.sh
+source "$SCRIPT_DIR/launch-command.sh"
+
 BACKEND="tmux"
-AGENT_SESSION=""
-COMPANION_SESSION=""
 LEGACY_AGENT_SESSION=""
-INIT_CMD=""
 NO_AGENT=false
 RELAUNCH_AGENT_SESSION_ID=""
-SKIP_PERMISSIONS=false
-AGENT_COMMAND=""
-AGENT_ARGS=""
-AGENT_RESUME_ARGS=""
-AGENT_RESUME_ARGS_SET=false
-AGENT_PROMPT_ARGS=""
-NO_PROMPT=false
-AGENT_IS_CLAUDE=""
-PROFILE_LAUNCH_FLAGS=""
 AGENT_PROFILE_ENV=()
 RUNTIME_ENV_ARGS=()
-# Default mirrors DEFAULT_COMPANION_COMMAND in pappardelle/source/config.ts.
-# An empty value (passed explicitly via --companion-command "") leaves a plain
-# shell; the non-empty default means the companion command is sent.
-COMPANION_COMMAND="GIT_OPTIONAL_LOCKS=0 gitui"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --issue-key)
-            ISSUE_KEY="$2"
-            shift 2
-            ;;
-        --repo-name)
-            REPO_NAME="$2"
-            shift 2
-            ;;
-        --worktree)
-            WORKTREE_PATH="$2"
-            shift 2
-            ;;
         --backend)
             BACKEND="$2"
             shift 2
             ;;
-        --agent-session)
-            AGENT_SESSION="$2"
-            shift 2
-            ;;
-        --companion-session)
-            COMPANION_SESSION="$2"
-            shift 2
-            ;;
         --legacy-agent-session)
             LEGACY_AGENT_SESSION="$2"
-            shift 2
-            ;;
-        --init-cmd)
-            INIT_CMD="$2"
-            shift 2
-            ;;
-        --companion-command)
-            COMPANION_COMMAND="$2"
             shift 2
             ;;
         --no-agent)
@@ -137,74 +93,18 @@ while [[ $# -gt 0 ]]; do
             RELAUNCH_AGENT_SESSION_ID="$2"
             shift 2
             ;;
-        --skip-permissions)
-            SKIP_PERMISSIONS=true
-            shift
-            ;;
-        --agent-command)
-            AGENT_COMMAND="$2"
-            shift 2
-            ;;
-        --agent-args)
-            AGENT_ARGS="$2"
-            shift 2
-            ;;
-        --agent-resume-args)
-            AGENT_RESUME_ARGS="$2"
-            AGENT_RESUME_ARGS_SET=true
-            shift 2
-            ;;
-        --agent-prompt-args)
-            AGENT_PROMPT_ARGS="$2"
-            shift 2
-            ;;
-        --no-prompt)
-            NO_PROMPT=true
-            shift
-            ;;
-        --agent-launch-flags)
-            PROFILE_LAUNCH_FLAGS="$2"
-            shift 2
-            ;;
-        --agent-is-claude)
-            AGENT_IS_CLAUDE="$2"
-            shift 2
-            ;;
         --agent-env)
             AGENT_PROFILE_ENV+=(-e "$2")
             RUNTIME_ENV_ARGS+=(--env "$2")
             shift 2
             ;;
         *)
-            echo "Error: Unknown option: $1" >&2
-            exit 1
+            parse_launch_option "$@"
+            shift "$OPTION_WORDS"
             ;;
     esac
 done
-
-if [[ -z "$ISSUE_KEY" ]]; then
-    echo "Error: --issue-key is required" >&2
-    exit 1
-fi
-
-if [[ -z "$REPO_NAME" ]]; then
-    echo "Error: --repo-name is required" >&2
-    exit 1
-fi
-
-if [[ -z "$WORKTREE_PATH" ]]; then
-    echo "Error: --worktree is required" >&2
-    exit 1
-fi
-
-if [[ -z "$AGENT_COMMAND" ]]; then
-    AGENT_COMMAND="claude"
-    AGENT_IS_CLAUDE="true"
-    [[ "$AGENT_RESUME_ARGS_SET" == true ]] || AGENT_RESUME_ARGS="--continue"
-elif [[ "$AGENT_IS_CLAUDE" != "true" && "$AGENT_IS_CLAUDE" != "false" ]]; then
-    echo "Error: --agent-command requires --agent-is-claude true|false" >&2
-    exit 1
-fi
+check_launch_options
 
 # Pre-trust the worktree directory for Claude Code (skipped for other agents:
 # the trust dialog is a Claude Code behavior). A config that can't be parsed
@@ -241,14 +141,16 @@ fi
 source "$SCRIPT_DIR/agent-helpers.sh"
 
 # Pre-trust the worktree directory for Antigravity CLI (agy).
-# agy stores workspace trust in ~/.gemini/antigravity-cli/settings.json under trustedWorkspaces.
-if is_agy_command "$AGENT_COMMAND"; then
+# agy stores workspace trust in ~/.gemini/antigravity-cli/settings.json under trustedWorkspaces,
+# in the HOME its profile gives it.
+if is_agy_command "$AGENT_COMMAND" &&
+    AGY_HOME="$(agy_home "$AGENT_COMMAND" "$WORKTREE_PATH" "${AGENT_PROFILE_ENV[@]}")"; then
     python3 -c '
 import json, os, stat, sys, tempfile
 
 settings_path = os.environ.get(
     "PAPPARDELLE_AGY_SETTINGS_PATH",
-    os.path.expanduser("~/.gemini/antigravity-cli/settings.json"),
+    os.path.join(sys.argv[2], ".gemini/antigravity-cli/settings.json"),
 )
 worktree = sys.argv[1]
 target_path = settings_path
@@ -292,7 +194,7 @@ except Exception:
     except OSError:
         pass
     raise
-' "$WORKTREE_PATH" 2>/dev/null || true
+' "$WORKTREE_PATH" "$AGY_HOME" 2>/dev/null || true
 fi
 
 # Codex is attached to its app-server daemon, so its prompts are read and
@@ -308,53 +210,12 @@ if [[ "$NO_AGENT" != true ]] && is_codex_command "$AGENT_COMMAND"; then
     fi
 fi
 
-# Claude agents get --dangerously-skip-permissions and --name set to the issue key so the session is findable via /resume
-# and shows up in the terminal title. Other agents run `{command} {args}`
-# plus their rendered launch flags. Flag order matches
-# buildAgentResumeCommand() in source/agent-launch.ts and open-iterm-agent.sh:
-#   command → --dangerously-skip-permissions → args → model/effort → extra args → --name
-# Model/effort flags precede the resume args so a resume subcommand
-# (codex's `resume`) still follows every flag.
-# Agent args and launch flags arrive as ready-made shell words, so
-# they're not quoted again.
-AGENT_CMD="$AGENT_COMMAND"
-if [[ "$AGENT_IS_CLAUDE" == "true" && "$SKIP_PERMISSIONS" == true ]]; then
-    AGENT_CMD="${AGENT_CMD} --dangerously-skip-permissions"
-fi
-if [[ -n "$AGENT_ARGS" ]]; then
-    AGENT_CMD="${AGENT_CMD} ${AGENT_ARGS}"
-fi
-if [[ -n "$PROFILE_LAUNCH_FLAGS" ]]; then
-    AGENT_CMD="${AGENT_CMD} ${PROFILE_LAUNCH_FLAGS}"
-fi
-if [[ "$AGENT_IS_CLAUDE" == "true" ]]; then
-    AGENT_CMD="${AGENT_CMD} --name $(printf '%q' "$ISSUE_KEY")"
-fi
-
-# The prompt template is split around {prompt} rather than
-# substituted with ${//}: bash 5.2 expands & in a replacement, and
-# quoting the replacement behaves differently in bash 3.2.
-PROMPT_WORDS=""
-if [[ "$NO_PROMPT" != true ]]; then
-    if [[ -n "$INIT_CMD" ]]; then
-        AGENT_ARG="${INIT_CMD} ${ISSUE_KEY}"
-    else
-        AGENT_ARG="${ISSUE_KEY}"
-    fi
-    PROMPT_WORDS=$(printf '%q' "$AGENT_ARG")
-    if [[ -n "$AGENT_PROMPT_ARGS" ]]; then
-        PROMPT_WORDS="${AGENT_PROMPT_ARGS%%\{prompt\}*}${PROMPT_WORDS}${AGENT_PROMPT_ARGS#*\{prompt\}}"
-    fi
-fi
-LAUNCH_CMD="${AGENT_CMD}${PROMPT_WORDS:+ $PROMPT_WORDS}"
+build_agent_words bash_quoted
+AGENT_CMD="${AGENT_COMMAND}${LAUNCH_FLAGS}${NAME_FLAG}"
+FINAL_CMD="${AGENT_CMD}${PROMPT_WORDS:+ $PROMPT_WORDS}"
 if [[ -n "$AGENT_RESUME_ARGS" ]]; then
-    RESUME_CMD="${AGENT_CMD} ${AGENT_RESUME_ARGS}"
-    if [[ -n "$INIT_CMD" ]]; then
-        RESUME_CMD="${RESUME_CMD}${PROMPT_WORDS:+ $PROMPT_WORDS}"
-    fi
-    FINAL_CMD="${RESUME_CMD} || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || ${LAUNCH_CMD}"
-else
-    FINAL_CMD="${LAUNCH_CMD}"
+    RESUME_CMD="${AGENT_CMD} ${AGENT_RESUME_ARGS}${RESUME_PROMPT_WORDS:+ $RESUME_PROMPT_WORDS}"
+    FINAL_CMD="${RESUME_CMD}${RESUME_FALLBACK}${FINAL_CMD}"
 fi
 
 # Every other backend starts the space through the binary, with the command
@@ -362,7 +223,7 @@ fi
 if [[ "$BACKEND" != tmux ]]; then
     # shellcheck source=scripts/state-cli.sh
     source "$SCRIPT_DIR/state-cli.sh"
-    RUNTIME_ARGS=(start-space --repo "$REPO_NAME" --key "$ISSUE_KEY" --worktree "$WORKTREE_PATH"
+    RUNTIME_ARGS=(start-space --repo "$REPO_NAME" --key="$ISSUE_KEY" --worktree "$WORKTREE_PATH"
         --companion-command "$COMPANION_COMMAND" "${RUNTIME_ENV_ARGS[@]}")
     if [[ "$NO_AGENT" == true ]]; then
         RUNTIME_ARGS+=(--no-agent)
@@ -373,10 +234,8 @@ if [[ "$BACKEND" != tmux ]]; then
     exit 0
 fi
 
-if [[ -z "$AGENT_SESSION" || -z "$COMPANION_SESSION" || -z "$LEGACY_AGENT_SESSION" ]]; then
-    echo "Error: --agent-session, --companion-session and --legacy-agent-session are required" >&2
-    exit 1
-fi
+[[ -n "$AGENT_SESSION" && -n "$COMPANION_SESSION" && -n "$LEGACY_AGENT_SESSION" ]] ||
+    launch_error "--agent-session, --companion-session and --legacy-agent-session are required"
 
 # Session lookups use `=NAME` targets: a bare name falls back to prefix
 # matching when no session has it exactly, so STA-1's checks would find (and
@@ -387,14 +246,7 @@ fi
 # otherwise defeat $TMUX propagation to subprocesses like Claude Code's
 # Agent Teams feature). See STA-860. idow exports the space's socket from
 # `pappardelle space get`.
-if [[ -z "${PAPPARDELLE_TMUX_SOCKET:-}" ]]; then
-    echo "Error: PAPPARDELLE_TMUX_SOCKET is required: idow exports the space's socket from pappardelle space get" >&2
-    exit 1
-fi
-TMUX_SOCKET_ARGS=(-L "$PAPPARDELLE_TMUX_SOCKET")
-if [[ "$PAPPARDELLE_TMUX_SOCKET" == /* ]]; then
-    TMUX_SOCKET_ARGS=(-S "$PAPPARDELLE_TMUX_SOCKET")
-fi
+resolve_tmux_socket
 STARTUP_GATE_OPTION="@pappardelle_startup_gate"
 
 # Set on the tmux session rather than exported here: these sessions are created
@@ -434,10 +286,6 @@ AGENT_SESSION_ENV+=(
 
 # Launches are handed to tmux as the pane's command rather than typed at a
 # prompt, so they never land in the user's shell history (pappardelle-2i0).
-# The trailing `:` stops the interactive shell from exec'ing its last command
-# in place, so it hands the terminal back when it exits. Without it, bash 3.2
-# (macOS /bin/sh and /bin/bash) starts the login shell outside the terminal's
-# foreground process group, where it spins at 100% CPU and never reads input.
 new_launch_session() {
     local session="$1" command="$2" pane="$3"
     shift 3
@@ -450,9 +298,12 @@ new_launch_session() {
     fi
     if [[ "$session" == "$AGENT_SESSION" && ${#STATUS_MONITOR[@]} -gt 0 ]]; then
         STATUS_GATE="pappardelle-status-$$"
+        # Waits only while the session names the gate, so respawn-pane, which
+        # runs the same command again, doesn't wait for a signal long sent.
         # shellcheck disable=SC2016 # expanded by the inner sh, not here
         new_inner_session "$session" "$@" \
-            /bin/sh -c 'tmux "$1" "$2" wait-for "$3"; shift 3; exec "$@"' sh "${TMUX_SOCKET_ARGS[@]}" "$STATUS_GATE" \
+            /bin/sh -c 'tmux "$1" "$2" if-shell -F -t "$TMUX_PANE" "$3" "wait-for $4"; shift 4; exec "$@"' sh "${TMUX_SOCKET_ARGS[@]}" \
+            "#{==:#{${STARTUP_GATE_OPTION}},${STATUS_GATE}}" "$STATUS_GATE" \
             "${PANE_ARGV[@]}" \
             ';' set-option -t "=$session:" "$STARTUP_GATE_OPTION" "$STATUS_GATE" ||
             { discard_launch; return 1; }
@@ -502,8 +353,7 @@ prepare_launch() {
         RESUME_PIPE=""
         # An empty command leaves a plain shell, as without the binary.
         [[ -n "$command" ]] || return 0
-        # shellcheck disable=SC2016 # expanded by the inner sh, not here
-        local handoff='"$1" -ic "$2$(printf "\n:")"; exec "$1" -l'
+        local handoff="$PANE_HANDOFF"
         if [[ "$report_exit" == 1 ]]; then
             # shellcheck disable=SC2016 # expanded by the inner sh, not here
             handoff='"$1" -ic "$2$(printf "\n:")"; printf "\033]133;A\007"; exec "$1" -l'
@@ -511,6 +361,12 @@ prepare_launch() {
         PANE_ARGV=(/bin/sh -c "$handoff" sh "${SHELL:-/bin/sh}" "$command")
     fi
 }
+
+# Sizes a session made detached. Below tmux 3.6 it starts at the size of some
+# attached client, whatever default-size or -x and -y say; see defaultSizeArgs
+# and BEFORE_TMUX_3_6 in source.
+BEFORE_TMUX_3_6='#{m/r:^(3\.[45]|next-3\.[456]),#{version}}'
+RESIZE_TO_DEFAULT='resize-window -t #{window_id} -x #{s/x.*//:default-size} -y #{s/.*x//:default-size} ; set-option -wu -t #{window_id} window-size'
 
 # The command that starts the inner server sets the server's working
 # directory. Started from a worktree that is later removed, tmux next-3.9
@@ -524,11 +380,14 @@ new_inner_session() {
     # which kill agents no client is viewing, and exit-empty (on by default)
     # makes a space started as the last one closes race the server's exit;
     # see INNER_SERVER_KEEP_ALIVE_ARGS in source/tmux.ts.
+    local resize
+    printf -v resize 'run-shell -C -t %q %q' "=$session:" "$RESIZE_TO_DEFAULT"
     (cd "$HOME" && tmux "${TMUX_SOCKET_ARGS[@]}" new-session -d -s "$session" -c "${WORKTREE_PATH//#/##}" "${SESSION_ENV[@]}" "$@" \; \
         set-option -t "=$session:" status off \; \
         set-option -g destroy-unattached off \; \
         set-option -s exit-unattached off \; \
-        set-option -s exit-empty off)
+        set-option -s exit-empty off \; \
+        if-shell -F "$BEFORE_TMUX_3_6" "$resize")
 }
 
 # A live legacy claude-<REPO>-<KEY> session is the same space mid-upgrade:

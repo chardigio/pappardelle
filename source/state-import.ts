@@ -1,9 +1,12 @@
-// The one-time import of the JSON files Pappardelle kept its state in before
-// the database held all of it. This is the only module that knows those files.
+// The import of the JSON files Pappardelle kept its state in before the
+// database held all of it: once for all of them, but for the automations
+// child's records. This is the only module that knows those files.
 
-import {type FileHandle, open, readdir, rm, writeFile} from 'node:fs/promises';
+import {type FileHandle, open, readdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {SqliteAgentSessionsDao} from './agent-sessions-sqlite.ts';
+import type {ScriptGroup} from './automation-records.ts';
+import {SqliteAutomationRecordsDao} from './automation-records-sqlite.ts';
 import {SqliteCompanionWidthDao} from './companion-width-sqlite.ts';
 import {HOLD_STATES, type Hold, type HoldState} from './holds.ts';
 import {SqliteHoldDao} from './holds-sqlite.ts';
@@ -40,8 +43,8 @@ const log = createLogger('state-import');
 type LegacyFile = {
 	file: string;
 	/**
-	 * Replace the rows this file holds from its content, or from `null` when
-	 * the file is gone. Throws when the content is not what the store wrote.
+	 * Bring the rows this file holds up to date with its content, or with
+	 * `null` when the file is gone. Throws when the content is not what the store wrote.
 	 */
 	importRows(content: string | null): void;
 	/**
@@ -65,21 +68,16 @@ export async function importJsonState(
 	defaults: Omit<IdentityDefaults, 'repo'>,
 ): Promise<void> {
 	if (!hasJsonToImport(state)) return;
-	const ownsFiles =
-		path.resolve(state.path) === path.join(path.resolve(stateDir), 'state.db');
+	const ownsFiles = ownsLegacyFiles(state, stateDir);
 	// Read before the transaction, which can't wait on the disk. A process
 	// that imports meanwhile leaves this one's transaction nothing to do.
 	const legacy = ownsFiles
 		? await legacyFiles(state, stateDir, defaults)
 		: {files: [], dropped: []};
-	const reads = await Promise.all(
-		legacy.files.map(async file => readWithSignature(file.file)),
-	);
+	const reads = await readFiles(legacy.files);
 	const files = state.writeOnOpen(() => {
 		if (!hasJsonToImport(state)) return [];
-		const done = legacy.files
-			.filter((file, index) => importFile(state, file, reads[index]!))
-			.map(file => file.file);
+		const done = importFiles(state, reads);
 		state.db.run('DELETE FROM json_sync');
 		state.db
 			.query('INSERT INTO json_import (imported_at) VALUES (?)')
@@ -87,9 +85,66 @@ export async function importJsonState(
 		return [...done, ...legacy.dropped];
 	});
 	if (!ownsFiles) return;
-	await recordFlagForOlderMonitors(state.path, stateDir);
+	await deleteImported([...files, ...(await obsoleteFiles(stateDir))]);
+}
+
+/**
+ * Import what an automations child of an older build recorded in files, and
+ * delete them. For the child that holds the repo's automations lock, each
+ * time it takes it: no older child still writes the files then, which
+ * `importJsonState`, run by the first process to open the database, can't
+ * know. Files that are there are newer than the rows, or the same when a
+ * child died before it deleted them.
+ */
+export async function importAutomationRecords(
+	state: StateDb,
+	stateDir: string,
+	repo: string,
+): Promise<void> {
+	if (!ownsLegacyFiles(state, stateDir)) return;
+	const {lastRuns, failures, scriptGroups} = new SqliteAutomationRecordsDao(
+		() => state,
+		repo,
+	);
+	const repoDir = path.join(stateDir, 'repos', repo);
+	const legacy: LegacyFile[] = [
+		{
+			file: path.join(repoDir, 'automations.json'),
+			importRows(content) {
+				if (content !== null)
+					lastRuns.replace(parseEntries(content, integerOrNothing));
+			},
+		},
+		{
+			file: path.join(repoDir, 'automation-failures.json'),
+			importRows(content) {
+				if (content !== null)
+					failures.replace(parseEntries(content, stringOrNothing));
+			},
+		},
+		{
+			file: path.join(repoDir, 'automation-groups.json'),
+			// Beside the rows: a group either build's child left may still run.
+			importRows(content) {
+				if (content !== null) scriptGroups.put(parseScriptGroups(content));
+			},
+		},
+	];
+	const reads = await readFiles(legacy);
+	if (reads.every(({reading}) => reading.kind === 'gone')) return;
+	await deleteImported(await state.write(() => importFiles(state, reads)));
+}
+
+/** Whether `state` is the database of the files under `stateDir`, not one moved away from them. */
+function ownsLegacyFiles(state: StateDb, stateDir: string): boolean {
+	return (
+		path.resolve(state.path) === path.join(path.resolve(stateDir), 'state.db')
+	);
+}
+
+async function deleteImported(files: readonly string[]): Promise<void> {
 	await Promise.all(
-		[...files, ...(await obsoleteFiles(stateDir))].map(async file => {
+		files.map(async file => {
 			try {
 				await rm(file, {force: true, recursive: true});
 			} catch (error) {
@@ -134,8 +189,9 @@ async function legacyFiles(
 
 /**
  * What no store imports: hook status and its pending-files scratch, the
- * pr-link stamp's file, and the snapshot files status monitors wrote before
- * the status daemon held them. A pane's lease beside them is still in use.
+ * pr-link stamp's file, the flag that told hooks and status monitors the
+ * SQLite state was on, and the snapshot files monitors wrote before the status
+ * daemon held them. A pane's lease beside them is still in use.
  */
 async function obsoleteFiles(stateDir: string): Promise<string[]> {
 	const statusDir = path.join(stateDir, 'program-status');
@@ -149,7 +205,7 @@ async function obsoleteFiles(stateDir: string): Promise<string[]> {
 		}),
 	);
 	return [
-		...['claude-status', 'pr-link.stamp'].map(name =>
+		...['claude-status', 'pr-link.stamp', 'state-flag.json'].map(name =>
 			path.join(stateDir, name),
 		),
 		...snapshots.flat(),
@@ -349,6 +405,29 @@ async function reposToImport(
 	return [...repos].sort();
 }
 
+type ReadLegacyFile = {legacy: LegacyFile; reading: LegacyRead};
+
+async function readFiles(
+	files: readonly LegacyFile[],
+): Promise<ReadLegacyFile[]> {
+	return Promise.all(
+		files.map(async legacy => ({
+			legacy,
+			reading: await readWithSignature(legacy.file),
+		})),
+	);
+}
+
+/** Imports each file and returns those that can go. For a caller inside a write transaction. */
+function importFiles(
+	state: StateDb,
+	files: readonly ReadLegacyFile[],
+): string[] {
+	return files
+		.filter(({legacy, reading}) => importFile(state, legacy, reading))
+		.map(({legacy}) => legacy.file);
+}
+
 type FileSignature = {ino: string; size: number; mtimeNs: string};
 
 type SyncRow = {
@@ -449,29 +528,6 @@ async function readWithSignature(file: string): Promise<LegacyRead> {
 		return {kind: 'unreadable', error};
 	} finally {
 		await handle.close();
-	}
-}
-
-/**
- * An agent pane's status monitor lives as long as the pane, and one started
- * by an older build sends its snapshots to the daemon only while this file
- * says the flag is on. Without it, such a pane would show no program status
- * until its agent relaunches.
- */
-async function recordFlagForOlderMonitors(
-	dbPath: string,
-	stateDir: string,
-): Promise<void> {
-	try {
-		await writeFile(
-			path.join(stateDir, 'state-flag.json'),
-			`${JSON.stringify({sqliteState: true, db: dbPath})}\n`,
-		);
-	} catch (error) {
-		log.warn(
-			'Could not tell status monitors from an older build to use the status daemon',
-			error instanceof Error ? error : undefined,
-		);
 	}
 }
 
@@ -735,6 +791,30 @@ function parseTuiMarker(content: string): TuiMarker {
 	)
 		throw new Error('Not a TUI marker');
 	return {pid, cliPath, sha, paneId, startedAt, backendEnv: null};
+}
+
+/** A file of one value per key. A value `parse` can't use is left out. */
+function parseEntries<T>(
+	content: string,
+	parse: (value: unknown) => T | undefined,
+): Map<string, T> {
+	const parsed: unknown = JSON.parse(content);
+	if (!isRecord(parsed)) throw new Error('Not an automations record');
+	return new Map(
+		Object.entries(parsed).flatMap(([key, raw]) => {
+			const value = parse(raw);
+			return value === undefined ? [] : [[key, value] as const];
+		}),
+	);
+}
+
+function parseScriptGroups(content: string): Map<number, ScriptGroup> {
+	const groups = parseEntries(content, (value): ScriptGroup | undefined => {
+		if (!isRecord(value)) return undefined;
+		const {key, started} = value;
+		return isString(key) && isString(started) ? {key, started} : undefined;
+	});
+	return new Map([...groups].map(([pid, group]) => [Number(pid), group]));
 }
 
 function parseCachedCheck(content: string): CacheEntry {

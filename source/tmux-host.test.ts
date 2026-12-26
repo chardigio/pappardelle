@@ -1,29 +1,27 @@
 import {execFile} from 'node:child_process';
+import {existsSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {expect} from 'bun:test';
 import {INPUTS} from '../test/helpers/host-contract.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
-import {teardown} from '../test/helpers/teardown.ts';
+import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {KEY, laidOut} from '../test/helpers/tmux-layout.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
-import {rebuildLayout, type AsyncTmuxRunner, tmuxViewer} from './tmux.ts';
+import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
+import type {StartPolicy} from './backend-port.ts';
+import {sessionNamesFor} from './space-identity.ts';
+import {rebuildLayout, tmuxViewer} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 
 const exec = promisify(execFile);
 
 async function wideSession() {
 	const socket = path.join(tempDir('tmux-host-'), 'outer');
-	const tmuxRun: AsyncTmuxRunner = async args =>
-		tmuxResult(
-			await runProcess('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeoutMs: 5000,
-			}),
-		);
+	const tmuxRun = tmuxRunnerOn(socket);
 	const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
 	const state = await testTmuxState();
@@ -65,7 +63,7 @@ async function wideSession() {
 			print: () => unreachable('the rail is not rerun'),
 			waitForKey: () => unreachable('the rail is not rerun'),
 		},
-		railPid: () => undefined,
+		railPid: undefined,
 		socket: null,
 		run: tmuxRun,
 	});
@@ -131,4 +129,151 @@ tmuxTest(
 			companionColumns: 138,
 		});
 	},
+);
+
+tmuxTest(
+	"a TUI hung up by a restart leaves its replacement's panes alone, however slowly tmux named its own pid",
+	async () => {
+		const bin = tempDir('tmux-host-bin-');
+		writeFileSync(
+			path.join(bin, 'tmux'),
+			`#!/bin/sh
+for arg do
+	case "$arg" in
+	-C) exit 1 ;;
+	'#{pane_pid}') sleep 0.5 ;;
+	esac
+done
+exec '${Bun.which('tmux')}' "$@"
+`,
+			{mode: 0o755},
+		);
+		setTestEnv('PATH', `${bin}:${process.env['PATH']}`);
+		const {runOuter, rail, session, panes} = await laidOut();
+		const before = panes();
+		runOuter('respawn-pane', '-k', '-t', rail, 'sleep 600');
+		// Longer than the tmux above takes to answer a pid lookup.
+		await Bun.sleep(700);
+
+		await session.close();
+		expect(before).toHaveLength(3);
+		expect(panes()).toEqual(before);
+	},
+	REAL_TMUX_TIMEOUT_MS,
+);
+
+tmuxTest(
+	'an agent session replaced from outside is attached again, once what the user runs there ends and with the focus where it was, and one that only ended is not',
+	async () => {
+		const {dir, state, runInner, runOuter, session, panes} = await laidOut();
+		const start: StartPolicy = {
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {command: 'sleep 600', reportExit: false, cwd: dir, env: {}},
+			}),
+		};
+		const show = async (signal?: AbortSignal) =>
+			session.show(
+				{repo: state.repo, key: KEY},
+				{
+					label: KEY,
+					start: async () => ({
+						agent: start,
+						companion: start,
+						title: () => KEY,
+					}),
+					signal,
+				},
+			);
+		let replaced = 0;
+		teardown(
+			session.watch({
+				focus() {},
+				resync() {},
+				agentReplaced() {
+					replaced++;
+				},
+			}),
+		);
+		expect(await show()).toEqual({kind: 'shown'});
+		const {agent} = sessionNamesFor(KEY, state.repo);
+		const viewers = () =>
+			runInner('list-clients', '-F', '#{session_name}').split('\n');
+		expect(viewers()).toContain(agent);
+		const [, agentViewer, companion] = panes() as [string, string, string];
+		runOuter('select-pane', '-t', companion);
+
+		runInner('kill-session', '-t', `=${agent}:`);
+		// tmux reports a change within a second.
+		await Bun.sleep(1500);
+		expect(replaced).toBe(0);
+
+		// As a launcher makes it: held at its gate until its monitor runs.
+		const gate = [
+			'set-option',
+			'-t',
+			`=${agent}:`,
+			'@pappardelle_startup_gate',
+		];
+		runInner(
+			'new-session',
+			'-d',
+			'-s',
+			agent,
+			'sleep 600',
+			';',
+			...gate,
+			'held',
+		);
+		await Bun.sleep(1500);
+		expect(replaced).toBe(0);
+
+		// Ended again while the user's program runs: nothing to attach to.
+		runOuter('send-keys', '-t', agentViewer, 'sleep 3', 'Enter');
+		runInner(...gate, '');
+		await Bun.sleep(1500);
+		runInner('kill-session', '-t', `=${agent}:`);
+		await Bun.sleep(3000);
+		expect(replaced).toBe(0);
+
+		runInner(
+			'new-session',
+			'-d',
+			'-s',
+			agent,
+			'sleep 600',
+			';',
+			...gate,
+			'held',
+		);
+		const finished = path.join(dir, 'finished');
+		runOuter(
+			'send-keys',
+			'-t',
+			agentViewer,
+			`sleep 4; touch '${finished}'`,
+			'Enter',
+		);
+		runInner(...gate, '');
+		await until(() => replaced > 0, {
+			what: 'the replaced agent to be noticed',
+			timeoutMs: 10_000,
+		});
+		expect(existsSync(finished)).toBe(true);
+		const newer = new AbortController();
+		const cutShort = show(newer.signal);
+		setTimeout(() => {
+			newer.abort();
+		}, 0);
+		expect(await cutShort).toEqual({kind: 'cancelled'});
+		expect(await show()).toEqual({kind: 'shown'});
+		expect(viewers()).toContain(agent);
+		await Bun.sleep(1500);
+		expect(replaced).toBe(1);
+		expect(
+			runOuter('display-message', '-p', '-t', 'fixture:', '#{pane_id}'),
+		).toBe(companion);
+	},
+	REAL_TMUX_TIMEOUT_MS,
 );

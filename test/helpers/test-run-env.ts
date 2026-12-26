@@ -18,8 +18,9 @@ export const HC_GUARDED_BINARIES = ['hc', 'herdr', 'herdr-app'] as const;
 export const TEST_REX_GUARD = 'PAPPARDELLE_TEST_REX_GUARD';
 export const TEST_REX_REFUSALS = 'PAPPARDELLE_TEST_REX_REFUSALS';
 /**
- * The real `rex` the rex guard runs, or empty without one. Suites that need a
- * real Rex server gate on this, not on `Bun.which('rex')`, which finds the guard.
+ * The copy of the real `rex` the rex guard runs, or empty without one. Suites
+ * that need a real Rex server gate on this, not on `Bun.which('rex')`, which
+ * finds the guard.
  */
 export const TEST_REAL_REX = 'PAPPARDELLE_TEST_REAL_REX';
 /**
@@ -28,8 +29,10 @@ export const TEST_REAL_REX = 'PAPPARDELLE_TEST_REAL_REX';
  */
 export const TEST_REAL_CODEX = 'PAPPARDELLE_TEST_REAL_CODEX';
 /**
- * The dir whose `bin/codex`, first on PATH, fails every call: a Codex launch
- * starts the app-server daemon, which mustn't be the user's. A test that wants
- * a daemon puts a stub of its own ahead of it.
+ * The dir whose `bin`, first on PATH, holds a stand-in for each of
+ * STANDIN_AGENTS that fails every call: a real Claude session could use the
+ * developer's account, and a Codex launch starts the app-server daemon, which
+ * mustn't be the user's. A test that wants either puts a stub of its own ahead.
  */
-export const TEST_CODEX_STANDIN = 'PAPPARDELLE_TEST_CODEX_STANDIN';
+export const TEST_AGENT_STANDINS = 'PAPPARDELLE_TEST_AGENT_STANDINS';
+export const STANDIN_AGENTS = ['claude', 'codex'] as const;

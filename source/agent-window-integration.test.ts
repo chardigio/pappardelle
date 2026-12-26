@@ -2,64 +2,56 @@
 // own sockets in a short temp directory, never the user's servers, and are
 // killed through those sockets only.
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
-import {tmpdir} from 'node:os';
-import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {expect, afterAll, beforeEach} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {expect, beforeEach} from 'bun:test';
+import {fileTeardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {
+	syncTmuxRunnerOn,
+	tmuxStdoutOn,
+	tmuxTest,
+} from '../test/helpers/tmux-test.ts';
 import {READ_WINDOW, tmuxRuntime} from './tmux-runtime.ts';
 import {idowIdentities, spacesNamedBy} from '../test/helpers/state.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
-import type {OuterTmuxRunner} from './tmux.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcessSync} from './subprocess.ts';
 
-const dir = realpathSync(mkdtempSync(`${tmpdir()}/pw-`));
+const cleanup = fileTeardown();
+const dir = tempDir('pw-', cleanup);
 const inner = `${dir}/i`;
 const viewer = `${dir}/o`;
-const env = {...process.env};
+const onInner = syncTmuxRunnerOn(inner);
+const onViewer = syncTmuxRunnerOn(viewer);
+const killServers = () => {
+	onInner(['kill-server']);
+	onViewer(['kill-server']);
+};
 
-const on =
-	(socket: string): OuterTmuxRunner =>
-	args =>
-		tmuxResult(
-			runProcessSync('tmux', ['-S', socket, ...args], {env, timeoutMs: 5000}),
-		);
-
-const runner = on(inner);
+cleanup(killServers);
 const runtime = tmuxRuntime({
 	spaces: spacesNamedBy(idowIdentities('itest', () => ['KEY-1'])),
-	runners: {inner: runner, outer: on(viewer)},
+	runners: {inner: onInner, outer: onViewer},
 	place: OUTSIDE_TMUX,
 	status: readStatus(),
 	sleep: delay,
 });
 const space = {repo: 'itest', key: 'KEY-1'};
 const AGENT = 'agent-itest-KEY-1';
-const sizeOf = () => {
-	const args = [
+const innerStdout = tmuxStdoutOn(inner);
+const sizeOf = () =>
+	innerStdout(
 		'display-message',
 		'-p',
 		'-t',
 		`=${AGENT}:`,
 		'#{window_width}x#{window_height}',
-	];
-	return tmuxStdout(args, runner(args)).trim();
-};
+	);
 
 // Redraws its terminal's size the way an agent redraws its dialog.
 const SHOW_SIZE = String.raw`while :; do printf '\033[H\033[2J%s\n' "$(stty size)"; sleep 0.05; done`;
 
-afterAll(() => {
-	runner(['kill-server']);
-	on(viewer)(['kill-server']);
-	rmSync(dir, {recursive: true, force: true});
-});
-
 beforeEach(() => {
-	runner(['kill-server']);
-	on(viewer)(['kill-server']);
-	runner(['-f', '/dev/null', 'new-session', '-d', '-s', AGENT, SHOW_SIZE]);
+	killServers();
+	onInner(['-f', '/dev/null', 'new-session', '-d', '-s', AGENT, SHOW_SIZE]);
 });
 
 tmuxTest(
@@ -72,7 +64,7 @@ tmuxTest(
 			new RegExp(`^${READ_WINDOW.rows} ${READ_WINDOW.columns}$`, 'm'),
 		);
 
-		on(viewer)([
+		onViewer([
 			'-f',
 			'/dev/null',
 			'new-session',
@@ -92,7 +84,7 @@ tmuxTest(
 );
 
 tmuxTest('a window a client shows keeps its size', async () => {
-	on(viewer)([
+	onViewer([
 		'-f',
 		'/dev/null',
 		'new-session',

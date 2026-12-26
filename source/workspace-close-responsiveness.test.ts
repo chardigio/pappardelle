@@ -4,11 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {runProcess} from './subprocess.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {innerKillSession, type AsyncTmuxRunner} from './tmux.ts';
-import {tmuxResult} from './tmux-result.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -161,22 +160,14 @@ console.log(JSON.stringify({closed, closeMs, closeTicks, cleanupPendingAtClose, 
 tmuxTest(
 	'real isolated tmux session close uses exact targets and tolerates already absent sessions',
 	async () => {
-		const dir = fs.mkdtempSync(
-			path.join(os.tmpdir(), 'pappardelle-close-tmux-'),
-		);
+		const dir = tempDir('pappardelle-close-tmux-');
 		const socket = path.join(dir, 'socket');
-		const run: AsyncTmuxRunner = async args =>
-			tmuxResult(
-				await runProcess('tmux', ['-S', socket, ...args.slice(2)], {
-					env: {...process.env, TMUX: ''},
-					timeoutMs: 5000,
-				}),
-			);
+		const tmuxRun = tmuxRunnerOn(socket);
+		const run: AsyncTmuxRunner = async args => tmuxRun(args.slice(2));
 		teardown(async () => {
 			try {
 				await execFileAsync('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
-			fs.rmSync(dir, {recursive: true, force: true});
 		});
 		await execFileAsync(
 			'tmux',

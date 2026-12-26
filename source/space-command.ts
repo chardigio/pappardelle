@@ -25,7 +25,7 @@ import {
 	type ConfigLoad,
 	type PappardelleConfig,
 } from './config.ts';
-import {inlineConfigErrors} from './config-errors.ts';
+import {invalidConfigLine} from './config-errors.ts';
 import {currentConfig, type ConfigRepository} from './config-repository.ts';
 import {readCurrentBranch} from './git-status.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
@@ -39,6 +39,7 @@ import {
 	mainRootOf,
 	namedMainRoot,
 	repoNameOf,
+	sessionRepo,
 	type CheckoutLookup,
 } from './space-target.ts';
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -492,9 +493,7 @@ async function target(
 			repo: caller.checkout.repoName,
 			typed: false,
 		};
-	// A session started in a nested repo has a git dir that names that repo,
-	// so its own space's repo comes from its environment.
-	const repo = deps.env['PAPPARDELLE_REPO']?.trim() || repoNameOf(checkout);
+	const repo = sessionRepo(deps.env, repoNameOf(checkout));
 	return repo === undefined
 		? {kind: 'not-in-a-repo'}
 		: {kind: 'space', key: caller.key, repo, typed: false};
@@ -741,9 +740,7 @@ export function defaultSpaceCommandDeps(options: {
 			load ??= (async () => {
 				const {load: read} = await currentConfig(config);
 				if (read.kind === 'invalid')
-					console.error(
-						`.pappardelle.yml is invalid: ${inlineConfigErrors(read.errors)}`,
-					);
+					console.error(invalidConfigLine(read.errors));
 				return read;
 			})();
 			return load;

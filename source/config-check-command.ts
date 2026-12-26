@@ -12,7 +12,11 @@ import {
 	type ConfigLayerFile,
 	type ConfigLoad,
 } from './config.ts';
-import {formatConfigErrors} from './config-errors.ts';
+import {
+	configErrorText,
+	formatConfigErrors,
+	type ConfigError,
+} from './config-errors.ts';
 import {unknownKeys} from './config-keys.ts';
 import type {ConfigSnapshot} from './config-repository.ts';
 
@@ -66,7 +70,7 @@ function layerReport(file: ConfigLayerFile): LayerReport {
  * it was checked without it. Outside a repo the home file is never the whole
  * config, so only what no project could settle counts.
  */
-function errorsOf({scope, layers, load}: ConfigSnapshot): string[] {
+function errorsOf({scope, layers, load}: ConfigSnapshot): ConfigError[] {
 	const unreadable = layerErrors(layers);
 	if (scope.kind === 'home-only')
 		return [
@@ -82,7 +86,10 @@ function errorsOf({scope, layers, load}: ConfigSnapshot): string[] {
 	return [
 		...load.errors,
 		...partialConfigErrors(layers, {requiredKeys: false, references: true}).map(
-			error => `${error} (checked without ${without})`,
+			error => ({
+				...error,
+				message: `${error.message} (checked without ${without})`,
+			}),
 		),
 	];
 }
@@ -135,7 +142,15 @@ export async function runConfigCommand(
 	const reports = layers.map(file => layerReport(file));
 	if (json) {
 		deps.out(
-			JSON.stringify({config: verdict, errors, layers: reports}, null, 2),
+			JSON.stringify(
+				{
+					config: verdict,
+					errors: errors.map(error => configErrorText(error)),
+					layers: reports,
+				},
+				null,
+				2,
+			),
 		);
 	} else {
 		deps.out(

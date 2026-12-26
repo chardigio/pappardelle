@@ -34,7 +34,6 @@ import {
 } from './space-state.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
-import {readFileRecord} from './file-record.ts';
 import {isRecord} from './is-record.ts';
 import {readJsonFile} from './json-file.ts';
 import {parentOf} from './station.ts';
@@ -43,16 +42,8 @@ import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 import type {AutomationConfig} from './partner-automations.ts';
 import {runningAutomations} from './automation-groups.ts';
-import {
-	automationKey,
-	parseFailure,
-	parseLastRun,
-} from './automation-runner.ts';
-import {
-	automationFailuresPath,
-	automationGroupsPath,
-	automationLastRunsPath,
-} from './tui-marker.ts';
+import type {AutomationRecordReads} from './automation-records.ts';
+import {automationKey} from './automation-runner.ts';
 
 export interface GitSummary {
 	base: string;
@@ -116,6 +107,7 @@ export interface SpacesDeps {
 	spaceState: Pick<SpaceStateDao, 'read'>;
 	issueMeta: Pick<IssueMetaDao, 'read'>;
 	agentSessions?: Pick<AgentSessionsDao, 'read'>;
+	automationRecords: AutomationRecordReads;
 	config?: PappardelleConfig | null;
 	home: string;
 	/** Claude's projects folder, where a partner's transcript is read. */
@@ -272,16 +264,13 @@ type AutomationRecords = {
 };
 
 async function readAutomationRecords(
-	home: string,
-	repoName: string,
+	records: AutomationRecordReads,
 ): Promise<AutomationRecords> {
-	const root = path.join(home, '.pappardelle', 'repos');
-	const [lastRuns, failures, running] = await Promise.all([
-		readFileRecord(automationLastRunsPath(root, repoName), parseLastRun),
-		readFileRecord(automationFailuresPath(root, repoName), parseFailure),
-		runningAutomations(automationGroupsPath(root, repoName)),
-	]);
-	return {lastRuns, failures, running};
+	return {
+		lastRuns: records.lastRuns.read(),
+		failures: records.failures.read(),
+		running: await runningAutomations(records.scriptGroups),
+	};
 }
 
 function automationEntry(
@@ -317,7 +306,7 @@ async function gatherPartners(
 	const {config, repoName} = deps;
 	const partners = listPartnerAgents(config);
 	const records = partners.some(partner => partner.automations?.length)
-		? await readAutomationRecords(deps.home, repoName)
+		? await readAutomationRecords(deps.automationRecords)
 		: null;
 	return Promise.all(
 		partners.map(async (agent): Promise<PartnerEntry> => {

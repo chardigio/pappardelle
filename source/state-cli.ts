@@ -1,5 +1,5 @@
-// `--internal-state <verb>`: state changes that bash asks the binary to make,
-// so that scripts never write state files or SQL themselves.
+// `--internal-state <verb>`: what bash asks the binary to do, so that scripts
+// never write state files or SQL, or run a tracker CLI that can hang them.
 
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
 import './resume-token/register.ts';
@@ -34,11 +34,15 @@ import {
 import {chosenBackendName} from './backend.ts';
 import {cliExitCode} from './cli-exit.ts';
 import {formatConfigErrors} from './config-errors.ts';
+import {isOwnSetting, readRepoEnvrc, reportUnread} from './envrc.ts';
+import {shellQuote} from './shell-quote.ts';
 import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {isParseArgsError} from './parse-args-error.ts';
+import {IDOW_ISSUE_READ_TIMEOUT_MS, issueRead} from './providers/issue-read.ts';
 import {readStateSettings} from './state-env.ts';
+import {commandFailedMessage, runTiedProcess, succeeded} from './subprocess.ts';
 
 type Verb = (args: string[]) => number | Promise<number>;
 
@@ -348,6 +352,39 @@ const verbs: Record<string, Verb> = {
 	},
 
 	/**
+	 * The Pappardelle settings that the `.envrc` of the checkout idow runs for,
+	 * then the main checkout's, add to its environment, as `export` lines for
+	 * bash to eval. One that can't be read is reported and exported empty, which
+	 * means unset, so no command idow runs reads it either. Takes the same roots
+	 * as `check-agent-profile`.
+	 */
+	async envrc(args) {
+		const {values} = parseArgs({
+			args,
+			options: {
+				'project-root': {type: 'string'},
+				'main-root': {type: 'string'},
+			},
+		});
+		const {'project-root': projectRoot, 'main-root': mainRoot} = values;
+		if (!projectRoot || !mainRoot)
+			return usage('envrc needs --project-root <dir> and --main-root <dir>');
+		const {added, unread} = await readRepoEnvrc(
+			[projectRoot, mainRoot],
+			process.env,
+		);
+		const unreadSettings = unread.filter(({name}) => isOwnSetting(name));
+		reportUnread(unreadSettings);
+		const exports = [
+			...Object.entries(added).filter(([name]) => isOwnSetting(name)),
+			...unreadSettings.map(({name}) => [name, ''] as const),
+		];
+		for (const [name, value] of exports)
+			console.log(`export ${name}=${shellQuote(value)}`);
+		return 0;
+	},
+
+	/**
 	 * Whether the config idow reads exists and is usable, checked as the TUI
 	 * checks it, so idow refuses the same configs. Takes the same roots as
 	 * `check-agent-profile`.
@@ -381,6 +418,39 @@ const verbs: Record<string, Verb> = {
 		console.log(
 			chosenBackendName(resolveBackend(process.env, await idowConfig(paths))),
 		);
+		return 0;
+	},
+
+	/**
+	 * An issue as the CLI of the tracker `--provider <name>` prints it, read in
+	 * this directory with this environment.
+	 */
+	async 'tracker-issue'(args) {
+		const {values, positionals} = parseArgs({
+			args,
+			allowPositionals: true,
+			options: {provider: {type: 'string'}},
+		});
+		const [key] = positionals;
+		const {provider} = values;
+		if (
+			(provider !== 'linear' && provider !== 'jira' && provider !== 'beads') ||
+			!key ||
+			positionals.length !== 1
+		)
+			return usage(
+				'tracker-issue needs --provider linear, jira or beads and one issue key',
+			);
+		const read = issueRead[provider](key);
+		const outcome = await runTiedProcess(read.command, read.args, {
+			timeoutMs: IDOW_ISSUE_READ_TIMEOUT_MS,
+		});
+		if (!succeeded(outcome)) {
+			console.error(commandFailedMessage(read.command, read.args, outcome));
+			return 1;
+		}
+
+		console.log(outcome.stdout);
 		return 0;
 	},
 

@@ -1,0 +1,40 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.179.0)
+[0m     [2m/tmp/q-d3rp/repo
+[0m 
+[38;2;238;238;238m[48;2;68;68;68m                                                                                                              
+[1;2m› [0m[38;2;238;238;238m[48;2;68;68;68msay hi                                                                                                      
+                                                                                                              
+[39m[49m 
+ 
+ 
+ 
+                                                       
+                                                                
+                                                                   
+                                                                    
+                                                                     
+                                                                     
+                                                                      
+                                                                       
+                                                                       
+                                                                        
+                                                                       
+                                                                       
+                                                                      
+[1m[38;2;128;128;128m•[0m [2mReconnecting... waiting for network[0m [2m(16s)[0m                        
+[2m  └ Connection failed: error sending request[0m                     
+                                                                
+  [38;2;99;168;248m>_ [1m[39mSession status[0m                                                                                 [2mv0.179.0
+[0m 
+  [1;4m Overview [0m [2m Configuration [0m [2m Session 
+[0m                                                              
+  [2mServer:              [0mLocal background server
+  [2mModel:               [0mgpt-6[2m (reasoning none)[0m                 
+  [2mToken usage:         [0m0 total [2m (0 input + 0 output)[0m                                                          
+  [2mLimits:              data not available yet[0m                 
+                                                                                                              
+                                                                                                              
+                                                                                                              
+  [1m←/→[0;2m tabs · [0;1m↑/↓/j/k[0;2m select · [0;1mc[0;2m copy all · [0;1mesc[0;2m close[0m                                                          
+                                                                                                             
