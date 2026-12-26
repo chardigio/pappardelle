@@ -1673,3 +1673,19 @@ test("the main checkout's agent configuration holds", async () => {
 	expect(await judge('cp .mcp.json /tmp/q-a/')).toBe(true);
 	expect(await judge('cp x README.md')).toBe(true);
 });
+
+test('$(<file) is read, and what it holds is never known', async () => {
+	for (const command of ['cat $(<f)', 'git commit -m "$(<msg.txt)"']) {
+		expect(await approved(command), command).toBe(true);
+	}
+
+	for (const command of [
+		'rm -rf $(<f)',
+		'X=$(<f); rm -rf "$X"',
+		'bash -c "$(<f)"',
+		'eval "$(<f)"',
+		'git push origin $(<f)',
+	]) {
+		expect(await approved(command), command).toBe(false);
+	}
+});

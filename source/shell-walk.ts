@@ -1439,8 +1439,10 @@ class Walker {
 		const {assignments, words, redirects} = only.node;
 		if (
 			assignments.length > 0 ||
+			// $(<file) has no words.
+			!words[0] ||
 			words.some(word => !isText(word)) ||
-			textOf(words[0]!) !== 'mktemp' ||
+			textOf(words[0]) !== 'mktemp' ||
 			this.functions.has('mktemp') ||
 			// It may be another mktemp by now.
 			this.sets.has('PATH') ||
