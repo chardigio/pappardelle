@@ -3,6 +3,7 @@
 // paths are inside a space.
 
 import path from 'node:path';
+import {bare} from './shell-quote.ts';
 
 export type ApprovalVerdict =
 	| {kind: 'approve'; reason?: string}
@@ -57,10 +58,6 @@ export const RUNS_INPUT =
 /** A git directory given by the environment, so a push isn't the space's. */
 export const GIT_ELSEWHERE = /\bGIT_(?:DIR|WORK_TREE)=/;
 export const ASSIGNMENT = /^[A-Za-z_]\w*=/;
-/** A word as the shell reads it for a name: r''m and \\rm are rm. */
-export function bare(word: string): string {
-	return word.replaceAll(/["'\\]/g, '');
-}
 
 // Deploys, cloud and production access, and publishing: what an agent may
 // never do without the chef, whatever the model check would say. Each entry
@@ -443,6 +440,11 @@ export function pushToMain(
 	);
 	// The repository is the first positional unless --repo=<name> gave it.
 	const repoGiven = pushArgs.some(word => word.startsWith('--repo='));
+	// What can't be read before the refs may be an option: --mirror.
+	const unread = pushArgs
+		.filter(word => word.startsWith('-') || word === positionals[0])
+		.find(word => /[$`{*?]/.test(word));
+	if (unread) return `a push with ${unread}, which can't be read`;
 	for (const word of positionals.slice(repoGiven ? 0 : 1)) {
 		const refspec = bare(word);
 		// B=main; git push origin $B, or {HEAD:x,HEAD:main}
@@ -510,11 +512,13 @@ export function below(target: string, directory: string): string | null {
  * there would let the agent rewrite its own permissions.
  */
 export function isAgentConfig(relative: string): boolean {
-	// macOS file systems ignore case: .Claude is .claude.
+	// macOS file systems ignore case: .Claude is .claude. What a variable adds
+	// to a name may be nothing: settings.json$X.
 	const [first, second] = path.posix
 		.normalize(relative)
 		.toLowerCase()
-		.split('/');
+		.split('/')
+		.map(part => part.replace(/[$`{}].*$/s, ''));
 	// A stale lock left by a crashed git is the agent's to clear.
 	if (/^\.git\/(?:[\w.-]+\/)*[\w.-]+\.lock$/.test(relative)) return false;
 	if (first === '.git' || first === '.codex' || first === '.mcp.json')
