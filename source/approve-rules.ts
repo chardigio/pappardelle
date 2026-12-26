@@ -440,6 +440,11 @@ export function pushToMain(
 	);
 	// The repository is the first positional unless --repo=<name> gave it.
 	const repoGiven = pushArgs.some(word => word.startsWith('--repo='));
+	// What can't be read before the refs may be an option: --mirror.
+	const unread = pushArgs
+		.filter(word => word.startsWith('-') || word === positionals[0])
+		.find(word => /[$`{*?]/.test(word));
+	if (unread) return `a push with ${unread}, which can't be read`;
 	for (const word of positionals.slice(repoGiven ? 0 : 1)) {
 		const refspec = bare(word);
 		// B=main; git push origin $B, or {HEAD:x,HEAD:main}

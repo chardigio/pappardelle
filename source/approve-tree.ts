@@ -764,7 +764,10 @@ class Check {
 			const held = hold(`${what} writes ${source}, agent configuration`);
 			if (!values) {
 				// What follows the last expansion is the path inside what it names.
-				if (namesAgentConfig(spelled.replace(/^.*[$)}][^/]*\/+/, '')))
+				if (
+					namesAgentConfig(spelled.replace(/^.*[$)}][^/]*\/+/, '')) ||
+					(spelled.startsWith('~/') && USER_CONFIG.test(spelled.slice(1)))
+				)
 					return held;
 				continue;
 			}
@@ -773,8 +776,10 @@ class Check {
 				if (value === '') continue;
 				const targets = this.absolute([value]);
 				if (!targets && namesAgentConfig(value)) return held;
-				for (const target of targets ?? [])
+				for (const target of targets ?? []) {
+					if (this.isUserConfig(target)) return held;
 					if (await this.isAgentConfig(target, roots)) return held;
+				}
 				const placed = this.runsIn?.map(from =>
 					value.startsWith('/') ? value : `${from}/${value}`,
 				);
@@ -826,6 +831,14 @@ class Check {
 		}
 
 		return false;
+	}
+
+	/** Whether it is a config file in the user's home, not a script that ends so. */
+	private isUserConfig(target: string): boolean {
+		return (
+			USER_CONFIG.test(target) &&
+			!this.policy.roots.some(root => target.startsWith(root))
+		);
 	}
 
 	private async isAgentConfig(
@@ -1042,6 +1055,10 @@ const WORDS = new Set(['link', 'patch', 'rename']);
 /** Agent configuration in a home directory: ~/.claude/settings.json. */
 const HOME_CONFIG =
 	/\/(?:\.claude(?:\/settings[^/]*\.json)?|\.codex(?:\/.*)?|\.mcp\.json)$/i;
+
+/** The files there that decide what an agent may do. */
+const USER_CONFIG =
+	/^[^\n;]*\/(?:\.claude\/settings[^/]*\.json|\.codex\/[^/]*\.(?:json|toml)|\.mcp\.json)$/i;
 
 /** The same for a path from a directory that isn't known. */
 const namesAgentConfig = (relative: string): boolean =>

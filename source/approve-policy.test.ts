@@ -1419,3 +1419,32 @@ test('what a program may be given to run holds, however it is spelled', async ()
 		expect(await approved(command), command).toBe(true);
 	}
 });
+
+test("shapes the walk could follow, and a copy over the user's own settings, stay held", async () => {
+	for (const command of [
+		"eval -- 'perl -e '\\''system(\"rm -rf /home/u/x\")'\\'''",
+		"eval -- 'ls'",
+		"[[ -e <(echo 'rm -rf /home/u/x' > x.sh; sh x.sh) ]]",
+		'echo x >>| f',
+		'ls &>>| f',
+		'cp x ~/.claude/settings.json',
+		'cp x /home/u/.codex/config.toml',
+		'mv x $HOME/.mcp.json',
+		'for X in -q --mirror; do git push "$X" origin; done',
+	]) {
+		expect(await approved(command), command).toBe(false);
+	}
+
+	for (const command of [
+		"eval 'ls'",
+		'diff <(ls a) <(ls b)',
+		'echo x >> f',
+		'cp ~/.claude/settings.json x',
+		'cp x ~/notes.md',
+		'git push -q origin sd-x',
+		'cp x ~/settings.json',
+		"bash -c 'ls x; cat /home/u/.claude/settings.json'",
+	]) {
+		expect(await approved(command), command).toBe(true);
+	}
+});

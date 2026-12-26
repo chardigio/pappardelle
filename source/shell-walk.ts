@@ -1021,9 +1021,9 @@ class Walker {
 			}
 
 			case 'eval': {
-				const script = args
-					.slice(args[0]?.spelled === '--' ? 1 : 0)
-					.map(arg => scriptIn(arg));
+				if (args[0]?.spelled === '--')
+					throw new UnreadableShell('an eval with a --');
+				const script = args.map(arg => scriptIn(arg));
 				if (script.includes(null) || texts.includes(null))
 					throw new UnreadableShell("an eval of words that aren't known");
 				return this.script(this.parsed(script.join(' ')), state);

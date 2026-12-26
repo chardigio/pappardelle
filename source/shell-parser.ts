@@ -162,9 +162,9 @@ class Parser {
 	private at = 0;
 	private depth: number;
 	private heredocs: PendingHeredoc[] = [];
-	/** Whether an outer line still waits for its heredoc bodies. */
 	/** Whether it is inside a $(…). */
 	private substituted = false;
+	/** Whether an outer line still waits for its heredoc bodies. */
 	private outerWaits = false;
 
 	constructor(
@@ -639,7 +639,8 @@ class Parser {
 				return {kind: 'test', words};
 			}
 
-			if (/[()<>|&]/.test(this.char) && !this.matches(/[<>]\(/y)) this.at++;
+			if (this.matches(/[<>]\(/y)) this.fail('a <(…) inside [[ ]]');
+			if (/[()<>|&]/.test(this.char)) this.at++;
 			else words.push(this.word());
 		}
 	}
@@ -741,6 +742,7 @@ class Parser {
 		if (!match) return null;
 		const [descriptor] = /^\d*/.exec(match[0])!;
 		const op = match[0].slice(descriptor.length);
+		if (op.endsWith('>>|')) this.fail('a >>| redirect');
 		// <(…) is a word of its own.
 		if (
 			(op === '<' || op === '>') &&
