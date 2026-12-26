@@ -104,6 +104,11 @@ export class WrittenLinks {
 		if (!this.complete) this.record(unpackedIn(directories, null));
 	}
 
+	/** Records that code may have made a link at any path. */
+	addAnywhere() {
+		if (!this.complete) this.record(null, true);
+	}
+
 	/** Reads what was recorded, once the whole command has been. */
 	async finish() {
 		const {worktree, roots, shared} = this.policy;
@@ -310,7 +315,7 @@ const isOption = ({spelled, values}: ExpandedWord) =>
 	(values ?? [spelled]).some(value => /^-./.test(value));
 
 /** What follows each option: -C dir, -Cdir, -xC dir, --directory=dir. */
-const valuesAfter = (
+export const valuesAfter = (
 	args: readonly ExpandedWord[],
 	option: RegExp,
 ): ExpandedWord[] =>

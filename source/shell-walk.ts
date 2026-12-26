@@ -68,7 +68,7 @@ const MAX_VALUES = 64;
 const MAX_LOOP_PASSES = 4;
 const MAX_CALL_DEPTH = 8;
 const MAX_STEPS = 20_000;
-/** How many words of one command may be empty, each there or not. */
+/** How many words that may be empty are each read as there and as not. */
 const MAX_EMPTY = 4;
 
 type State = {
@@ -90,6 +90,26 @@ const joinOutcomes = (left: Outcome, right: Outcome): Outcome => ({
 	ok: join(left.ok, right.ok),
 	failed: join(left.failed, right.failed),
 });
+
+/**
+ * `first`, or what another reading of the same command leaves. Some rules
+ * hold only what they can read, so a value that would be lost is held here.
+ */
+function orElse(first: Outcome, other: Outcome): Outcome {
+	const joined = joinOutcomes(first, other);
+	for (const [before, after] of [
+		[first.ok, joined.ok],
+		[first.failed, joined.failed],
+	])
+		if (
+			before &&
+			after &&
+			((before.cwd && !after.cwd) ||
+				[...before.variables.keys()].some(name => !after.variables.has(name)))
+		)
+			throw new UnreadableShell('a command that may change what is known');
+	return joined;
+}
 
 function union(left: Values, right: Values): Values {
 	if (!left || !right) return null;
@@ -292,11 +312,26 @@ const textOf = (word: Word): string | null =>
 		: null;
 
 /** Whether a redirect gives a command input that isn't a file. */
-const feeds = ({op, target}: Redirect): boolean =>
-	op.includes('<') &&
-	(!op.endsWith('<') ||
-		op.includes('<<') ||
-		target.parts.some(part => part.kind === 'process'));
+const feeds = ({op, descriptor, target}: Redirect): boolean =>
+	// 0>&3 is 0<&3.
+	(op.startsWith('>') && /^0+$/.test(descriptor)) ||
+	(op.includes('<') &&
+		(!op.endsWith('<') ||
+			op.includes('<<') ||
+			target.parts.some(part => part.kind === 'process')));
+
+/** Whether a command is an exec, past what may come before it. */
+function isExec(words: readonly Word[]): boolean {
+	const texts = words.map(word => textOf(word));
+	const at = texts.indexOf('exec');
+	return (
+		texts
+			.slice(0, Math.max(at, 0))
+			.every(
+				text => text === null || PRECOMMANDS.has(text) || text.startsWith('-'),
+			) && at !== -1
+	);
+}
 
 /** The commands and loops directly inside a node, and the words it expands. */
 function insideOf(node: ShellNode): {nodes: ShellNode[]; words: Word[]} {
@@ -487,10 +522,33 @@ function setByBuiltin(
 	return mayNameAny ? null : known;
 }
 
+/** Whether words that aren't one text may set a variable: printf {-v,D} x. */
+function hidesOption(program: string, args: readonly ExpandedWord[]): boolean {
+	const option = SETS_BY_OPTION.get(program);
+	if (!option) return false;
+	// printf reads options only before its format, and -v D needs one after it.
+	const [first] = args;
+	if (program === 'printf' && first && !first.values && args.length > 2)
+		return true;
+	return (program === 'printf' ? args.slice(0, 1) : args).some(
+		({source, values}) =>
+			values?.length !== 1 &&
+			(values?.some(value => option.test(value)) ||
+				/^[^'"]*\{.*-/s.test(source)),
+	);
+}
+
 /** A word of a command, and what it can be there. */
 type GivenWord = {written: Word; word: ExpandedWord};
 /** One way the shell may read a command's words. */
 type GivenWords = {given: GivenWord[]; dropped: ExpandedWord[]};
+
+/** "$@" and "${a[@]}", which are no word when there is nothing in them. */
+const NO_WORDS = /^(?:"(?:\$@|\$\{[^"}]*@[^"}]*\})")+$/;
+const isGlob = ({parts}: Word): boolean =>
+	parts.some(
+		part => part.kind === 'text' && !part.quoted && /[*?[]/.test(part.text),
+	);
 
 const isRunOption = (value: string): boolean => /^-\w*x/.test(value);
 
@@ -522,6 +580,8 @@ class Walker {
 	/** An IFS other than the shell's own splits a value anywhere. */
 	private readonly splitsAnywhere: boolean;
 	private readonly mentionsCdpath: boolean;
+	/** Whether a glob that matches nothing may be no word. */
+	private readonly dropsGlobs: boolean;
 	private readonly mentionsTmpdir: boolean;
 	/** The states a break or continue leaves the loop with. */
 	private breaks: State[] | null = null;
@@ -537,6 +597,7 @@ class Walker {
 		this.fed = options.fed ?? false;
 		const text = unquoted(command);
 		this.splitsAnywhere = /\bIFS\b/.test(text);
+		this.dropsGlobs = /null_?glob/i.test(text);
 		this.mentionsCdpath = /\bcdpath\b/i.test(text);
 		this.mentionsTmpdir = /\bTMPDIR\b/.test(text);
 	}
@@ -602,9 +663,10 @@ class Walker {
 			if (text) this.heredocs.push({text, nested});
 		this.refed ||=
 			node.kind === 'simple' &&
-			node.words.some(word => textOf(word) === 'exec') &&
+			isExec(node.words) &&
 			redirects.some(
-				({op, descriptor}) => op.startsWith('<') && /^0*$/.test(descriptor),
+				({op, descriptor}) =>
+					/^0+$/.test(descriptor) || (op.startsWith('<') && descriptor === ''),
 			);
 		const bodies = redirects.flatMap(({body}) => body);
 		const scripts = [...words.flatMap(({parts}) => parts), ...bodies].flatMap(
@@ -695,7 +757,8 @@ class Walker {
 				this.fed = true;
 				const last = this.node(node.nodes.at(-1)!, state);
 				this.fed = fed;
-				return either(join(after, last.ok, last.failed));
+				const {ok, failed} = orElse(either(after), last);
+				return either(join(ok, failed));
 			}
 
 			case 'and': {
@@ -773,13 +836,12 @@ class Walker {
 
 			case 'case': {
 				this.compares([node.subject], state);
-				let after = forget(
-					state,
-					setByExpanding([
-						node.subject,
-						...node.branches.flatMap(({patterns}) => patterns),
-					]),
-				);
+				if (
+					setByExpanding(node.branches.flatMap(({patterns}) => patterns))
+						.length > 0
+				)
+					throw new UnreadableShell('a case pattern that sets a variable');
+				let after = forget(state, setByExpanding([node.subject]));
 				const before = after;
 				let falls: State | null = null;
 				for (const {patterns, body, continues} of node.branches) {
@@ -945,12 +1007,11 @@ class Walker {
 		// D=x f sets D for f, and in some shells after it.
 		const inner = this.assignAll(node, state);
 		const names = node.assignments.map(({name}) => name);
-		let outcome: Outcome = either(null);
-		for (const {given} of readings)
-			outcome = joinOutcomes(
-				outcome,
-				this.shellsOwn(given, inner, names.length > 0),
-			);
+		const [written, ...others] = readings.map(({given}) =>
+			this.shellsOwn(given, inner, names.length > 0),
+		);
+		let outcome = written!;
+		for (const other of others) outcome = orElse(outcome, other);
 		return names.length === 0
 			? outcome
 			: {
@@ -969,23 +1030,28 @@ class Walker {
 		for (const written of words) {
 			const word = this.expand(written, state);
 			const mayDrop =
-				written.parts.every(part => !('quoted' in part && part.quoted)) &&
-				(word.values?.includes('') ??
-					written.parts.every(
-						({kind}) => kind !== 'text' && kind !== 'process',
-					));
-			if (mayDrop && ++empty > MAX_EMPTY)
-				throw new UnreadableShell('too many words that may be empty');
+				NO_WORDS.test(written.source) ||
+				(this.dropsGlobs && isGlob(written)) ||
+				(written.parts.every(part => !('quoted' in part && part.quoted)) &&
+					(word.values?.includes('') ??
+						written.parts.every(part =>
+							part.kind === 'text'
+								? /^[{},]*$/.test(part.text)
+								: part.kind !== 'process',
+						)));
 			readings = [
 				...readings.map(({given, dropped}) => ({
 					given: [...given, {written, word}],
 					dropped,
 				})),
 				...(mayDrop
-					? readings.map(({given, dropped}) => ({
-							given,
-							dropped: [...dropped, word],
-						}))
+					? // Past the limit, only the reading without any of them.
+						readings
+							.slice(++empty > MAX_EMPTY ? -1 : 0)
+							.map(({given, dropped}) => ({
+								given,
+								dropped: [...dropped, word],
+							}))
 					: []),
 			];
 		}
@@ -1154,6 +1220,8 @@ class Walker {
 			case 'shopt':
 			case 'emulate':
 			case 'set': {
+				if (texts.some(text => /^(?:func_?trace|extdebug)$/i.test(text ?? '')))
+					throw new UnreadableShell('traps that subshells run too');
 				if (!keepsMeaning(program, texts)) return either(loseAll(state));
 				break;
 			}
@@ -1163,19 +1231,10 @@ class Walker {
 
 		if (DECLARES.has(program))
 			return either(this.declared(program, argWords, state));
+		if (hidesOption(program, args))
+			throw new UnreadableShell(`a ${program} that may set any variable`);
 		const set = setByBuiltin(program, texts);
-		// printf {-v,D} x is printf -v D x.
-		const option = SETS_BY_OPTION.get(program);
-		const maySetAny =
-			option !== undefined &&
-			args.some(
-				({source, values}) =>
-					(values?.length !== 1 && source.includes('{-')) ||
-					(values &&
-						values.length > 1 &&
-						values.some(value => option.test(value))),
-			);
-		return either(set && !maySetAny ? forget(state, set) : loseAll(state));
+		return either(set ? forget(state, set) : loseAll(state));
 	}
 
 	private declared(

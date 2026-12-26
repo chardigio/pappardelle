@@ -1048,7 +1048,9 @@ class Parser {
 		if (text.endsWith('@P') || text.startsWith('(') || /^!.*=/.test(text))
 			this.fail('an expansion that evaluates a variable');
 		const part = opaque(inner);
-		const sets = /^\W*([A-Za-z_]\w*)(?:\[.*\])?:{0,2}=/s.exec(text)?.[1];
+		if (/^\W*[A-Za-z_]\w*\[[^\]]*\[.*\]:{0,2}=/s.test(text))
+			this.fail('a subscript in the subscript of what it sets');
+		const sets = /^\W*([A-Za-z_]\w*)(?:\[[^\]]*\])?:{0,2}=/.exec(text)?.[1];
 		return sets ? {...part, sets: [...part.sets, sets]} : part;
 	}
 
