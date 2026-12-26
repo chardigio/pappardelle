@@ -325,6 +325,27 @@ const MIGRATIONS: string[] = [
 	'DROP TABLE space_parents',
 	'ALTER TABLE space_parents_rebuilt RENAME TO space_parents',
 	'ALTER TABLE space_state RENAME COLUMN line_cook TO station_chef',
+	// What the automations child keeps between its runs. `automation` is
+	// `<partner>/<name>`.
+	`CREATE TABLE automation_last_runs (
+		repo TEXT NOT NULL,
+		automation TEXT NOT NULL,
+		started_at INTEGER NOT NULL,
+		PRIMARY KEY (repo, automation)
+	) STRICT;
+	CREATE TABLE automation_failures (
+		repo TEXT NOT NULL,
+		automation TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		PRIMARY KEY (repo, automation)
+	) STRICT;
+	CREATE TABLE automation_script_groups (
+		repo TEXT NOT NULL,
+		pid INTEGER NOT NULL,
+		automation TEXT NOT NULL,
+		started TEXT NOT NULL,
+		PRIMARY KEY (repo, pid)
+	) STRICT`,
 ];
 
 let defaultPathForTests: string | undefined;

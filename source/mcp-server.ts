@@ -15,7 +15,11 @@ import {
 	type ConfigLoad,
 	type PappardelleConfig,
 } from './config.ts';
-import {inlineConfigErrors} from './config-errors.ts';
+import {
+	brokenConfigName,
+	inlineConfigErrors,
+	type ConfigError,
+} from './config-errors.ts';
 import type {ConfigRepository} from './config-repository.ts';
 import {createLogger} from './logger.ts';
 
@@ -205,10 +209,10 @@ ${companionRules()}`;
 export type WorkspaceAwareness =
 	| {kind: 'on'}
 	| {kind: 'off'}
-	| {kind: 'invalid-config'; errors: string[]};
+	| {kind: 'invalid-config'; errors: ConfigError[]};
 
-function invalidConfigInstructions(errors: string[]): string {
-	return `Pappardelle's workspace tools are off because .pappardelle.yml is invalid: ${inlineConfigErrors(errors)}. config_check shows what is wrong. Tell the user; once it's fixed, restart this session.`;
+function invalidConfigInstructions(errors: ConfigError[]): string {
+	return `Pappardelle's workspace tools are off because ${brokenConfigName(errors)} is invalid: ${inlineConfigErrors(errors)}. config_check shows what is wrong. Tell the user; once it's fixed, restart this session.`;
 }
 
 export function createMcpServer(

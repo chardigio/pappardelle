@@ -1,18 +1,13 @@
 // A pane frame between two tmux servers of its own in a temp directory, never
 // the user's, attached to by a client whose terminal has 14x32 pixel cells.
 import {spawnSync} from 'node:child_process';
-import {
-	closeSync,
-	constants,
-	mkdtempSync,
-	openSync,
-	realpathSync,
-	rmSync,
-} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {closeSync, constants, openSync} from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
-import {afterAll, expect, test} from 'bun:test';
+import {expect} from 'bun:test';
+import {fileTeardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {tmuxStdoutOn, tmuxTest} from '../test/helpers/tmux-test.ts';
+import {untilValue} from '../test/helpers/wait.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {
 	loadPty,
@@ -25,24 +20,15 @@ import {
 
 await loadPty();
 
-const tmuxTest = spawnSync('tmux', ['-V']).status === 0 ? test : test.skip;
-const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'fp-')));
+const cleanup = fileTeardown();
+const dir = tempDir('fp-', cleanup);
 const outer = path.join(dir, 'a');
 const inner = path.join(dir, 'b');
-
-function tmux(socket: string, ...args: string[]): string {
-	const r = spawnSync('tmux', ['-S', socket, ...args], {
-		encoding: 'utf8',
-		timeout: 5000,
-	});
-	if (r.status !== 0) throw new Error(`tmux ${args.join(' ')}: ${r.stderr}`);
-	return r.stdout.trim();
-}
-
-afterAll(() => {
+const onOuter = tmuxStdoutOn(outer);
+const onInner = tmuxStdoutOn(inner);
+cleanup(() => {
 	for (const socket of [outer, inner])
 		spawnSync('tmux', ['-S', socket, 'kill-server']);
-	rmSync(dir, {recursive: true, force: true});
 });
 
 const cell = {width: 14, height: 32};
@@ -63,22 +49,21 @@ function ttySize(tty: string): WindowSize | undefined {
 }
 
 async function innerPaneSize(xPixels: number): Promise<WindowSize | undefined> {
-	let size: WindowSize | undefined;
-	for (let attempt = 0; attempt < 400 && size?.xPixels !== xPixels; attempt++) {
-		await delay(50);
-		size = ttySize(
-			tmux(inner, 'display-message', '-p', '-t', '=x:', '#{pane_tty}'),
-		);
-	}
-
-	return size;
+	return untilValue(
+		() => ttySize(onInner('display-message', '-p', '-t', '=x:', '#{pane_tty}')),
+		size => size?.xPixels === xPixels,
+		{
+			what: `the inner pane to be ${xPixels} pixels wide`,
+			timeoutMs: 20_000,
+			intervalMs: 50,
+		},
+	);
 }
 
 tmuxTest(
 	"a program in a framed pane is told the pixel size of the terminal's cells",
 	async () => {
-		tmux(
-			inner,
+		onInner(
 			'-f',
 			'/dev/null',
 			'new-session',
@@ -91,7 +76,7 @@ tmuxTest(
 			'30',
 			'sleep 30',
 		);
-		tmux(inner, 'set', '-g', 'status', 'off');
+		onInner('set', '-g', 'status', 'off');
 		const frame = [
 			...internalEntryCommand('--internal-pane-frame', 'pane-frame-cli'),
 			'--title',
@@ -106,8 +91,7 @@ tmuxTest(
 		]
 			.map(part => `'${part}'`)
 			.join(' ');
-		tmux(
-			outer,
+		onOuter(
 			'-f',
 			'/dev/null',
 			'new-session',
@@ -120,7 +104,7 @@ tmuxTest(
 			'40',
 			frame,
 		);
-		tmux(outer, 'set', '-g', 'status', 'off');
+		onOuter('set', '-g', 'status', 'off');
 
 		const client = openPty(terminal(42, 10));
 		// A CI runner has no TERM, or 'dumb', which tmux won't attach to.

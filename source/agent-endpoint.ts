@@ -2,7 +2,6 @@
 // it recorded, and the command its side tools run as. Space messages and
 // prompt lookups both start here.
 
-import {homedir} from 'node:os';
 import path from 'node:path';
 import {isOwnerAlive, type AgentSession} from './agent-sessions.ts';
 import {
@@ -14,7 +13,11 @@ import {
 } from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
 import type {ReportedStatus} from './backend-port.ts';
-import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
+import {
+	agentHome,
+	profileSideCommand,
+	sideCommandSpawn,
+} from './side-command.ts';
 import {commandFailedMessage, runProcess} from './subprocess.ts';
 
 /** How a side command, such as `codex queue`, runs for the space's agent. */
@@ -138,7 +141,8 @@ export function agyBrainDir(home: string): string {
 export function agentEndpoint(target: {
 	profile: Pick<ResolvedAgentProfile, 'command' | 'args' | 'env'>;
 	session: AgentSession | undefined;
-	processes: () => ReadonlyMap<number, {started: string}>;
+	/** Undefined when they could not be listed: no session is then known to be the running agent's. */
+	processes: () => ReadonlyMap<number, {started: string}> | undefined;
 	/** The agent's directory, where its side commands run. */
 	cwd: string;
 	/** Whether another OpenCode agent's sessions are in that directory too. */
@@ -149,14 +153,18 @@ export function agentEndpoint(target: {
 }): AgentEndpoint {
 	const {command: program} = target.profile;
 	if (isClaudeCommand(program)) return {kind: 'claude'};
-	const side = profileSideCommand(target.profile);
+	const side = profileSideCommand(target.profile, target.baseEnv);
 	if (!side) return {kind: 'other'};
 	const {executable, env} = sideCommandSpawn(side, target.baseEnv);
 	const command = {executable, env, cwd: target.cwd};
-	const ownedSession = () =>
-		target.session && isOwnerAlive(target.session, target.processes())
-			? target.session.sessionId
+	const ownedSession = () => {
+		const {session} = target;
+		if (!session) return null;
+		const processes = target.processes();
+		return processes && isOwnerAlive(session, processes)
+			? session.sessionId
 			: null;
+	};
 	if (isOpencodeCommand(program))
 		return {
 			kind: 'opencode',
@@ -173,7 +181,7 @@ export function agentEndpoint(target: {
 	if (isAgyCommand(program))
 		return {
 			kind: 'agy',
-			brainDir: agyBrainDir(env['HOME'] || homedir()),
+			brainDir: agyBrainDir(agentHome(env, target.cwd)),
 			conversationId: ownedSession(),
 		};
 	return {kind: 'other'};

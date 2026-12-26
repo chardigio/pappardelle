@@ -1,4 +1,4 @@
-import {onTestFinished} from 'bun:test';
+import {afterAll, onTestFinished} from 'bun:test';
 
 type Step = () => unknown;
 
@@ -6,6 +6,19 @@ type Step = () => unknown;
 export type Cleanup = (step: Step) => void;
 
 let steps: Step[] | undefined;
+
+async function runLastFirst(registered: Step[]): Promise<void> {
+	let failure: {error: unknown} | undefined;
+	for (const each of registered.reverse()) {
+		try {
+			await each();
+		} catch (error) {
+			failure ??= {error};
+		}
+	}
+
+	if (failure) throw failure.error;
+}
 
 /**
  * Undo something when the running test ends, pass or fail. Steps run last
@@ -19,20 +32,21 @@ export function teardown(step: Step): void {
 		steps = registered;
 		onTestFinished(async () => {
 			steps = undefined;
-			let failure: {error: unknown} | undefined;
-			for (const each of registered.reverse()) {
-				try {
-					await each();
-				} catch (error) {
-					failure ??= {error};
-				}
-			}
-
-			if (failure) throw failure.error;
+			await runLastFirst(registered);
 		});
 	}
 
 	steps.push(step);
+}
+
+/**
+ * `teardown` for what a whole file shares: undone after the file's last test.
+ * Call it at the top of the file, since `afterAll` can't be registered later.
+ */
+export function fileTeardown(): Cleanup {
+	const registered: Step[] = [];
+	afterAll(async () => runLastFirst(registered));
+	return step => registered.push(step);
 }
 
 /** Set an env var for the current test and restore its prior value on teardown. */

@@ -15,18 +15,19 @@
 // The whole fix is one option, and getting `-ga` wrong silently reintroduces
 // the bug or destroys the user's config.
 import {execFile} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	SYNC_TERMINAL_FEATURE,
 	enableInnerSynchronizedOutput,
 	synchronizedOutputArgs,
 } from './tmux.ts';
+import {tmuxStdout} from './tmux-result.ts';
 import {answering} from '../test/helpers/process-outcome.ts';
 
 const exec = promisify(execFile);
@@ -80,21 +81,14 @@ tmuxTest(
 		// entries were observed on a live pappardelle_inner socket. `*:Sync` must
 		// match a whole array entry, because `foo*:Sync` is the same feature on a
 		// different terminal pattern.
-		const dir = mkdtempSync(join(tmpdir(), 'papp-sync-'));
+		const dir = tempDir('papp-sync-');
 		const socket = join(dir, 'server');
-		const run = async (args: string[]) => {
-			const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeout: 5000,
-			});
-			return stdout;
-		};
+		const tmuxRun = tmuxRunnerOn(socket);
+		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 		teardown(async () => {
 			try {
 				await exec('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
-
-			rmSync(dir, {recursive: true, force: true});
 		});
 		await run(['-f', '/dev/null', 'new-session', '-d', '-s', 'fixture']);
 		await run([

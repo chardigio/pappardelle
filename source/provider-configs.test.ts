@@ -121,7 +121,7 @@ profiles:
 		expect(cfg.issue_tracker?.provider).toBe('beads');
 		expect(cfg.vcs_host?.host).toBe('gitlab.example.com');
 		expect(cfg.layerErrors.length).toBe(1);
-		expect(cfg.layerErrors[0]!.startsWith('.pappardelle.local.yml')).toBe(true);
+		expect(cfg.layerErrors[0]!.file).toBe('.pappardelle.local.yml');
 	} finally {
 		cleanup();
 	}

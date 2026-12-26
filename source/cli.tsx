@@ -141,6 +141,7 @@ import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
 import {readPipedStdin} from './piped-stdin.ts';
+import {createPopupLayer} from './popup/layer.ts';
 import {buildResumeReport} from './program-resume.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
@@ -195,7 +196,7 @@ async function resolveCliSpaceKey(
 	);
 	if (resolved.kind === 'key') return resolved.key;
 	throw new CliExit(
-		`${rawKey} needs team_prefix from .pappardelle.yml, which is invalid:\n${formatConfigErrors(resolved.errors)}`,
+		`${rawKey} needs team_prefix from the config, which is invalid:\n${formatConfigErrors(resolved.errors)}`,
 		1,
 	);
 }
@@ -890,6 +891,7 @@ async function main(): Promise<number> {
 			spaceState: daos.spaceState,
 			issueMeta: daos.issueMeta,
 			agentSessions: daos.agentSessions,
+			automationRecords: daos.automationRecords,
 			config: await readOptionalConfig(repoConfig),
 			home: homedir(),
 			json: cli.flags.json ?? false,
@@ -1520,6 +1522,7 @@ async function main(): Promise<number> {
 			statusReporter={statusReporter}
 		/>
 	);
+	const popups = createPopupLayer(layout?.popup ?? null);
 	const {renderer, rerender} = await renderTui(app(), {
 		renderer: {exitOnCtrlC: false, exitSignals: rendererExitSignals},
 		services: {
@@ -1530,10 +1533,10 @@ async function main(): Promise<number> {
 			issues,
 			settings,
 			errors: errorLog,
-			popups: {host: layout?.popup ?? null, shown: new Set()},
+			popups,
 		},
 		onFailedViewClose(renderer) {
-			void quitTui(renderer, layout, statusReporter);
+			void quitTui(renderer, {layout, popups, statusReporter});
 		},
 		ready: firstRailPaint.promise,
 	});
@@ -1565,8 +1568,16 @@ function sendRefusal(
 			return `Not sent: ${issueKey}'s input box has text that sending would clear. Check it with \`pappardelle screen ${issueKey}\`, or pass --force`;
 		}
 
+		case 'no-composer': {
+			return `Not sent: ${issueKey}'s input box isn't on screen, so a dialog such as /model may be open. Check it with \`pappardelle screen ${issueKey}\``;
+		}
+
 		case 'unsubmitted': {
 			return `Not submitted: the text is in ${issueKey}'s input box but two Enters did not send it. Check it with \`pappardelle screen ${issueKey}\` before sending again`;
+		}
+
+		case 'unconfirmed': {
+			return `Not confirmed: the text was pasted into ${issueKey}, but not seen to go through, so it may still be in its input box. Check it with \`pappardelle screen ${issueKey}\` before sending again`;
 		}
 
 		case 'no-session': {
@@ -1582,7 +1593,7 @@ function sendRefusal(
 		}
 
 		case 'failed': {
-			return `Failed to send to ${issueKey}. The text may still have reached its input box: check it with \`pappardelle screen ${issueKey}\``;
+			return `Failed to send to ${issueKey}. The text may still have reached its input box, and --force may have cleared part of a draft there: check it with \`pappardelle screen ${issueKey}\``;
 		}
 	}
 }

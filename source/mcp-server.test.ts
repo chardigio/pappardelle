@@ -288,14 +288,22 @@ test('an invalid config turns the tools off and the instructions say why', async
 	const {client} = await connect({
 		awareness: {
 			kind: 'invalid-config',
-			errors: ['agent_profiles.opus.model: must be a string'],
+			errors: [
+				{
+					file: '.pappardelle.local.yml',
+					path: ['agent_profiles', 'opus', 'model'],
+					message: 'must be a string',
+				},
+			],
 		},
 	});
 	const {tools} = await client.listTools();
 	expect(tools.map(tool => tool.name)).toStrictEqual(['config_check']);
 	const instructions = client.getInstructions() ?? '';
 	expect(
-		instructions.includes('agent_profiles.opus.model: must be a string'),
+		instructions.includes(
+			'.pappardelle.local.yml is invalid: agent_profiles.opus.model: must be a string',
+		),
 	).toBe(true);
 	expect(instructions.includes('restart this session')).toBe(true);
 });

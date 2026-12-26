@@ -17,7 +17,7 @@ import {
 	type PappardelleConfig,
 	type ProfileSelection,
 } from '../config.ts';
-import {inlineConfigErrors} from '../config-errors.ts';
+import {brokenConfigName, inlineConfigErrors} from '../config-errors.ts';
 import {reportConfigLoad} from '../config-report.ts';
 import {
 	agentProfileSources,
@@ -210,10 +210,11 @@ export default function PromptDialog({
 		hasPopup,
 	);
 	const widthMethod = useWidthMethod();
+	const skinToneWide = useTmuxSkinToneWide();
 	const errorMessage =
 		configLoad.kind === 'invalid'
 			? truncateToWidth(
-					`Fix .pappardelle.yml to create a space: ${inlineConfigErrors(configLoad.errors)}`,
+					`Fix ${brokenConfigName(configLoad.errors)} to create a space: ${inlineConfigErrors(configLoad.errors)}`,
 					availableWidth - 6,
 					widthMethod,
 				)
@@ -481,7 +482,7 @@ export default function PromptDialog({
 			<ConfirmDialog
 				title="Close Issue"
 				message={`Close ${identifier}?`}
-				detail={title}
+				detail={maybeStripSkinTones(title, skinToneWide)}
 				processingMessage={`Closing ${identifier}…`}
 				isDestructive={false}
 				onConfirm={ready.confirmClose}
@@ -500,7 +501,7 @@ export default function PromptDialog({
 	// row so `a` has something to act on.
 	const deferredLabel =
 		configLoad.kind === 'invalid'
-			? 'No profiles until .pappardelle.yml is fixed'
+			? `No profiles until ${brokenConfigName(configLoad.errors)} is fixed`
 			: preview?.kind === 'deferred' && !preview.canPick && !canOverrideAgent
 				? preview.displayName
 				: undefined;

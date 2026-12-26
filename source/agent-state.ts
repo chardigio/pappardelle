@@ -162,6 +162,49 @@ export function agentRuns(
 	);
 }
 
+// What the agents whose input box `parseAgentScreen` reads report as their app
+// or run as. Claude under tmux reports no app.
+const COMPOSER_AGENTS = new Set([
+	'claude',
+	'claude-code',
+	'codex',
+	'agy',
+	'antigravity',
+	'opencode',
+	'opencode2',
+]);
+// macOS names the native Claude install's process by its version.
+const CLAUDE_VERSION = /^\d+\.\d+\.\d+$/;
+
+/** Whether this is an agent whose input box Pappardelle can read, on screen now or not. */
+export function hasReadableComposer(
+	facts: Pick<AgentFacts, 'reported' | 'currentCommand'>,
+): boolean {
+	const command = normalizeCommandName(facts.currentCommand);
+	return (
+		COMPOSER_AGENTS.has(facts.reported?.info.app ?? '') ||
+		COMPOSER_AGENTS.has(command) ||
+		CLAUDE_VERSION.test(command)
+	);
+}
+
+/**
+ * Whether Claude's `blocked` has outlived its dialog. Claude reports nothing
+ * when a prompt is approved, only when the approved command ends, and nothing
+ * at all when a question is dismissed. Its dialogs take the place of its input
+ * box, so with the box on screen none is open.
+ */
+export function isStaleClaudeBlock(
+	status: ProgramStatusInfo,
+	screen: Pick<AgentScreen, 'composer'>,
+): boolean {
+	return (
+		status.app === 'claude-code' &&
+		status.status === 'blocked' &&
+		screen.composer !== null
+	);
+}
+
 export function classifyAgent(
 	status: ProgramStatusInfo | null,
 	screen: AgentScreen | null,
@@ -187,7 +230,7 @@ export function classifyAgent(
 	// Claude's hook or OSC says it's blocked for prompts the screen doesn't parse.
 	// Agy keeps OSC blocked/permission "Approve plan" while showing its open
 	// composer under `N artifact · /artifact to review`; that is not a modal prompt.
-	if (status?.status === 'blocked') {
+	if (status?.status === 'blocked' && !isStaleClaudeBlock(status, screen)) {
 		if (status.kind === 'question') return 'question';
 		if (status.kind === 'auth') return 'auth';
 		if (!isAgyArtifactBanner(status, screen)) return 'permission';

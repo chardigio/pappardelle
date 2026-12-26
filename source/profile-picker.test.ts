@@ -508,7 +508,15 @@ test('resolvePromptSubmit ignores blank input', () => {
 
 test('resolvePromptSubmit starts nothing while the config is invalid', () => {
 	const result = resolvePromptSubmit(
-		{kind: 'invalid', errors: ['agent_profiles.opus.model: must be a string']},
+		{
+			kind: 'invalid',
+			errors: [
+				{
+					path: ['agent_profiles', 'opus', 'model'],
+					message: 'must be a string',
+				},
+			],
+		},
 		'123',
 	);
 	expect(result.kind).toBe('none');
@@ -865,7 +873,12 @@ test('a paste extends an open filter on one line and restarts the match list', (
 	});
 });
 
-test('a paste is ignored until the filter is opened with /', () => {
+test('a paste is ignored while the filter is closed, unless it starts with /', () => {
 	const state = {query: null, index: 2};
 	expect(pasteIntoFilterablePicker(state, 'front')).toBe(state);
+	expect(pasteIntoFilterablePicker(state, '/fw\n')).toStrictEqual({
+		query: 'fw',
+		index: 0,
+		indexBeforeQuery: 2,
+	});
 });

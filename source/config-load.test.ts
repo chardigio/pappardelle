@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {readConfigLayers, type ConfigPaths} from './config.ts';
-import {inlineConfigErrors} from './config-errors.ts';
+import {configErrorText, inlineConfigErrors} from './config-errors.ts';
 
 function layers(files: Record<string, string>) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pappardelle-read-'));
@@ -60,7 +60,9 @@ test('a validation error in an unused agent profile makes the config invalid', a
 	expect(load.kind).toBe('invalid');
 	expect(
 		load.kind === 'invalid' &&
-			load.errors.some(error => error.includes('agent_profiles.opus.model')),
+			load.errors.some(error =>
+				configErrorText(error).includes('agent_profiles.opus.model'),
+			),
 	).toBe(true);
 });
 
@@ -73,7 +75,9 @@ test('a layer that fails to parse makes the config invalid, not missing', async 
 	expect(load.kind).toBe('invalid');
 	expect(
 		load.kind === 'invalid' &&
-			load.errors.some(error => error.includes('.pappardelle.local.yml')),
+			load.errors.some(error =>
+				configErrorText(error).includes('.pappardelle.local.yml'),
+			),
 	).toBe(true);
 });
 
@@ -91,7 +95,7 @@ test('a config file that cannot be read makes the config invalid', async () => {
 	expect(load.kind).toBe('invalid');
 	expect(
 		load.kind === 'invalid' &&
-			load.errors[0]!.includes('Directories cannot be read like files'),
+			load.errors[0]!.message.includes('Directories cannot be read like files'),
 	).toBe(true);
 });
 
@@ -106,7 +110,13 @@ test.skipIf(process.getuid?.() === 0)(
 		fs.chmodSync(file, 0o000);
 		expect(await loadAt(paths)).toStrictEqual({
 			kind: 'invalid',
-			errors: [`.pappardelle.yml: EACCES: permission denied, open '${file}'`],
+			errors: [
+				{
+					file: '.pappardelle.yml',
+					path: [],
+					message: `EACCES: permission denied, open '${file}'`,
+				},
+			],
 		});
 	},
 );
@@ -119,11 +129,15 @@ test('every layer that fails to parse is reported, not just the first', async ()
 	const load = await loadAt(paths);
 	expect(load.kind).toBe('invalid');
 	const errors = load.kind === 'invalid' ? load.errors : [];
-	expect(errors.some(error => error.startsWith('.pappardelle.yml: '))).toBe(
-		true,
-	);
 	expect(
-		errors.some(error => error.startsWith('.pappardelle.local.yml: ')),
+		errors.some(error =>
+			configErrorText(error).startsWith('.pappardelle.yml: '),
+		),
+	).toBe(true);
+	expect(
+		errors.some(error =>
+			configErrorText(error).startsWith('.pappardelle.local.yml: '),
+		),
 	).toBe(true);
 });
 
@@ -132,9 +146,7 @@ test('a config file that cannot be read is named in its error', async () => {
 	fs.mkdirSync(path.join(dir, 'project', '.pappardelle.local.yml'));
 	const load = await loadAt(paths);
 	expect(
-		load.kind === 'invalid'
-			? load.errors.map(error => error.split(': ')[0])
-			: [],
+		load.kind === 'invalid' ? load.errors.map(error => error.file) : [],
 	).toStrictEqual(['.pappardelle.local.yml']);
 });
 
@@ -145,7 +157,7 @@ test('a YAML error fits on one line without its code excerpt', async () => {
 	});
 	const load = await loadAt(paths);
 	const inline = load.kind === 'invalid' ? inlineConfigErrors(load.errors) : '';
-	expect(inline.startsWith('.pappardelle.local.yml')).toBe(true);
+	expect(inline).toContain('Flow sequence');
 	expect(inline.includes('\n')).toBe(false);
 	expect(inline.endsWith(':')).toBe(false);
 });
@@ -171,7 +183,9 @@ for (const [label, file] of Object.entries(layerFiles)) {
 			});
 			expect(await loadAt(paths)).toStrictEqual({
 				kind: 'invalid',
-				errors: [`${label}: the top level must be a map`],
+				errors: [
+					{file: label, path: [], message: 'the top level must be a map'},
+				],
 			});
 		});
 	}
@@ -201,7 +215,11 @@ test("loadProviderConfigs reports a scalar layer's error", async () => {
 	});
 	const providers = providerSettings(await configAt(paths));
 	expect(providers.layerErrors).toStrictEqual([
-		'.pappardelle.local.yml: the top level must be a map',
+		{
+			file: '.pappardelle.local.yml',
+			path: [],
+			message: 'the top level must be a map',
+		},
 	]);
 	expect(providers.issue_tracker).toStrictEqual({provider: 'beads'});
 });

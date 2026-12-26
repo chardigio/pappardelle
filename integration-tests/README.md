@@ -56,6 +56,15 @@ bun run test:integration status-report
 
 Attaches real tmux clients in ptys to a throwaway server, sets the rail pane's passthrough with the same arguments the layout uses, and sends reports through the production `StatusReporter` and writer. Each client reads its output back with the protocol parser: a report reaches the client showing the rail, still arrives while another window of the session hides it, and a client that showed another session or attached later gets every record at the next resync. Runs in CI.
 
+## Startup trace
+
+```bash
+bun run build
+test/helpers/tmux-guard-run.sh python3 integration-tests/verify-startup-trace.py --output /tmp/startup-trace.json
+```
+
+Runs the built executable outside tmux, with stub CLIs and a throwaway HOME, against a tmux server started before `PAPPARDELLE_STARTUP_TRACE` was set, then restarts it with `pappardelle restart`. Each launch and restart has to record its own launch ID and PID with the launcher as parent, keep the ID out of the pane's start command, and record nothing for `--help`. The records are written to `--output`. It is not run in CI.
+
 ## Interactive agents
 
 To drive real interactive Claude sessions, authenticate Claude Code and opt in explicitly:

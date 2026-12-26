@@ -1,6 +1,7 @@
 import {createElement, useEffect, type ReactNode} from 'react';
 import {deliverHeldKeysAtOnce} from './lone-escape.ts';
 import {isInTmux} from './tmux.ts';
+import {mainKeyboardKey} from './key-press.ts';
 import TuiErrorBoundary from './components/TuiErrorBoundary.tsx';
 import {TuiServicesProvider, type TuiServices} from './tui-services.tsx';
 import {
@@ -46,12 +47,14 @@ const TYPED_AHEAD_WAIT_MS = 1000;
  * opened by one key would miss the rest. Each key and paste is committed, its
  * effects included, before the next is dispatched. All listeners of one key
  * still see the same state, so a key one of them hands on is not acted on twice.
+ * A keypad key goes out as the main keyboard's, so no listener has to know both.
  */
 export function commitEachKey(renderer: CliRenderer): void {
 	const {keyInput} = renderer;
 	const dispatchKey = keyInput.processParsedKey.bind(keyInput);
 	const dispatchPaste = keyInput.processPaste.bind(keyInput);
-	keyInput.processParsedKey = key => flushSync(() => dispatchKey(key));
+	keyInput.processParsedKey = key =>
+		flushSync(() => dispatchKey(mainKeyboardKey(key)));
 	keyInput.processPaste = (bytes, metadata) => {
 		flushSync(() => {
 			dispatchPaste(bytes, metadata);
@@ -161,13 +164,14 @@ export function quitOnCtrlC(renderer: CliRenderer, quit: () => void): void {
 const quitSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
 /**
- * OpenTUI's remaining default exit signals. The quit signals are handled by
- * `quitOnSignals` instead, so they close the layout like `q` does.
+ * OpenTUI's default exit signals but for two kinds. `quitOnSignals` handles the
+ * quit signals, so they close the layout like `q` does. SIGPIPE stays ignored,
+ * as Bun starts with it: a write to a broken pipe is only that write's error,
+ * and once a listener is removed the signal kills the process.
  */
 export const rendererExitSignals: NodeJS.Signals[] = [
 	'SIGQUIT',
 	'SIGABRT',
-	'SIGPIPE',
 	'SIGBREAK',
 	'SIGBUS',
 ];

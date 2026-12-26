@@ -8,13 +8,14 @@ import {sanitizeSubprocessError} from '../sanitize-error.ts';
 import {
 	ProcessError,
 	isTimeout,
-	runProcess,
+	runTiedProcess,
 	stdoutOf,
 	succeeded,
 	type ProcessOutcome,
 } from '../subprocess.ts';
 import {unwrapBeadsJson} from './beads-json.ts';
 import {pLimit} from './concurrency.ts';
+import {issueRead} from './issue-read.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
 import type {
@@ -251,7 +252,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 	private currentUserCache?: Promise<string | undefined>;
 
 	constructor({
-		execCli = runProcess,
+		execCli = runTiedProcess,
 		sleepFn = Bun.sleep,
 		stateColorCache = new StateColorCache(),
 		resolveCwd = () => mainRootOf(readCheckout(process.env)),
@@ -328,16 +329,10 @@ export class BeadsProvider implements IssueTrackerProvider {
 		issueKey: string,
 		onTimeout: OnTimeout,
 	): Promise<ShownIssue> {
+		const {args, timeoutMs} = issueRead.beads(issueKey);
 		for (let attempt = 1; ; attempt++) {
 			try {
-				// `--id=` rather than a positional: an ID whose prefix starts with
-				// a dash reaches bd's flag parser as a flag ("unknown shorthand
-				// flag: 'e' in -eird-xyz"). Subcommands with no --id take `--`
-				// instead; see closeIssue.
-				const output = await this.runBd(
-					['show', `--id=${issueKey}`, '--json'],
-					20_000,
-				);
+				const output = await this.runBd(args, timeoutMs);
 				if (output === undefined) return {kind: 'bd-missing'};
 				const rows = unwrapBeadsJson(output);
 				const row = rows.find(r => r['id'] === issueKey) ?? rows[0];

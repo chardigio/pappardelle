@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * Whether a test run drops an inherited variable. A run started inside a
+ * Whether an inherited variable is a space's own. A run started inside a
  * space, or by a timer service, inherits that space's PAPPARDELLE_*, and the
  * state ones (PAPPARDELLE_STATE_DB, PAPPARDELLE_STATUS_SOCKET, ...) point past
  * any HOME at the real database. A test run keeps only its own
@@ -63,7 +63,27 @@ const droppedForTestRuns = new Set<string>([
 	'XDG_DATA_HOME',
 	'XDG_STATE_HOME',
 	'XDG_CACHE_HOME',
+	// Rex and the desktop's keyring keep their sockets in the runtime dir, and
+	// the session bus names it again.
+	'XDG_RUNTIME_DIR',
+	'DBUS_SESSION_BUS_ADDRESS',
+	'SSH_AUTH_SOCK',
+	// The Claude session a run was started from, which takes messages here.
+	'CLAUDE_CODE_MESSAGING_SOCKET',
 ]);
+
+/**
+ * Whether a test run keeps `name` from its processes: it leads back to the
+ * developer's own servers, sessions, config or state, or holds a credential
+ * that a real agent or tracker CLI would use.
+ */
+export function isDroppedForTestRuns(name: string): boolean {
+	return (
+		isHostPappardelleEnv(name) ||
+		droppedForTestRuns.has(name) ||
+		/API_KEY|ACCESS_KEY|SECRET|TOKEN|CREDENTIALS/.test(name)
+	);
+}
 
 /**
  * A HOME for one test run, so nothing it starts reads or writes the
@@ -90,9 +110,9 @@ export function pathWithBun(searchPath = process.env['PATH']): string {
 
 /**
  * The environment a test run starts its processes with: `source` with
- * nothing that leads back to the developer's own tmux servers, agent config or
- * state, and `home` as HOME. Bun reads HOME once at startup, so it has to be
- * in the environment the process starts with.
+ * nothing {@link isDroppedForTestRuns} drops, and `home` as HOME. Bun reads
+ * HOME once at startup, so it has to be in the environment the process starts
+ * with.
  */
 export function testRunEnv(
 	home: string,
@@ -100,10 +120,7 @@ export function testRunEnv(
 ): NodeJS.ProcessEnv {
 	return {
 		...Object.fromEntries(
-			Object.entries(source).filter(
-				([name]) =>
-					!isHostPappardelleEnv(name) && !droppedForTestRuns.has(name),
-			),
+			Object.entries(source).filter(([name]) => !isDroppedForTestRuns(name)),
 		),
 		PATH: pathWithBun(source['PATH']),
 		HOME: home,

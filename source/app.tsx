@@ -77,12 +77,7 @@ import {
 } from './close-state-choice.ts';
 import CloseSpaceDialog from './components/CloseSpaceDialog.tsx';
 import {buildGlobalHelpRows} from './components/help-rows.ts';
-import {
-	closeShownPopups,
-	openPopup,
-	runCommandPopup,
-	type PopupHandlers,
-} from './popup/host.ts';
+import {openPopup, runCommandPopup, type PopupHandlers} from './popup/host.ts';
 import {viewIssue} from './popup/issue-viewer.ts';
 import type {CloseSpacePopupProps, PopupSpec} from './popup/spec.ts';
 import {
@@ -188,7 +183,6 @@ import {
 	keepAutomationsChild,
 	type AutomationsChild,
 } from './automations-process.ts';
-import {agentRuns, isShellCommand} from './agent-state.ts';
 import {useAtomValue} from 'jotai/react';
 import {
 	followConfigReports,
@@ -496,27 +490,12 @@ export default function App({
 	// A keybinding's command from its key press until it runs, while it reads
 	// the config.
 	const commandStarting = useRef<string | null>(null);
-	// One key reaches the rail's key handler and then the search input's
-	// onChange before it is committed, and a click is not committed before a
-	// key that follows it. Search handlers read the ref so each acts on what
-	// the one before left; the state copy is for drawing.
-	const searchNow = useRef<RailSearch | null>(null);
 	const [search, setSearch] = useState<RailSearch | null>(null);
-	// Until the search row is drawn there is no input to take typed text.
-	const searchInputDrawn = useRef(false);
-	// A search reopened before its closing is drawn gets a new input, not the
-	// closed one with its text.
-	const [searchSession, setSearchSession] = useState(0);
-	const updateSearch = useCallback((next: RailSearch | null) => {
-		if (!next) searchInputDrawn.current = false;
-		searchNow.current = next;
-		setSearch(next);
-	}, []);
 	const isSearching = search !== null;
+	// Read by the highlight watch, which outlives the render it began in.
+	const isSearchingRef = useRef(isSearching);
+	isSearchingRef.current = isSearching;
 	const displaySpacesRef = useRef<SpaceData[]>([]);
-	useEffect(() => {
-		searchInputDrawn.current = isSearching;
-	}, [isSearching, searchSession]);
 	const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
 	// Whether the "Update Pappardelle?" confirm dialog is open. Reached via the
 	// always-available U key (STA-1548) — the banner's U routes here too, so the
@@ -601,7 +580,6 @@ export default function App({
 
 	const [stackedLayout, setStackedLayout] = useState(false);
 	const railNow = useCallback(() => {
-		if (searchNow.current) return null;
 		const {spaces, selectedIndex} = currentSelection();
 		const rows = drawnRailRows({
 			displaySpaces: [
@@ -614,6 +592,12 @@ export default function App({
 		});
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
+	/** The same for a search, which draws no groups. */
+	const flatRailNow = useCallback(() => {
+		const {spaces, selectedIndex} = currentSelection();
+		const rows = flatRailRows(spaces);
+		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
+	}, [currentSelection]);
 	const mainLabel = sousChefLaunch(configMemo) ? SOUS_CHEF_NAME : undefined;
 	/** What the rail shows in place of a space's key, if anything. */
 	const railLabel = useCallback(
@@ -790,6 +774,8 @@ export default function App({
 
 	/** Closes the spaces that may close now that their issue is done. */
 	const removeDoneSpaces = useRef(() => {});
+	/** Runs the partner reconciler again when its last run left something to do. */
+	const retryPartners = useRef(() => {});
 	const earlyWorkspaces = useRef(initialWorkspaces);
 	useEffect(() => {
 		const early = earlyWorkspaces.current;
@@ -861,6 +847,7 @@ export default function App({
 			// though no row changed.
 			void refresh.refresh().then(() => {
 				removeDoneSpaces.current();
+				retryPartners.current();
 			});
 		}, 10_000);
 		return () => {
@@ -945,18 +932,9 @@ export default function App({
 				case 'next-space':
 				case 'prev-space': {
 					if (dialogOpenRef.current) return;
-					const rail = railNow();
-					const {rows, cursor} =
-						rail ??
-						(() => {
-							const {spaces: currentSpaces, selectedIndex: currentIdx} =
-								currentSelection();
-							const flat = flatRailRows(currentSpaces);
-							return {
-								rows: flat,
-								cursor: resolveCursorRow(flat, currentSpaces[currentIdx]),
-							};
-						})();
+					const {rows, cursor} = isSearchingRef.current
+						? flatRailNow()
+						: railNow();
 					const targetKey =
 						action.kind === 'next-fire'
 							? findNextFireSpaceKey(rows, cursor)
@@ -1001,7 +979,7 @@ export default function App({
 		layout,
 		repoName,
 		railNow,
-		currentSelection,
+		flatRailNow,
 	]);
 
 	// Subscribe to error count for header badge
@@ -1111,14 +1089,11 @@ export default function App({
 	// that teardown must still find a listener.
 	useEffect(() => {
 		const quit = () => {
-			void quitTui(renderer, layout, statusReporter);
+			void quitTui(renderer, {layout, popups, statusReporter});
 		};
 
 		quitOnCtrlC(renderer, quit);
-		quitOnSignals(() => {
-			closeShownPopups(popups);
-			quit();
-		});
+		quitOnSignals(quit);
 	}, [renderer, layout, statusReporter, popups]);
 
 	const dialogRequest = useRef({zoomed: railInputBlocked, revision: 0});
@@ -1279,11 +1254,10 @@ export default function App({
 	// PgUp and PgDown go back to.
 	const sectionMemory = useRef<Partial<Record<RailSection, string>>>({});
 	useEffect(() => {
-		const rail = railNow();
-		const row = rail?.rows[rail.cursor];
-		if (rail && row?.kind === 'space')
-			sectionMemory.current[railSectionOf(rail.rows, rail.cursor)] =
-				row.space.name;
+		const {rows, cursor} = railNow();
+		const row = rows[cursor];
+		if (row?.kind === 'space')
+			sectionMemory.current[railSectionOf(rows, cursor)] = row.space.name;
 	}, [railNow, selectedSpaceName]);
 	/** Shows the selected space again, starting what a show may start now. */
 	const reshowSelected = useCallback(() => {
@@ -2181,6 +2155,8 @@ export default function App({
 							}),
 						repository.current().layers,
 					);
+					// Quitting ended claude, and nothing is left to show a reload.
+					if (popups.isClosed) return;
 					if (exitCode !== 0) {
 						log.warn(`claude for the config fix exited with ${exitCode}`);
 					}
@@ -2266,16 +2242,10 @@ export default function App({
 
 	// Returns whether search took the key.
 	const handleSearchKey = (event: KeyEvent): boolean => {
-		const {current} = searchNow;
-		if (!current) return false;
-		const step = searchKeyStep(
-			current,
-			displaySpacesRef.current,
-			event,
-			searchInputDrawn.current,
-		);
+		if (!search) return false;
+		const step = searchKeyStep(search, displaySpacesRef.current, event);
 		if (step.select) selectSpace(step.select);
-		updateSearch(step.search);
+		setSearch(step.search);
 		return true;
 	};
 
@@ -2294,34 +2264,31 @@ export default function App({
 			return;
 		}
 
-		const rail = railNow();
-		if (rail) {
-			const {rows, cursor} = rail;
-			const step =
-				event.name === 'up' || input === 'k'
-					? -1
-					: event.name === 'down' || input === 'j'
-						? 1
-						: 0;
-			if (step !== 0) {
-				const row = rows[nextSelectableRow(rows, cursor, step)];
-				if (row?.kind === 'space') selectSpace(row.space.name);
-				return;
-			}
+		const {rows, cursor} = railNow();
+		const step =
+			event.name === 'up' || input === 'k'
+				? -1
+				: event.name === 'down' || input === 'j'
+					? 1
+					: 0;
+		if (step !== 0) {
+			const row = rows[nextSelectableRow(rows, cursor, step)];
+			if (row?.kind === 'space') selectSpace(row.space.name);
+			return;
+		}
 
-			if (event.name === 'pageup' || event.name === 'pagedown') {
-				const row =
-					rows[
-						sectionJumpRow(
-							rows,
-							cursor,
-							event.name === 'pageup' ? 'up' : 'down',
-							sectionMemory.current,
-						)
-					];
-				if (row?.kind === 'space') selectSpace(row.space.name);
-				return;
-			}
+		if (event.name === 'pageup' || event.name === 'pagedown') {
+			const row =
+				rows[
+					sectionJumpRow(
+						rows,
+						cursor,
+						event.name === 'pageup' ? 'up' : 'down',
+						sectionMemory.current,
+					)
+				];
+			if (row?.kind === 'space') selectSpace(row.space.name);
+			return;
 		}
 
 		// Non-overridable built-in shortcuts
@@ -2450,12 +2417,11 @@ export default function App({
 		} else
 			switch (input) {
 				case '/': {
-					setSearchSession(session => session + 1);
-					updateSearch({query: '', index: 0});
+					setSearch({query: '', index: 0});
 					break;
 				}
 				case 'q': {
-					void quitTui(renderer, layout, statusReporter);
+					void quitTui(renderer, {layout, popups, statusReporter});
 					break;
 				}
 				case '?': {
@@ -3034,17 +3000,21 @@ export default function App({
 			closingSpacesRef.current.add(key);
 			if (selectedSpaceNow()?.name === key) attachmentTask.cancel();
 			try {
-				await attachmentTask.exclusive(async () => {
+				return await attachmentTask.exclusive(async () => {
 					const killed = await killSessions(key);
-					if (killed.kind !== 'killed')
-						log.warn(`Could not close partner ${key}: ${killed.reason}`);
-					if (layout && selectedSpaceNow()?.name === key) {
+					if (
+						killed.kind === 'killed' &&
+						layout &&
+						selectedSpaceNow()?.name === key
+					) {
 						await layout.closeSplits();
 						await Promise.all([
 							layout.showMessage('agent', 'Session closed'),
 							layout.showMessage('companion', 'Session closed'),
 						]);
 					}
+
+					return killed;
 				});
 			} finally {
 				closingSpacesRef.current.delete(key);
@@ -3068,22 +3038,21 @@ export default function App({
 			{
 				repoName,
 				readStations: () => readStations(daos),
-				async agentRunning(key) {
-					// Listed now: `agentFacts` may answer from the last refresh,
-					// which can name a shell that has since started the agent.
-					const listing = await backend.runtime.agents(repoName);
-					const facts =
-						listing.kind === 'agents' ? listing.facts.get(key) : undefined;
-					// A shell in front means the agent is gone, mark or no mark.
-					return (
-						facts !== undefined &&
-						agentRuns(facts) &&
-						!facts.reported?.exited &&
-						facts.currentCommand !== null &&
-						!isShellCommand(facts.currentCommand)
-					);
+				async agents() {
+					// A show or relaunch under way may have read the config before
+					// the edit, and has no terminal to list until it is done.
+					await attachmentTask.idle();
+					// Not `agentFacts`, which may answer from the last refresh: it
+					// can name a shell that has since started the agent.
+					return backend.runtime.agents(repoName);
 				},
-				closeSessions: async key => partnerSessions.current.close(key),
+				async closeSessions(key) {
+					const closed = await partnerSessions.current.close(key);
+					// The close took the row off screen, and what it left up shows again.
+					if (closed.kind !== 'killed' && selectedSpaceNameRef.current === key)
+						setAttachmentRevision(revision => revision + 1);
+					return closed;
+				},
 				async startSessions(key, options) {
 					// The selected row starts as it is shown; starting it here as well
 					// would race that start for the same tmux session. A relaunch ends
@@ -3093,10 +3062,15 @@ export default function App({
 						return;
 					}
 
-					await partnerSessions.current.start({
-						...partnerStartTarget(key),
-						...options,
-					});
+					const start = async () =>
+						partnerSessions.current.start({
+							...partnerStartTarget(key),
+							...options,
+						});
+					// In turn with the shows of the selected row, one of which may be queued.
+					await (selectedSpaceNameRef.current === key
+						? attachmentTask.exclusive(start)
+						: start());
 					// The viewer's attach ended with the session the relaunch replaced.
 					if (selectedSpaceNameRef.current === key)
 						partnerSessions.current.reshow();
@@ -3119,7 +3093,9 @@ export default function App({
 			},
 			repository.current().config,
 		);
+		let unsettled = false;
 		const reconcile = async () => {
+			unsettled = false;
 			const {config} = repository.current();
 			if (!config) return;
 			// A partner's sessions are found by these names, before anything
@@ -3129,7 +3105,7 @@ export default function App({
 				mainRoot,
 				socket: settings.state.innerSocket,
 			});
-			await reconciler.reconcile(config);
+			unsettled = (await reconciler.reconcile(config)) === 'retry';
 		};
 
 		let automations: AutomationsChild | null = null;
@@ -3163,6 +3139,7 @@ export default function App({
 		let running = Promise.resolve();
 		const follow = () => {
 			running = running.then(reconcile).catch((error: unknown) => {
+				unsettled = true;
 				log.error(
 					'Could not bring the partner agents in step with the config',
 					error instanceof Error ? error : undefined,
@@ -3177,6 +3154,10 @@ export default function App({
 		};
 
 		follow();
+		retryPartners.current = () => {
+			if (unsettled) follow();
+		};
+
 		const stopConfig = repository.observe(follow);
 		const stopRegistry = registry.watch(follow);
 		// A partner held for its children lets go once a move takes the last away.
@@ -3185,6 +3166,7 @@ export default function App({
 			stopConfig();
 			stopRegistry();
 			stopParents();
+			retryPartners.current = () => {};
 			automations?.stop();
 		};
 	}, [
@@ -3196,6 +3178,7 @@ export default function App({
 		repoName,
 		mainRoot,
 		backend.runtime,
+		attachmentTask,
 	]);
 
 	const deleteSpace = useCallback(
@@ -3294,15 +3277,33 @@ export default function App({
 
 			if (targets.length === 0) return;
 
+			// Read here because the first poll runs before the rows have their
+			// worktrees, and a space polled without one is looked up by its key,
+			// which finds no PR when its branch has another name.
+			const worktrees = await Promise.all(
+				targets.map(async ({name}) => ({
+					name,
+					worktree: await lookUpWorktree(daos.spaceIdentities, name),
+				})),
+			);
+			const worktreePaths = new Map<string, string>();
+			for (const {name, worktree} of worktrees) {
+				if (worktree.kind === 'found') worktreePaths.set(name, worktree.path);
+				if (worktree.kind === 'unreadable')
+					log.warn(
+						`Could not read the worktree of ${name} for its rail status`,
+						worktree.error instanceof Error ? worktree.error : undefined,
+					);
+			}
+
 			// Single bulk GraphQL request for all workspaces — one API call
 			// instead of N parallel calls, avoiding GitHub rate-limit pressure.
+			// A space whose worktree can't be read keeps the status it has.
 			const lookup = await vcs.getBulkRailStatus(
-				targets.map(t => t.name),
-				new Map(
-					targets
-						.filter(t => t.worktreePath)
-						.map(t => [t.name, t.worktreePath!]),
-				),
+				worktrees
+					.filter(({worktree}) => worktree.kind !== 'unreadable')
+					.map(({name}) => name),
+				worktreePaths,
 			);
 
 			// Empty Map means total failure (e.g. rate-limited) — keep old state.
@@ -3340,7 +3341,7 @@ export default function App({
 			// Transcript reads yield to input; unchanged files reuse cached recaps.
 			const entries: Array<{key: string; patch: RailStatusPatch}> = [];
 			for (const [name, rail] of lookup) {
-				const worktreePath = await getWorktreePath(daos.spaceIdentities, name);
+				const worktreePath = worktreePaths.get(name) ?? null;
 				const state = spaceState.read(name);
 				const {kind} = resolveSpaceAgentKind(name, state, configMemo);
 				const transcript = await findSpaceTranscript({
@@ -3632,14 +3633,11 @@ export default function App({
 	const searchSelectedIndex = search
 		? highlightedIndex(search, filteredDisplaySpaces.length)
 		: 0;
-	const typeSearch = useCallback(
-		(query: string) => {
-			const {current} = searchNow;
-			if (!searchInputDrawn.current) return;
-			if (current && current.query !== query) updateSearch({query, index: 0});
-		},
-		[updateSearch],
-	);
+	const typeSearch = useCallback((query: string) => {
+		setSearch(current =>
+			current && current.query !== query ? {query, index: 0} : current,
+		);
+	}, []);
 
 	// Map selectedIndex (which indexes into `spaces`) to the display list.
 	// When a pending row is inserted before the selected item, shift by 1.
@@ -3710,6 +3708,9 @@ export default function App({
 						dialogOpenRef.current,
 						dialogRequest.current.revision,
 					);
+				},
+				agentReplaced() {
+					setAttachmentRevision(revision => revision + 1);
 				},
 				drag(key, columns) {
 					spaceWidth.current.dragged(
@@ -3782,7 +3783,7 @@ export default function App({
 			NATIVE_CHROME_ROWS +
 				(agentsCollapsed ? COLLAPSED_AGENT_ROWS : agentCount) +
 				(statusShown ? STATUS_ROWS : 0),
-			firstSpaceLines(spaceHeights, linesPerItem),
+			firstSpaceLines(spaceHeights),
 			0,
 		);
 	const chromeRows = nativeBorders
@@ -3817,7 +3818,6 @@ export default function App({
 		paneRows,
 		bannerHeight,
 		agentRows: agentsShown.visibleCount + (nativeBorders ? chromeRows : 0),
-		linesPerItem,
 		frameRows: nativeBorders ? (isMerged ? NATIVE_CHROME_ROWS : 0) : undefined,
 		statusShown,
 	});
@@ -3853,21 +3853,21 @@ export default function App({
 	const selectRow = useCallback(
 		(name: string) => {
 			if (railInputBlocked) return;
-			const {current} = searchNow;
-			if (current) {
+			// A click is not a key, so nothing else commits it before a key that
+			// arrives with it in one write.
+			flushSync(() => {
+				if (!isSearching) {
+					selectSpace(name);
+					return;
+				}
+
 				const index = filteredDisplaySpaces.findIndex(
 					space => space.name === name && !space.isPending,
 				);
-				if (index !== -1) updateSearch({...current, index});
-			} else {
-				// A click is not a key, so nothing else commits it before a key
-				// that arrives with it in one write.
-				flushSync(() => {
-					selectSpace(name);
-				});
-			}
+				if (index !== -1) setSearch(current => current && {...current, index});
+			});
 		},
-		[railInputBlocked, filteredDisplaySpaces, selectSpace, updateSearch],
+		[railInputBlocked, isSearching, filteredDisplaySpaces, selectSpace],
 	);
 
 	const renderRow = (row: RailRow, isSelected: boolean) =>
@@ -3897,7 +3897,7 @@ export default function App({
 		);
 
 	const renderList = () => {
-		if (visibleRows.length === 0) {
+		if (split.spaces.length === 0) {
 			return (
 				<box
 					flexDirection="column"
@@ -3915,7 +3915,11 @@ export default function App({
 		}
 
 		return (
-			<box flexDirection="column">
+			<box
+				flexDirection="column"
+				maxHeight={Math.max(0, listRows)}
+				overflow="hidden"
+			>
 				{visibleRows.map((row, index) =>
 					renderRow(row, index === visibleCursor),
 				)}
@@ -3961,7 +3965,6 @@ export default function App({
 			</box>
 			<box flexDirection="row" flexGrow={1} flexShrink={1} minWidth={1}>
 				<TextInput
-					key={searchSession}
 					value={searchQuery}
 					onChange={typeSearch}
 					placeholder="filter by key or title..."
@@ -4205,8 +4208,16 @@ function sendResultMessage(
 			return `✗ Not sent: ${targetSpace}'s composer has text that would be cleared`;
 		}
 
+		case 'no-composer': {
+			return `✗ Not sent: ${targetSpace} has a dialog open`;
+		}
+
 		case 'unsubmitted': {
 			return `✗ Not submitted: the text is in ${targetSpace}'s composer`;
+		}
+
+		case 'unconfirmed': {
+			return `✗ Not confirmed: the text may be in ${targetSpace}'s composer`;
 		}
 
 		case 'failed': {

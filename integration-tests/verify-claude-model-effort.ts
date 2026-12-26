@@ -12,7 +12,7 @@
  *   4. start-agent-session.sh   — launched for real against a throwaway tmux
  *      socket with a `claude` shim on PATH that records its argv, proving the
  *      flags reach the actual command line
- *   5. open-iterm-agent.sh      — the AppleScript-assembled command line, typed
+ *   5. open-iterm-agent.sh      — the command line its agent pane runs, typed
  *      into a real shell (tmux standing in for iTerm) with a deliberately
  *      hostile model value, proving both quoting layers hold
  *   6. The installed `claude` binary — a live `--model … --effort … --print`
@@ -21,10 +21,9 @@
  * NOT a unit test — run manually with:
  *   bun integration-tests/verify-claude-model-effort.ts
  *
- * Step 6 makes a real (tiny) API call and is skipped with --no-live; step 5 is
- * macOS-only (osascript). Everything else is hermetic: temp dirs, a temp HOME,
- * and per-run tmux sockets. Nothing touches the shared pappardelle_inner socket
- * or a real repo.
+ * Step 6 makes a real (tiny) API call and is skipped with --no-live. Everything
+ * else is hermetic: temp dirs, a temp HOME, and per-run tmux sockets. Nothing
+ * touches the shared pappardelle_inner socket or a real repo.
  */
 
 import {execFileSync} from 'node:child_process';
@@ -321,106 +320,100 @@ async function main(): Promise<number> {
 		'--name VERIFY-3 --continue',
 	);
 
-	// ── Step 5: the iTerm path's AppleScript-assembled command line ────────
-	// open-iterm-agent.sh builds its command inside AppleScript, where the
-	// string crosses two shells. --print-command returns the exact bytes the
-	// AppleScript would type, so we can run them through a real shell (driven
-	// by tmux, standing in for iTerm) and see what `claude` actually receives.
+	// ── Step 5: the terminal launchers' command line ───────────────────────
+	// The string a terminal launcher's pane runs crosses two shells.
+	// --print-command returns its exact bytes, so we can run them through a
+	// real shell (driven by tmux, standing in for iTerm) and see what
+	// `claude` actually receives.
 
-	header('4. open-iterm-agent.sh → AppleScript-assembled command line');
+	header('4. open-iterm-agent.sh → command line');
 
-	if (process.platform !== 'darwin') {
-		pass('skipped (osascript is macOS-only)');
+	// Deliberately hostile: if either quoting layer leaks, this writes the
+	// canary file instead of reaching claude as one literal argument.
+	const canary = path.join(tmpRoot, 'pwned.txt');
+	const hostileModel = `ev"il; echo PWNED > ${canary}`;
+	const argvLog = path.join(tmpRoot, 'argv-iterm.log');
+	fs.writeFileSync(
+		path.join(shimDir, 'claude'),
+		`#!/bin/bash\n{ for a in "$@"; do printf '<%s>' "$a"; done; printf '\\n'; } >> ${JSON.stringify(argvLog)}\nexit 0\n`,
+	);
+	fs.chmodSync(path.join(shimDir, 'claude'), 0o755);
+
+	const innerSocket = `pappa_verify_as_inner_${process.pid}`;
+	const outerSocket = `pappa_verify_as_outer_${process.pid}`;
+	const worktree = path.join(tmpRoot, 'wt-iterm');
+	fs.mkdirSync(worktree, {recursive: true});
+
+	const line = execFileSync(
+		'bash',
+		[
+			path.join(scriptsDir, 'open-iterm-agent.sh'),
+			'--worktree',
+			worktree,
+			'--issue-key',
+			'VERIFY-4',
+			'--repo-name',
+			`pappaverify${process.pid}`,
+			'--agent-session',
+			`agent-pappaverify${process.pid}-VERIFY-4`,
+			'--companion-session',
+			`companion-pappaverify${process.pid}-VERIFY-4`,
+			'--no-prompt',
+			'--agent-launch-flags',
+			// Quoted for the inner shell the way resolve-agent-config.sh
+			// renders a value that isn't a bare token.
+			`--model '${hostileModel.replaceAll("'", String.raw`'\''`)}' --effort medium`,
+			'--companion-command',
+			'',
+			'--print-command',
+		],
+		{
+			encoding: 'utf-8',
+			env: {...process.env, PAPPARDELLE_TMUX_SOCKET: innerSocket},
+		},
+	)
+		.split('\n')[0]!
+		.trim();
+
+	const shimEnv = {
+		...process.env,
+		PATH: `${shimDir}:${process.env['PATH'] ?? ''}`,
+		HOME: shimHome,
+	};
+	// tmux stands in for iTerm, and the line is typed into its shell.
+	execFileSync(
+		'tmux',
+		['-L', outerSocket, 'new-session', '-d', '-s', 'driver', '-c', tmpRoot],
+		{env: shimEnv},
+	);
+	execFileSync(
+		'tmux',
+		['-L', outerSocket, 'send-keys', '-t', 'driver', line, 'Enter'],
+		{
+			env: shimEnv,
+		},
+	);
+	Bun.sleepSync(4000);
+
+	const argv = fs.existsSync(argvLog)
+		? (fs.readFileSync(argvLog, 'utf-8').split('\n')[0] ?? '')
+		: '';
+	check(
+		'hostile model value arrives as one literal argument',
+		argv,
+		`<--model><${hostileModel}><--effort><medium><--name><VERIFY-4><--continue>`,
+	);
+	if (fs.existsSync(canary)) {
+		fail('shell injection succeeded — the quoting leaked');
 	} else {
-		// Deliberately hostile: if either quoting layer leaks, this writes the
-		// canary file instead of reaching claude as one literal argument.
-		const canary = path.join(tmpRoot, 'pwned.txt');
-		const hostileModel = `ev"il; echo PWNED > ${canary}`;
-		const argvLog = path.join(tmpRoot, 'argv-iterm.log');
-		fs.writeFileSync(
-			path.join(shimDir, 'claude'),
-			`#!/bin/bash\n{ for a in "$@"; do printf '<%s>' "$a"; done; printf '\\n'; } >> ${JSON.stringify(argvLog)}\nexit 0\n`,
-		);
-		fs.chmodSync(path.join(shimDir, 'claude'), 0o755);
+		pass('no injection: the value was quoted, never executed');
+	}
 
-		const innerSocket = `pappa_verify_as_inner_${process.pid}`;
-		const outerSocket = `pappa_verify_as_outer_${process.pid}`;
-		const worktree = path.join(tmpRoot, 'wt-iterm');
-		fs.mkdirSync(worktree, {recursive: true});
-
-		const line = execFileSync(
-			'bash',
-			[
-				path.join(scriptsDir, 'open-iterm-agent.sh'),
-				'--worktree',
-				worktree,
-				'--issue-key',
-				'VERIFY-4',
-				'--repo-name',
-				`pappaverify${process.pid}`,
-				'--agent-session',
-				`agent-pappaverify${process.pid}-VERIFY-4`,
-				'--companion-session',
-				`companion-pappaverify${process.pid}-VERIFY-4`,
-				'--prompt',
-				'',
-				'--agent-launch-flags',
-				// Quoted for the inner shell the way resolve-agent-config.sh
-				// renders a value that isn't a bare token.
-				`--model '${hostileModel.replaceAll("'", String.raw`'\''`)}' --effort medium`,
-				'--companion-command',
-				'',
-				'--print-command',
-			],
-			{
-				encoding: 'utf-8',
-				env: {...process.env, PAPPARDELLE_TMUX_SOCKET: innerSocket},
-			},
-		)
-			.split('\n')[0]!
-			.trim();
-
-		const shimEnv = {
-			...process.env,
-			PATH: `${shimDir}:${process.env['PATH'] ?? ''}`,
-			HOME: shimHome,
-		};
-		// tmux stands in for iTerm: the line is *typed* into a real shell,
-		// exactly as `write text` would type it.
-		execFileSync(
-			'tmux',
-			['-L', outerSocket, 'new-session', '-d', '-s', 'driver', '-c', tmpRoot],
-			{env: shimEnv},
-		);
-		execFileSync(
-			'tmux',
-			['-L', outerSocket, 'send-keys', '-t', 'driver', line, 'Enter'],
-			{
-				env: shimEnv,
-			},
-		);
-		Bun.sleepSync(4000);
-
-		const argv = fs.existsSync(argvLog)
-			? (fs.readFileSync(argvLog, 'utf-8').split('\n')[0] ?? '')
-			: '';
-		check(
-			'hostile model value arrives as one literal argument',
-			argv,
-			`<--model><${hostileModel}><--effort><medium><--name><VERIFY-4><--continue>`,
-		);
-		if (fs.existsSync(canary)) {
-			fail('shell injection succeeded — the quoting leaked');
-		} else {
-			pass('no injection: the value was quoted, never executed');
-		}
-
-		for (const socket of [outerSocket, innerSocket]) {
-			try {
-				execFileSync('tmux', ['-L', socket, 'kill-server'], {stdio: 'ignore'});
-			} catch {
-				// Server already gone — nothing to tear down.
-			}
+	for (const socket of [outerSocket, innerSocket]) {
+		try {
+			execFileSync('tmux', ['-L', socket, 'kill-server'], {stdio: 'ignore'});
+		} catch {
+			// Server already gone — nothing to tear down.
 		}
 	}
 

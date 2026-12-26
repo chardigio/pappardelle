@@ -32,6 +32,17 @@ afterAll(async () => {
 // SIGPIPE caught for the whole worker.
 process.on('SIGPIPE', () => {});
 
+// In a terminal Bun gives its workers FORCE_COLOR=1, and a program a test
+// starts would then colour the output the test reads. Bun.spawn without `env`
+// still hands on the environment the worker started with.
+delete process.env['FORCE_COLOR'];
+
+// Thrown here, the warning fails the test that was running, or the file when
+// none was, with the stack of the call that added the listener.
+process.on('warning', warning => {
+	if (warning.name === 'MaxListenersExceededWarning') throw warning;
+});
+
 // A test that asserts nothing passes whatever the code does, as when its only
 // expect sits in a branch that did not run.
 beforeEach(() => {

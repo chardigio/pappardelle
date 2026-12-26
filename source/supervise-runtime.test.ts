@@ -97,7 +97,7 @@ test("a message goes on a Codex space's queue, and is typed to a Codex partner, 
 		NO_TRACKER,
 		await readSettings(process.env),
 	);
-	const {started} = systemProcesses.processes().get(process.pid)!;
+	const {started} = systemProcesses.processes()!.get(process.pid)!;
 	for (const key of ['STA-1', 'bot', 'held'])
 		recordAgentSessions(stateDbPath(state.stateDir), state.repo, key, {
 			codex: {sessionId: `thread-${key}`, pid: process.pid, started},
@@ -491,7 +491,7 @@ test('sanitizedSideEnv strips PAPPARDELLE_*, TMUX*, and REX_* while preserving u
 	});
 });
 
-test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards env/unset/model, and handles errors', async () => {
+test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, forwards env/unset/model, and handles errors', async () => {
 	const now = () => new Date('2026-11-24T08:00:00Z');
 	const baseEnv: NodeJS.ProcessEnv = {
 		HOME: '/home/qa',
@@ -527,7 +527,7 @@ test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards 
 		return result;
 	};
 
-	const gemini = await readAgyQuota('~/bin/agy', {
+	const gemini = await readAgyQuota('/home/qa/bin/agy', {
 		baseEnv,
 		env: {FOO: 'bar'},
 		unset: ['DROP_ME'],
@@ -542,7 +542,7 @@ test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards 
 		env: {HOME: '/home/qa', PATH: '/bin', FOO: 'bar'},
 	});
 
-	const claude = await readAgyQuota('~/bin/agy', {
+	const claude = await readAgyQuota('/home/qa/bin/agy', {
 		baseEnv,
 		model: 'claude-sonnet-4-6',
 		now,
@@ -558,7 +558,9 @@ test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards 
 	});
 
 	result = {kind: 'error'};
-	expect(await readAgyQuota('~/bin/agy', {baseEnv, now, run})).toStrictEqual({
+	expect(
+		await readAgyQuota('/home/qa/bin/agy', {baseEnv, now, run}),
+	).toStrictEqual({
 		kind: 'error',
 	});
 });

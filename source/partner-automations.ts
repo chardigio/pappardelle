@@ -2,6 +2,7 @@
 // `agents.<name>.automations`. What one prints is sent to the partner, so a
 // script holds only its own logic: no target to name and no wake-up call.
 
+import {configError, type ConfigError, type KeyPath} from './config-errors.ts';
 import {errorMessage} from './error-message.ts';
 import {isRecord} from './is-record.ts';
 import {parseDuration} from './schedule.ts';
@@ -127,79 +128,104 @@ function endsBeforeStart(text: string): boolean {
 	return start !== null && end !== null && end <= start;
 }
 
-function ignoreErrors(value: unknown, at: string): string[] {
+function ignoreErrors(value: unknown, at: KeyPath): ConfigError[] {
 	if (value === undefined) return [];
-	if (!Array.isArray(value)) return [`${at}: must be a list`];
+	if (!Array.isArray(value)) return [configError(at, 'must be a list')];
 	return value.flatMap((pattern: unknown, index) => {
-		const entry = `${at}[${index}]`;
+		const entry = [...at, index];
 		if (typeof pattern !== 'string' || pattern === '')
-			return [`${entry}: required non-empty regular expression`];
+			return [configError(entry, 'required non-empty regular expression')];
 		// It compiles, and never matches a line.
 		if (/\p{Cc}/u.test(pattern))
 			return [
-				`${entry}: has a control character, as "\\b" gives in double quotes; use single quotes`,
+				configError(
+					entry,
+					'has a control character, as "\\b" gives in double quotes; use single quotes',
+				),
 			];
 		try {
 			void new RegExp(pattern);
 			return [];
 		} catch (error) {
-			return [`${entry}: ${errorMessage(error)}`];
+			return [configError(entry, errorMessage(error))];
 		}
 	});
 }
 
-/** The errors in a partner's `automations:`, under `prefix` (`agents.x`). */
-export function validateAutomations(value: unknown, prefix: string): string[] {
+/** The errors in a partner's `automations:`, under `prefix`, the partner's path. */
+export function validateAutomations(
+	value: unknown,
+	prefix: KeyPath,
+): ConfigError[] {
 	if (value === undefined) return [];
-	const at = `${prefix}.automations`;
-	if (!Array.isArray(value)) return [`${at}: must be a list`];
-	const errors: string[] = [];
+	const at = [...prefix, 'automations'];
+	if (!Array.isArray(value)) return [configError(at, 'must be a list')];
+	const errors: ConfigError[] = [];
 	const names = new Set<string>();
 	for (const [index, raw] of value.entries()) {
-		const entry = `${at}[${index}]`;
+		const entry = [...at, index];
 		if (!isRecord(raw)) {
-			errors.push(`${entry}: must be an object`);
+			errors.push(configError(entry, 'must be an object'));
 			continue;
 		}
 
 		const {name, run, every, when, ignore} = raw;
 		if (typeof name !== 'string' || !NAME_PATTERN.test(name))
 			errors.push(
-				`${entry}.name: required: lowercase letters, digits, - or _, starting with a letter`,
+				configError(
+					[...entry, 'name'],
+					'required: lowercase letters, digits, - or _, starting with a letter',
+				),
 			);
 		else if (RESERVED_NAMES.has(name))
-			errors.push(`${entry}.name: "${name}" is Pappardelle's own`);
+			errors.push(
+				configError([...entry, 'name'], `"${name}" is Pappardelle's own`),
+			);
 		else if (names.has(name))
-			errors.push(`${entry}.name: "${name}" is used twice`);
+			errors.push(configError([...entry, 'name'], `"${name}" is used twice`));
 		else names.add(name);
 
 		if (typeof run !== 'string' || run.trim() === '')
-			errors.push(`${entry}.run: required non-empty string`);
+			errors.push(configError([...entry, 'run'], 'required non-empty string'));
 
 		if (every !== undefined) {
 			const seconds = typeof every === 'string' ? parseDuration(every) : null;
 			if (seconds === null)
-				errors.push(`${entry}.every: a duration such as 30s, 5m or 1h`);
+				errors.push(
+					configError([...entry, 'every'], 'a duration such as 30s, 5m or 1h'),
+				);
 			else if (seconds < MIN_EVERY_SECONDS || seconds > MAX_EVERY_SECONDS)
 				errors.push(
-					`${entry}.every: between ${MIN_EVERY_SECONDS}s and ${MAX_EVERY_SECONDS / 3600}h`,
+					configError(
+						[...entry, 'every'],
+						`between ${MIN_EVERY_SECONDS}s and ${MAX_EVERY_SECONDS / 3600}h`,
+					),
 				);
 		}
 
 		if (when !== undefined) {
 			if (every === undefined)
 				errors.push(
-					`${entry}.when: only a scheduled automation (one with every:) takes a window`,
+					configError(
+						[...entry, 'when'],
+						'only a scheduled automation (one with every:) takes a window',
+					),
 				);
 			else if (typeof when !== 'string' || !parseWindow(when))
 				errors.push(
 					typeof when === 'string' && endsBeforeStart(when)
-						? `${entry}.when: the hours must end after they start, on the same day`
-						: `${entry}.when: [daily|weekdays|weekends|mon,tue,...] [HH:MM-HH:MM], such as "weekdays 09:00-17:00"`,
+						? configError(
+								[...entry, 'when'],
+								'the hours must end after they start, on the same day',
+							)
+						: configError(
+								[...entry, 'when'],
+								'[daily|weekdays|weekends|mon,tue,...] [HH:MM-HH:MM], such as "weekdays 09:00-17:00"',
+							),
 				);
 		}
 
-		errors.push(...ignoreErrors(ignore, `${entry}.ignore`));
+		errors.push(...ignoreErrors(ignore, [...entry, 'ignore']));
 	}
 
 	return errors;

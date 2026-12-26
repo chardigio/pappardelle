@@ -35,6 +35,14 @@ test('typed text and keys go to the program as they arrived', () => {
 	}
 });
 
+test('a reply whose rest waited while reading was stopped still goes to the renderer', () => {
+	const router = new FrameInputRouter();
+	router.route(encoder.encode(`${ESC}]4;3;rgb:cc`), 0);
+	router.readAgain(5000);
+	const segments = router.route(encoder.encode('cc/5555/6666\u0007'), 5010);
+	expect(segments.map(segment => segment.to)).toStrictEqual(['renderer']);
+});
+
 test('Alt with a character that opens a sequence does not take what follows', () => {
 	for (const keys of [
 		`${ESC}[`,

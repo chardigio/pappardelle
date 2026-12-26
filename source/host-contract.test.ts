@@ -236,7 +236,7 @@ hostContract('tmux', async (): Promise<HostHarness> => {
 				print: () => unreachable('the rail is not rerun'),
 				waitForKey: () => unreachable('the rail is not rerun'),
 			},
-			railPid: () => undefined,
+			railPid: undefined,
 			socket: null,
 			run,
 		},

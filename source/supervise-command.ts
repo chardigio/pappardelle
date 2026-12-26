@@ -44,6 +44,7 @@ import {
 	numberKeys,
 	optionKeys,
 	POLICY_REFUSED_EXIT,
+	textFieldRefusal,
 	type AnswerDecision,
 	type CheckRequest,
 	type HoldPlan,
@@ -91,11 +92,9 @@ import {
 	runAutomations,
 	type AutomationsChildDeps,
 } from './automations-child.ts';
+import type {AutomationRecordsDao} from './automation-records.ts';
 import type {PappardelleConfig} from './config.ts';
 import {
-	automationFailuresPath,
-	automationGroupsPath,
-	automationLastRunsPath,
 	automationLockPath,
 	DEFAULT_REPO_STATE_ROOT,
 	tryPidLock,
@@ -273,6 +272,8 @@ export type SuperviseDeps = {
 	observeConfig: (listener: () => void) => () => void;
 	/** Calls `listener` once, when stdin closes or the process is signalled to stop. */
 	onStop: (listener: () => void) => void;
+	/** The automations child's records, with what an older build's child left in files brought in. */
+	openAutomationRecords: () => Promise<AutomationRecordsDao>;
 	/** The main checkout's root. */
 	mainRoot: () => string;
 	/** What scripts this process starts inherit, before their own variables. */
@@ -1367,6 +1368,25 @@ const isPromptlessBlocked = (report: AgentStateReport): boolean =>
 		report.state === 'auth');
 
 /**
+ * Refuses an option when the cursor went into a text field after the prompt was
+ * read, which `promptShown` leaves out: the field's row keeps its label.
+ */
+async function refuseInTextField(
+	report: AgentStateReport,
+	key: string,
+	entry: ActionEntry,
+	deps: SuperviseDeps,
+	log: (entry: SuperviseEntry) => Promise<void>,
+): Promise<boolean> {
+	const field = report.permission?.textField;
+	if (!field) return false;
+	const {verdict, message} = textFieldRefusal(field, key);
+	await log({...entry, verdict});
+	deps.err(message);
+	return true;
+}
+
+/**
  * Declines a prompt for the chef: presses its No (or Escape), tells the
  * agent to carry on, and records the hold. A retry of a prompt already held
  * reuses its open hold.
@@ -1388,6 +1408,9 @@ async function holdPrompt(
 		);
 		return 1;
 	}
+
+	if (await refuseInTextField(now, key, entry, deps, log))
+		return POLICY_REFUSED_EXIT;
 
 	const {permission} = before;
 	const deny = permission?.options.find(option => option.kind === 'deny');
@@ -1761,9 +1784,7 @@ function automationDeps(deps: SuperviseDeps): AutomationsChildDeps {
 				);
 			},
 		},
-		lastRunsFile: automationLastRunsPath(DEFAULT_REPO_STATE_ROOT, repo),
-		failuresFile: automationFailuresPath(DEFAULT_REPO_STATE_ROOT, repo),
-		groupsFile: automationGroupsPath(DEFAULT_REPO_STATE_ROOT, repo),
+		openRecords: deps.openAutomationRecords,
 		emit: event => deps.out(encodeAutomationEvent(event)),
 		sleep: deps.sleep,
 		waitForChange: deps.waitForStatusChange,
@@ -2109,6 +2130,9 @@ async function answerSpace(
 			return 1;
 		}
 
+		if (await refuseInTextField(judged, key, entry, deps, log))
+			return POLICY_REFUSED_EXIT;
+
 		allowed = verdict.reason ?? '';
 		entry.verdict = allowed ? `allowed: ${allowed}` : 'allowed';
 	} else {
@@ -2121,6 +2145,12 @@ async function answerSpace(
 			);
 			return 1;
 		}
+
+		if (
+			command.options[0] !== undefined &&
+			(await refuseInTextField(current, key, entry, deps, log))
+		)
+			return POLICY_REFUSED_EXIT;
 
 		// promptShown excludes `selected`, so recheck the cursor on plan
 		// approvals in case it moved onto the feedback row before pressing.
@@ -2907,8 +2937,16 @@ function messageProblem(
 					return `Not sent: another send to ${key} is still running. ${retry}`;
 				}
 
+				case 'no-composer': {
+					return `Not sent: ${key}'s input box isn't on screen, so a person may have a dialog such as /model open. Leave it to them: carry on, and retry once in a few minutes`;
+				}
+
 				case 'unsubmitted': {
 					return `Not submitted: the message is in ${key}'s input box but two Enters did not send it. Check \`pappardelle screen ${key}\` before sending again`;
+				}
+
+				case 'unconfirmed': {
+					return `Not confirmed: the message was pasted into ${key}, but not seen to go through, so it may still be in its input box. Check \`pappardelle screen ${key}\` before sending again`;
 				}
 
 				case 'failed':

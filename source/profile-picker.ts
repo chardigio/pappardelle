@@ -480,13 +480,21 @@ export function handleFilterablePickerKey(
 	return {state};
 }
 
-/** Bracketed paste arrives as one event rather than keys; only an open filter takes it. */
+/**
+ * Bracketed paste arrives as one event rather than keys. Only an open filter
+ * takes it, and a leading `/` opens the filter as typing it would.
+ */
 export function pasteIntoFilterablePicker(
 	state: FilterablePickerState,
 	text: string,
 ): FilterablePickerState {
-	if (state.query === null) return state;
 	const line = text.replaceAll(/[\r\n\t]+/g, ' ').trim();
+	if (state.query === null) {
+		return line.startsWith('/')
+			? {query: line.slice(1), index: 0, indexBeforeQuery: state.index}
+			: state;
+	}
+
 	return line ? {...state, query: state.query + line, index: 0} : state;
 }
 
