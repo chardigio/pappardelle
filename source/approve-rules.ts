@@ -507,11 +507,13 @@ export function below(target: string, directory: string): string | null {
  * there would let the agent rewrite its own permissions.
  */
 export function isAgentConfig(relative: string): boolean {
-	// macOS file systems ignore case: .Claude is .claude.
+	// macOS file systems ignore case: .Claude is .claude. What a variable adds
+	// to a name may be nothing: settings.json$X.
 	const [first, second] = path.posix
 		.normalize(relative)
 		.toLowerCase()
-		.split('/');
+		.split('/')
+		.map(part => part.replace(/[$`{}].*$/s, ''));
 	// A stale lock left by a crashed git is the agent's to clear.
 	if (/^\.git\/(?:[\w.-]+\/)*[\w.-]+\.lock$/.test(relative)) return false;
 	if (first === '.git' || first === '.codex' || first === '.mcp.json')

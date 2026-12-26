@@ -44,6 +44,7 @@ import {
 	type ApprovalVerdict,
 } from './approve-rules.ts';
 import {runsSubscript} from './shell-parser.ts';
+import {unescaped, unquoted} from './shell-quote.ts';
 import {
 	invocationsOf,
 	scriptsIn,
@@ -223,6 +224,17 @@ async function checkScript(
 	if (subscript)
 		return hold(`${subscript.source} has a subscript that runs a command`);
 
+	const arrays = [
+		...reading.words.map(({source}) => source),
+		...reading.invocations.flatMap(({assigns}) =>
+			assigns.map(({name, value}) => `${name}=${value.source}`),
+		),
+	];
+	for (const source of new Set(arrays)) {
+		const verdict = await checkArray(source, policy, links, {whole, depth});
+		if (verdict.kind === 'hold') return verdict;
+	}
+
 	const checked = new Set<string>();
 	for (const invocation of reading.invocations) {
 		// A loop runs the same command in the same state more than once.
@@ -237,6 +249,31 @@ async function checkScript(
 	}
 
 	return approve;
+}
+
+/** Judges an array as a command, since strace "${a[@]}" runs it as one. */
+async function checkArray(
+	source: string,
+	policy: ApprovalPolicy,
+	links: WrittenLinks,
+	{whole, depth}: {whole: string; depth: number},
+): Promise<ApprovalVerdict> {
+	const [, name, elements] = /^([A-Za-z_]\w*)\+?=\((.*)\)$/s.exec(source) ?? [];
+	// {git,push} is a git push.
+	const names = namesIn(elements?.replaceAll(/[{},]/g, ' ') ?? '');
+	if (!elements || !names.some(each => runsWhenNamed(each))) return approve;
+	// One that nothing else names, or could name, runs nothing.
+	const command = unquoted(whole);
+	const mentions = command.match(new RegExp(`\\b${name}\\b`, 'g')) ?? [];
+	if (mentions.length === 1 && !/\$\{[!(]/.test(command)) return approve;
+	// Its line breaks end nothing, and a comment would hide what follows them.
+	if (elements.includes('#'))
+		return hold(`${source}, an array that can't be read`);
+	return checkScript(elements.replaceAll('\n', ' '), policy, links, {
+		cwd: null,
+		whole,
+		depth: depth + 1,
+	});
 }
 
 class Check {
@@ -283,6 +320,17 @@ class Check {
 		const verdict = await at.scripts(wraps.filter(script => script !== null));
 		if (verdict.kind === 'hold') return verdict;
 		const program = words.slice(start);
+		// They join their words into a script: watch ls ';' rm x.
+		if (
+			program.length > 0 &&
+			wrappers.some(word => /^(?:parallel|watch)$/.test(programName(word)))
+		) {
+			const verdict = await at.scripts([
+				program.map(({spelled}) => spelled).join(' '),
+			]);
+			if (verdict.kind === 'hold') return verdict;
+		}
+
 		return at.program(
 			wrappers.some(word => READS_INPUT.has(programName(word)))
 				? [...withInput(program, placeholder(wrappers)), FROM_INPUT]
@@ -309,7 +357,7 @@ class Check {
 		const stopped = hardStop(spelled);
 		if (stopped) return hold(stopped);
 		// r{m,} and /bin/r[m] run rm.
-		if (first.several && /[{*?]|\[./.test(name))
+		if (first.several && /[{*?]|\[./.test(first.spelled.replace('${…}/', '')))
 			return hold("the program it runs can't be read");
 		// watch 'cd /x; rm y' runs its argument as a script.
 		if (/\s/.test(first.spelled.trim()))
@@ -320,7 +368,15 @@ class Check {
 		if (runsItsInput(name, args, this.invocation.fed))
 			return hold(`${name} runs a script from its input`);
 		const [sourced] = ['source', '.'].includes(name) ? args : [];
-		if (sourced?.fromCommand || STDIN.test(sourced?.spelled ?? ''))
+		if (
+			sourced &&
+			(sourced.fromCommand ||
+				(!sourced.values && (this.invocation.fed || this.invocation.reads)) ||
+				(sourced.values ?? [sourced.spelled]).some(
+					// -- and -p dir come before the file.
+					value => value.startsWith('-') || STDIN.test(path.normalize(value)),
+				))
+		)
 			return hold(`${name} runs a script made by another command`);
 
 		const own = await this.ownRules(name, words, chain);
@@ -394,6 +450,18 @@ class Check {
 		return this.anywhere.scripts(gitScripts(spelled, rest));
 	}
 
+	/** Whether a program is a file an agent could have put there: ./bd. */
+	private isLocal(program: string): boolean {
+		const {worktree, roots} = this.policy;
+		return (
+			program.includes('/') &&
+			(!program.startsWith('/') ||
+				[...(worktree ? [`${worktree}/`] : []), ...roots].some(root =>
+					program.startsWith(root),
+				))
+		);
+	}
+
 	private async scripts(scripts: readonly string[]): Promise<ApprovalVerdict> {
 		for (const script of scripts) {
 			const verdict = await checkScript(script, this.policy, this.links, {
@@ -423,32 +491,39 @@ class Check {
 				: this.scripts(scripts);
 		}
 
-		if (takesText(name, spelled)) return approve;
+		if (takesText(name, spelled) && !this.isLocal(spelled[0]!)) return approve;
 		// tmux -c, uv --directory: programs that run another can move it first.
 		const {anywhere} = this;
 		// qenv NAME tmux … was checked as that tmux.
 		const from = name === 'qenv' && spelled[2] === 'tmux' ? 3 : 1;
-		for (const [index, word] of words.entries()) {
-			if (index < from) continue;
-			const isScript = /\s/.test(word.spelled.trim());
-			const named = programName(word.spelled);
+		const texts = words.flatMap((word, index) =>
+			(index < from ? [] : mayRead(word)).map(text => ({
+				index,
+				text,
+				rest: [
+					{...word, spelled: text, values: [text]},
+					...words.slice(index + 1),
+				],
+			})),
+		);
+		for (const {index, text, rest} of texts) {
+			const isScript = /\s/.test(text.trim());
+			const named = programName(text);
 			if (isScript) {
 				const code =
 					TAKES_CODE.test(name) ||
 					(RUNS_INPUT.test(name) && !name.endsWith('sh'));
-				const names = code
-					? [named]
-					: word.spelled.split(/[\s;&|()`]+/).map(each => programName(each));
+				const names = code ? [named] : namesIn(text);
 				const runs = names.some(each => runsWhenNamed(each));
 				if (!runs && !names.some(each => makesLinks(each) && !WORDS.has(each)))
 					continue;
-				const verdict = await anywhere.scripts([word.spelled]);
+				const verdict = await anywhere.scripts([text]);
 				if (verdict.kind === 'approve') continue;
 				if (runs) return verdict;
 				// Text such as "won't mv files", or a script that can't be read.
 				this.links.addIn(null);
 			} else if (runsWhenNamed(named)) {
-				const verdict = await anywhere.program(words.slice(index), chain + 1);
+				const verdict = await anywhere.program(rest, chain + 1);
 				// That read the words after it too, unless they are its text.
 				if (verdict.kind === 'hold' || !TAKES_TEXT.has(named)) return verdict;
 			} else if (
@@ -456,7 +531,7 @@ class Check {
 				!WORDS.has(named) &&
 				index < words.length - 1
 			) {
-				await this.links.add(words.slice(index), null);
+				await this.links.add(rest, null);
 			}
 		}
 
@@ -971,6 +1046,25 @@ const HOME_CONFIG =
 /** The same for a path from a directory that isn't known. */
 const namesAgentConfig = (relative: string): boolean =>
 	mayBeAgentConfig(relative) || /^settings[\w.*-]*\.json$/.test(relative);
+
+const namesIn = (script: string): string[] =>
+	script.split(/[\s;&|()`]+/).map(each => programName(each));
+
+/** What a word may be: $'…' and ${X:-…} are only known as written. */
+const mayRead = ({
+	source,
+	spelled,
+	values,
+	fromCommand,
+}: ExpandedWord): readonly string[] =>
+	values ??
+	(/\$'|\$\{\w+:?[-=+]/.test(source) && !fromCommand
+		? [
+				unescaped(source)
+					.replaceAll(/\$\{\w+:?[-=+]([^}]*)\}/g, '$1')
+					.replaceAll(/^"|"$/g, ''),
+			]
+		: [spelled]);
 
 /** Whether a program is worth checking wherever an argument names it. */
 const runsWhenNamed = (name: string) =>
