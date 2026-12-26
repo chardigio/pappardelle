@@ -53,6 +53,7 @@ import {
 	untilSeen,
 } from './program-status-harness.ts';
 import {execFileSync, spawnSync} from 'node:child_process';
+import {processesNaming} from '../test/helpers/processes.ts';
 import {
 	agentStartPolicy,
 	companionStartPolicy,
@@ -238,10 +239,7 @@ try {
 		split: 'down',
 		command: `while true; do sleep 1; done # ${marker}`,
 	});
-	const loops = () =>
-		execFileSync('ps', ['-eo', 'args='], {encoding: 'utf8'})
-			.split('\n')
-			.filter(line => line.includes(marker) && !line.includes('ps -eo')).length;
+	const loops = () => processesNaming(marker).length;
 	await untilSeen(loops, count => count > 0, 'the loop runs');
 
 	// `restart --hard` ends the server; the records outlive it.
@@ -467,11 +465,7 @@ try {
 		'the restored agent reports again',
 		20_000,
 	);
-	const watchMonitors = () =>
-		execFileSync('ps', ['-eo', 'pid=,args='], {encoding: 'utf8'})
-			.split('\n')
-			.filter(line => line.includes(' watch ') && line.includes(harness.root))
-			.map(line => Number(line.trim().split(' ')[0]));
+	const watchMonitors = () => processesNaming(' watch ', harness.root);
 	const [monitor] = watchMonitors();
 	assert.ok(monitor, "the agent pane's monitor runs");
 	process.kill(monitor, 'SIGTERM');

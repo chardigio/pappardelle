@@ -1,8 +1,11 @@
 import {Buffer} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
-import {closeSync, createReadStream, writeSync} from 'node:fs';
+import {closeSync, createReadStream, openSync, writeSync} from 'node:fs';
+import {open} from 'node:fs/promises';
+import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until, untilValue} from '../test/helpers/wait.ts';
 import {
 	exitStatus,
@@ -164,6 +167,45 @@ test('a program that exits leaves none of its output behind, however slowly it i
 	}
 });
 
+/**
+ * Keeps every thread that reads files busy until the function it returns is
+ * called, as a loaded machine does to a read that gets no turn.
+ */
+function blockFileThreads(): () => Promise<void> {
+	const fifo = path.join(tempDir('pty-fifo-'), 'fifo');
+	spawnSync('mkfifo', [fifo]);
+	// Opening a fifo to read waits for something to open it to write.
+	const opens = Array.from(
+		{length: 2 * navigator.hardwareConcurrency},
+		async () => open(fifo, 'r'),
+	);
+	return async () => {
+		const writer = openSync(fifo, 'r+');
+		for (const reader of await Promise.all(opens)) await reader.close();
+		closeSync(writer);
+	};
+}
+
+// The second byte ends the read that was waiting when the threads were blocked,
+// and the pty has room for the rest, so the program exits with it unread.
+test('output still in the pty when a program exits is read, however late the reads get their turn', async () => {
+	for (const leftRunning of ['', 'sleep 30 & ']) {
+		let read = 0;
+		await using program = start(
+			`${leftRunning}printf 1; sleep 0.3; printf 2; sleep 0.2; head -c 12000 /dev/zero; exit 3`,
+			bytes => {
+				read += bytes.length;
+			},
+		);
+		const readAtExit = program.exited.then(() => read);
+		await until(() => read > 0);
+		const unblock = blockFileThreads();
+		await delay(1000);
+		await unblock();
+		expect(await readAtExit).toBe(12_002);
+	}
+});
+
 test('something left running in the background does not hold up the exit', async () => {
 	for (const background of [
 		'while :; do echo tick; sleep 0.02; done',
@@ -261,6 +303,26 @@ test('a program that exits with input it never read keeps nothing running', () =
 		const program = new PtyProcess(['/bin/sh', '-c', 'stty raw -echo; echo raw; sleep 0.5; exit 7'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, () => raw.resolve());
 		await raw.promise;
 		for (let paste = 0; paste < 3; paste++) void program.write('x'.repeat(200_000));
+		const status = await program.exited;
+		await program.close();
+		process.exitCode = status;
+	`;
+	const {status} = spawnSync(process.execPath, ['-e', script], {
+		timeout: 10_000,
+		killSignal: 'SIGKILL',
+	});
+	expect(status).toBe(7);
+});
+
+test('a program that exits with its output stopped by Ctrl-S keeps nothing running', () => {
+	const script = `
+		import {loadPty, PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		await loadPty();
+		const ready = Promise.withResolvers();
+		const program = new PtyProcess(['/bin/sh', '-c', 'stty -echo; echo ready; read _; exit 7'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, () => ready.resolve());
+		await ready.promise;
+		await program.write('\\x13');
+		await program.write('\\n');
 		const status = await program.exited;
 		await program.close();
 		process.exitCode = status;

@@ -363,7 +363,8 @@ function heldClient() {
 	};
 }
 
-function heldPublisher() {
+/** A publisher that is closing, its last snapshot sent and not yet settled. */
+async function heldPublisher() {
 	const socketPath = testSocketPath();
 	const clock = manualTimers();
 	const held = heldClient();
@@ -383,12 +384,12 @@ function heldPublisher() {
 	const closing = publisher.close().then(() => {
 		over = true;
 	});
+	await until(() => held.settles.length === 1, {what: 'the last send'});
 	return {clock, held, closing, over: () => over};
 }
 
 test('a monitor that is stopping waits for its last snapshot to be written', async () => {
-	const h = heldPublisher();
-	await delay(20);
+	const h = await heldPublisher();
 	expect(h.over()).toBe(false);
 	expect(h.held.closed()).toBe(false);
 
@@ -402,8 +403,7 @@ test('a monitor that is stopping waits for its last snapshot to be written', asy
 // The monitor of a pane that is gone has nothing else to do, and a daemon
 // that is stopped never takes the line.
 test('a monitor that is stopping gives up on a daemon that does not take its last snapshot', async () => {
-	const h = heldPublisher();
-	await delay(20);
+	const h = await heldPublisher();
 	expect(h.over()).toBe(false);
 	expect(h.clock.delays()).toStrictEqual([LAST_SEND_WAIT_MS]);
 

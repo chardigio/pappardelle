@@ -1,8 +1,9 @@
-import {execFile, execFileSync} from 'node:child_process';
+import {execFile} from 'node:child_process';
 import path from 'node:path';
 import {describe, expect, test} from 'bun:test';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {startIsolatedRex} from '../test/helpers/isolated-rex.ts';
+import {processLines} from '../test/helpers/processes.ts';
 import {TEST_REAL_REX} from '../test/helpers/test-run-env.ts';
 import {stubRex} from '../test/helpers/stub-rex.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -262,10 +263,7 @@ test('with no REX_SERVER and no rail that recorded one, a verb refuses rather th
 
 /** The command lines of `pid` and every process below it. */
 function processTree(pid: number): string[] {
-	const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,args='], {
-		encoding: 'utf8',
-	})
-		.split('\n')
+	const rows = processLines('pid', 'ppid', 'args')
 		.map(line => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line))
 		.filter(match => match !== null)
 		.map(([, child, parent, args]) => ({
