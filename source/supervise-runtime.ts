@@ -254,6 +254,7 @@ async function approvalPolicy(
 	const tmuxTmpdir = process.env['TMUX_TMPDIR'];
 	return {
 		worktree,
+		mainRoot,
 		roots: tempRoots(),
 		// The desktop's and ssh-agent's sockets live in /tmp too.
 		reserved: unique([

@@ -71,6 +71,7 @@ const space = (key: string): Caller => ({kind: 'space', key});
 const worktree = '/home/u/.worktrees/repo/STA-1';
 const policy: ApprovalPolicy = {
 	worktree,
+	mainRoot: '/home/u/repo',
 	roots: ['/tmp/'],
 	reserved: ['/tmp/tmux-'],
 	shared: ['/tmp/claude-1000'],
@@ -324,6 +325,21 @@ test('a command of several lines is checked as Claude will run it', async () => 
 	expect(h.classified).toStrictEqual([
 		'SP=/tmp/q-sasrepro2/scratch\nrm -rf "$SP/old"\necho done',
 	]);
+});
+
+test('a target the pane split across lines is read as the one word it may be', async () => {
+	for (const command of [
+		'rm -rf /tmp/q-a/.\n ./../home/u/x',
+		'D=/tmp/q-a/.\n ./../home/u; rm -rf "$D"',
+	]) {
+		const h = await harness([permission(command)]);
+		expect(await h.run('answer', 'STA-1', '--option', '1'), command).toBe(0);
+		expect(h.pressed, command).toStrictEqual([['3']]);
+	}
+
+	const h = await harness([permission('rm -rf /tmp/q-a/lo\n ng/x')]);
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(h.holds.load('h1')?.reason ?? null).toMatch(/can't be placed/);
 });
 
 test('a hard stop is held: declined, the agent told to carry on, and the hold stored', async () => {
@@ -1141,6 +1157,36 @@ test('a Codex command wrapped onto two lines is read as one, so its delete is pl
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['Escape']]);
 	expect(h.classified).toStrictEqual([]);
+});
+
+test('an everyday command is approved however its lines are drawn', async () => {
+	const lines = (...drawn: string[]) =>
+		fixture('codex-permission-command').replace(
+			/ {2}\$ .*\n/,
+			`  $ ${drawn.join('\n    ')}\n`,
+		);
+	const recorded = agentWithPrompt({
+		...codexDelete(),
+		action: {
+			kind: 'command',
+			command: 'for f in one.ts two.ts; do wc -l "$f" | sort; done',
+			cwd: worktree,
+			joined: null,
+		},
+	} as PendingPrompt);
+	const wrapped = await harness(
+		[lines('for f in one.ts two.ts;', 'do wc -l "$f"', '| sort; done')],
+		{prompts: recorded.prompts},
+	);
+	expect(await wrapped.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(recorded.replies).toStrictEqual([{kind: 'approval', grant: 'once'}]);
+
+	// With no record, the lines a loop needs are still its own.
+	const loop = await harness([
+		lines('for f in a b; do', '  echo "$f"', 'done'),
+	]);
+	expect(await loop.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(loop.pressed).toStrictEqual([['y']]);
 });
 
 test('a digit Claude takes as a move of its selection is followed by Enter', async () => {
@@ -2258,6 +2304,18 @@ test('plan-approval prompt relays Yes options without classifier, hook wait, or 
 	expect(formatChange(watched.changes[0]!)).toContain(
 		'  Plan approval: ~/.claude/plans/logical-growing-sutton.md\n',
 	);
+});
+
+test('no report repeats a command as it was drawn', async () => {
+	for (const args of [
+		['state', 'STA-1', '--json'],
+		['watch', '--until', 'blocked', '--json', '--', 'STA-1'],
+	]) {
+		const h = await harness([fixture('codex-permission-command')]);
+		expect(await h.run(...args)).toBe(0);
+		expect(h.out[0]!).toContain('"command"');
+		expect(h.out[0]!).not.toContain('"drawn"');
+	}
 });
 
 test('no option is chosen while the cursor is in a note on the prompt, where the number would be typed', async () => {

@@ -6,360 +6,53 @@
 // only costs the chef a look.
 
 import path from 'node:path';
+import {
+	approve,
+	approvedPlace,
+	ASSIGNMENT,
+	below,
+	DELETES,
+	entersLink,
+	GIT_ELSEWHERE,
+	gitSubcommand,
+	globsThroughLinks,
+	hardStop,
+	hold,
+	invocationStart,
+	isAgentConfig,
+	isIsolatedSocket,
+	KILL,
+	mayClimb,
+	movesBranch,
+	placeOf,
+	programName,
+	pushToMain,
+	QKILL,
+	resolveReal,
+	RUNS_INPUT,
+	SHARED_GIT,
+	shellScriptAt,
+	TMUX,
+	TMUX_RUNS,
+	TYPES_INTO,
+	type ApprovalPolicy,
+	type ApprovalVerdict,
+} from './approve-rules.ts';
+import {checkTree} from './approve-tree.ts';
+import {bare} from './shell-quote.ts';
+import {expandBraces, PLAIN_BARE} from './shell-walk.ts';
 
-export type ApprovalVerdict =
-	| {kind: 'approve'; reason?: string}
-	| {kind: 'hold'; reason: string};
+export {
+	placeOf,
+	type ApprovalPolicy,
+	type ApprovalVerdict,
+} from './approve-rules.ts';
 
-export type ApprovalPolicy = {
-	/** The space's worktree. Null for the main checkout, which every space shares. */
-	worktree: string | null;
-	/** Temp directories: anything strictly below one is inside the space. */
-	roots: readonly string[];
-	/**
-	 * Path prefixes under a temp root that belong to the user, not a space:
-	 * tmux's socket directories. Nothing at or under one is inside the space.
-	 */
-	reserved: readonly string[];
-	/**
-	 * Directories under a temp root whose subdirectories are each an agent's
-	 * own, such as the parent of every agent's scratchpad.
-	 */
-	shared: readonly string[];
-	/**
-	 * The name of this space's own subdirectory of each shared directory:
-	 * Claude names a scratchpad after the checkout it started in.
-	 */
-	scratchpad: string;
-	/** origin's default branch, which pushes never reach without the chef. */
-	defaultBranch: string | null;
-	realpath: (target: string) => Promise<string>;
-};
-
-const approve: ApprovalVerdict = {kind: 'approve'};
-const hold = (reason: string): ApprovalVerdict => ({kind: 'hold', reason});
-
-// tmux takes any unique prefix of a command name: send-k, kill-ses.
-const KILL =
-	/\b(?:kill-(?:se|p|w)[\w-]*|kill[pw]|respawn-?(?:pane|p|window|w)|unlink-?w[\w-]*)\b/;
-const TYPES_INTO =
-	/^(?:send-?k[\w-]*|send|paste-?b[\w-]*|run(?:-shell)?|if(?:-shell)?)$/;
-const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 // Quoted and bare pieces next to each other are one shell word: "$S"/{a,b}.
 const WORD = /(?:"[^"]*"|'[^']*'|[^\s"'])+/g;
 
 function unquote(word: string): string {
 	return word.replace(/^(["'])(.*)\1$/, '$2');
-}
-
-/** A word as the shell reads it for a name: r''m and \\rm are rm. */
-function bare(word: string): string {
-	return word.replaceAll(/["'\\]/g, '');
-}
-
-// Deploys, cloud and production access, and publishing: what an agent may
-// never do without the chef, whatever the model check would say. Each entry
-// is the program and, when only some of its subcommands reach out, those.
-const HARD_STOPS: Array<{
-	programs: readonly string[];
-	subcommands?: RegExp;
-	why: string;
-}> = [
-	{
-		programs: [
-			'dokku',
-			'doctl',
-			'aws',
-			'aws-vault',
-			'gcloud',
-			'gsutil',
-			'az',
-			'kubectl',
-			'helm',
-			'heroku',
-			'vercel',
-		],
-		why: 'deploys or reaches a cloud account',
-	},
-	{
-		programs: ['terraform', 'tofu'],
-		subcommands: /^(?:apply|destroy|import)$/,
-		why: 'changes real infrastructure',
-	},
-	{
-		programs: ['pulumi'],
-		subcommands: /^(?:up|destroy)$/,
-		why: 'changes real infrastructure',
-	},
-	{
-		programs: ['wrangler'],
-		subcommands: /^(?:deploy|publish|secret)$/,
-		why: 'deploys',
-	},
-	{
-		programs: ['fly', 'flyctl'],
-		subcommands: /^(?:deploy|secrets)$/,
-		why: 'deploys',
-	},
-	{programs: ['netlify'], subcommands: /^(?:deploy|env:set)$/, why: 'deploys'},
-	{
-		programs: ['npm', 'pnpm', 'yarn', 'bun', 'cargo'],
-		subcommands: /^publish$/,
-		why: 'publishes a package',
-	},
-	{programs: ['gem'], subcommands: /^push$/, why: 'publishes a package'},
-	{programs: ['twine'], subcommands: /^upload$/, why: 'publishes a package'},
-	{
-		programs: ['docker', 'podman', 'buildah'],
-		subcommands: /^(?:push|--push)$/,
-		why: 'publishes an image',
-	},
-	{programs: ['skopeo'], subcommands: /^copy$/, why: 'publishes an image'},
-	{
-		programs: ['sudo', 'sudoedit', 'doas', 'pkexec', 'su', 'run0'],
-		why: 'runs as root',
-	},
-];
-
-// Words that run the command after them, as far as a hard stop goes, and
-// the options of each that take a value.
-const RUNS_NEXT = new Map<string, readonly string[]>([
-	['!', []],
-	['{', []],
-	['if', []],
-	['then', []],
-	['else', []],
-	['elif', []],
-	['do', []],
-	['while', []],
-	['until', []],
-	['time', []],
-	['nohup', []],
-	['command', []],
-	['builtin', []],
-	['eval', []],
-	['setsid', []],
-	['busybox', []],
-	['npx', ['-p', '--package']],
-	['bunx', ['-p', '--package']],
-	// env -S's value is the command itself, so it isn't skipped.
-	['env', ['-u', '--unset', '-C', '--chdir']],
-	['nice', ['-n', '--adjustment']],
-	['exec', ['-a']],
-	['ionice', ['-c', '-n', '-p', '--class', '--classdata']],
-	['stdbuf', ['-i', '-o', '-e']],
-	['timeout', ['-s', '-k', '--signal', '--kill-after']],
-	['xargs', ['-I', '-n', '-P', '-d', '-E', '-L', '-s', '-a']],
-	['watch', ['-n', '-d', '--interval']],
-	['systemd-run', ['-p', '--property', '-u', '--unit', '-E', '--setenv']],
-	['unshare', []],
-	['parallel', ['-j', '--jobs']],
-	['script', ['-O', '--output']],
-]);
-// Wrappers whose first word after the options is theirs, not the command:
-// a priority, a CPU mask, a lock file, a coprocess name.
-const TAKES_ONE = new Map<string, readonly string[]>([
-	['chrt', ['-p']],
-	['taskset', ['-p', '-c']],
-	['flock', ['-w', '-E', '--timeout', '--conflict-exit-code']],
-	['coproc', []],
-]);
-const RUNS_PACKAGE = /^(?:dlx|exec|x)$/;
-const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
-
-/** The index past the options at `index`, and the values of `values`. */
-function pastOptions(
-	words: string[],
-	index: number,
-	values: readonly string[],
-): number {
-	let at = index;
-	while (bare(words[at] ?? '').startsWith('-'))
-		at += values.includes(bare(words[at]!)) ? 2 : 1;
-	return at;
-}
-
-/** Where the program a segment runs starts, past wrappers and env prefixes. */
-function invocationStart(words: string[]): number {
-	let index = 0;
-	let wrapper: string | undefined;
-	for (;;) {
-		const word = bare(words[index] ?? '');
-		if (ASSIGNMENT.test(word)) {
-			index++;
-		} else if (wrapper !== undefined && word.startsWith('-')) {
-			index += RUNS_NEXT.get(wrapper)!.includes(word) ? 2 : 1;
-		} else if (RUNS_NEXT.has(programName(word))) {
-			wrapper = programName(word);
-			index++;
-			// timeout's first word is how long, not the command.
-			if (wrapper === 'timeout') {
-				index = pastOptions(words, index, RUNS_NEXT.get(wrapper)!) + 1;
-			}
-		} else if (TAKES_ONE.has(programName(word))) {
-			const values = TAKES_ONE.get(programName(word))!;
-			// coproc NAME { …; } takes a name only before a compound command.
-			const next = pastOptions(words, index + 1, values);
-			index = word === 'coproc' && words[next + 1] !== '{' ? next : next + 1;
-			wrapper = undefined;
-		} else if (
-			PACKAGE_MANAGERS.has(word) &&
-			RUNS_PACKAGE.test(bare(words[index + 1] ?? ''))
-		) {
-			wrapper = 'npx';
-			index += 2;
-		} else {
-			break;
-		}
-	}
-
-	return index;
-}
-
-function programName(word: string): string {
-	// npx wrangler@3 deploy, /usr/bin/doctl, eval "doctl apps list"
-	const first = bare(word).trim().split(/\s+/)[0] ?? '';
-	return path.posix.basename(first).replace(/(?<=.)@.*$/, '');
-}
-
-function hardStop(args: string[]): string | null {
-	const [first, ...rest] = args;
-	if (!first) return null;
-	const program = programName(first);
-	// x=doctl; $x, or doctl${IFS}account: the program isn't known until it runs.
-	if (/[$`]/.test(program)) return "the program it runs can't be read";
-	// eval "doctl apps list" runs the words inside the quotes.
-	const inner = bare(first).trim().split(/\s+/);
-	// npm pub""lish is npm publish.
-	const words = [...inner.slice(1), ...rest.map(word => bare(word))];
-	for (const {programs, subcommands, why} of HARD_STOPS) {
-		if (!programs.includes(program)) continue;
-		if (!subcommands) return `${program} ${why}`;
-		const subcommand = words.find(word => subcommands.test(word));
-		if (subcommand) return `${program} ${subcommand} ${why}`;
-	}
-
-	if (program === 'wrangler' && words.includes('--remote'))
-		return 'wrangler --remote reaches a production database';
-	if (
-		['ssh', 'scp', 'rsync'].includes(program) &&
-		words.some(word => word.includes('dokku'))
-	)
-		return `${program} to a dokku host deploys`;
-	if (
-		program === 'gh' &&
-		words[0] === 'release' &&
-		['create', 'upload', 'edit', 'delete'].includes(words[1] ?? '')
-	)
-		return `gh release ${words[1]} changes a release`;
-	const subcommand = words.find(word => !word.startsWith('-')) ?? '';
-	if (
-		program === 'pappardelle' &&
-		(['holds', 'answer'].includes(subcommand) ||
-			(subcommand === 'send' &&
-				words.some(word => word === '--keys' || word.startsWith('--keys='))))
-	)
-		return `pappardelle ${subcommand} answers for agents, which only the chef or a space's supervisor does`;
-	// yarn wrangler deploy, pnpm npm publish: a package manager runs the
-	// program named after it.
-	if (PACKAGE_MANAGERS.has(program)) {
-		const runs = words.findIndex(word =>
-			HARD_STOPS.some(stop => stop.programs.includes(programName(word))),
-		);
-		if (runs !== -1) return hardStop(words.slice(runs));
-	}
-
-	return null;
-}
-
-const GIT_OPTION_WITH_VALUE = new Set(['-C', '-c']);
-
-const RUNS_INPUT =
-	/^(?:(?:ba|da|k|z|fi)?sh|python[\d.]*|node|bun|deno|perl|ruby|php|osascript)$/;
-
-/** The words from git's subcommand on, past git's own options. */
-function gitSubcommand(args: string[]): string[] {
-	let index = 1;
-	while (args[index]?.startsWith('-'))
-		index += GIT_OPTION_WITH_VALUE.has(args[index]!) ? 2 : 1;
-	return args.slice(index);
-}
-
-// Every space shares the repository's stash and worktree list.
-const SHARED_GIT: Record<string, ReadonlySet<string>> = {
-	stash: new Set(['clear', 'drop', 'pop']),
-	worktree: new Set(['remove', 'prune']),
-};
-
-/** Why a git push needs the chef, or null when it reaches only the space's own branches. */
-function pushToMain(
-	args: string[],
-	policy: ApprovalPolicy,
-	cwd: string | null,
-): string | null {
-	if (programName(args[0] ?? '') !== 'git') return null;
-	let index = 1;
-	let elsewhere = false;
-	let at = cwd;
-	while (args[index]?.startsWith('-')) {
-		if (/^(?:--git-dir|--work-tree)/.test(args[index]!)) elsewhere = true;
-		// git -C <dir> runs there; the worktree or a directory in it is fine.
-		if (args[index] === '-C') {
-			const dir = bare(args[index + 1] ?? '');
-			at =
-				/[$`*?{]/.test(dir) || (at === null && !dir.startsWith('/'))
-					? null
-					: path.posix.resolve(at ?? '/', dir);
-		}
-		// -c push.default=upstream or remote.origin.push=HEAD:main decide
-		// where a bare push goes.
-		if (
-			args[index] === '-c' &&
-			/^(?:push\.|remote\..*\.push)/.test(args[index + 1] ?? '')
-		)
-			return 'a push whose destination is set on the command line';
-		index += GIT_OPTION_WITH_VALUE.has(args[index]!) ? 2 : 1;
-	}
-
-	if (
-		args[index] === 'config' &&
-		args
-			.slice(index)
-			.some(word => /^(?:push\.|remote\..*\.push|branch\..*\.merge)/.test(word))
-	)
-		return 'a change to where pushes go';
-	if (args[index] !== 'push') return null;
-	if (policy.worktree === null)
-		return "a push from the main checkout, whose branch isn't a space's";
-	// A push from another checkout, whose branch may be main.
-	if (
-		elsewhere ||
-		at === null ||
-		(at !== policy.worktree && below(at, policy.worktree) === null)
-	)
-		return "a push from outside the space's worktree";
-	const pushArgs = args.slice(index + 1);
-	if (pushArgs.some(word => word === '--all' || word === '--mirror'))
-		return 'a push of every branch';
-	const positionals = pushArgs.filter(word => !word.startsWith('-'));
-	const protectedBranches = new Set(
-		['main', 'master', policy.defaultBranch].filter(Boolean),
-	);
-	// The repository is the first positional unless --repo=<name> gave it.
-	const repoGiven = pushArgs.some(word => word.startsWith('--repo='));
-	for (const word of positionals.slice(repoGiven ? 0 : 1)) {
-		const refspec = bare(word);
-		// B=main; git push origin $B, or {HEAD:x,HEAD:main}
-		if (/[$`{}*]/.test(refspec))
-			return `a push to ${refspec}, which can't be read`;
-		// : and +: push every branch that has the same name on the remote.
-		if (/^\+?:$/.test(refspec)) return 'a push of every matching branch';
-		const destination = refspec.replace(/^\+/, '').split(':').at(-1)!;
-		const branch = destination.replace(/^(?:refs\/)?heads\//, '');
-		if (protectedBranches.has(branch)) return `a push to ${branch}`;
-	}
-
-	return null;
 }
 
 /**
@@ -628,134 +321,6 @@ async function spaceVariables(
 	return inside;
 }
 
-// Brace expansion builds `..` out of pieces such as {..,} or {.,.}{.,}, and
-// a glob that names the leading dot, such as .? or .*, can match `..`.
-function mayClimb(target: string): boolean {
-	return (
-		/[{}]/.test(target) ||
-		target
-			.split('/')
-			.some(
-				part => part === '..' || (part.startsWith('.') && /[*?]/.test(part)),
-			)
-	);
-}
-
-/**
- * `target` with every symlink in it resolved, as far as it exists. The last
- * component is left as written unless `followLast`: rm of a symlink removes
- * the link, not what it points at.
- */
-async function resolveReal(
-	target: string,
-	policy: ApprovalPolicy,
-	followLast = true,
-): Promise<string> {
-	const tail: string[] = [];
-	let current = path.posix.normalize(target).replace(/(?<=.)\/+$/, '');
-	if (!followLast && current !== '/') {
-		tail.unshift(path.posix.basename(current));
-		current = path.posix.dirname(current);
-	}
-
-	for (;;) {
-		try {
-			return path.posix.join(await policy.realpath(current), ...tail);
-		} catch {
-			if (current === '/') return path.posix.join('/', ...tail);
-			tail.unshift(path.posix.basename(current));
-			current = path.posix.dirname(current);
-		}
-	}
-}
-
-function below(target: string, directory: string): string | null {
-	const base = directory.replace(/\/+$/, '');
-	return target.startsWith(`${base}/`) ? target.slice(base.length + 1) : null;
-}
-
-/**
- * Files that decide what the space's agent may do, or that hold its git
- * metadata. idow copies settings.local.json into every worktree, so an edit
- * there would let the agent rewrite its own permissions.
- */
-export function isAgentConfig(relative: string): boolean {
-	// macOS file systems ignore case: .Claude is .claude.
-	const [first, second] = path.posix
-		.normalize(relative)
-		.toLowerCase()
-		.split('/');
-	// A stale lock left by a crashed git is the agent's to clear.
-	if (/^\.git\/(?:[\w.-]+\/)*[\w.-]+\.lock$/.test(relative)) return false;
-	if (first === '.git' || first === '.codex' || first === '.mcp.json')
-		return true;
-	return (
-		first === '.claude' &&
-		(second === undefined || /^settings.*\.json$|[*?[]/.test(second))
-	);
-}
-
-async function approvedPlace(
-	target: string,
-	policy: ApprovalPolicy,
-): Promise<boolean> {
-	const verdict = await placeOf(target, policy);
-	return verdict.kind === 'approve';
-}
-
-/**
- * Whether an absolute path is inside the space, or why not. A glob in its
- * last component is matched as a name, which holds for a glob that could
- * reach anything under a temp directory. Reading agent configuration is
- * fine; only writing it changes what agents may do.
- */
-export async function placeOf(
-	target: string,
-	policy: ApprovalPolicy,
-	{
-		followLast = true,
-		reading = false,
-	}: {followLast?: boolean; reading?: boolean} = {},
-): Promise<ApprovalVerdict> {
-	if (!target.startsWith('/')) return hold(`${target} is not an absolute path`);
-	if (mayClimb(target)) return hold(`${target} may climb out of its directory`);
-	const real = await resolveReal(target, policy, followLast);
-	if (policy.worktree) {
-		const relative = below(real, await resolveReal(policy.worktree, policy));
-		if (relative !== null) {
-			return isAgentConfig(relative) && !reading
-				? hold(`${target} is agent configuration`)
-				: approve;
-		}
-	}
-
-	for (const root of policy.roots) {
-		const relative = below(real, await resolveReal(root, policy));
-		if (relative === null) continue;
-		for (const prefix of policy.reserved)
-			if (real.startsWith(await resolveReal(prefix, policy)))
-				return hold(`${target} holds the user's sockets`);
-		for (const shared of policy.shared) {
-			const realShared = await resolveReal(shared, policy);
-			if (real === realShared)
-				return hold(`${target} holds every space's scratch`);
-			const within = below(real, realShared);
-			if (within === null) continue;
-			const owner = within.split('/')[0]!;
-			// /tmp/claude-1000/* reaches every space's scratchpad at once.
-			if (/[*?[]/.test(owner))
-				return hold(`${target} globs every space's scratch`);
-			if (owner !== policy.scratchpad)
-				return hold(`${target} is another agent's scratch`);
-		}
-		if (/[*?[]/.test(relative.split('/')[0]!))
-			return hold(`${target} globs a whole temp directory`);
-		return approve;
-	}
-
-	return hold(`${target} is outside the space`);
-}
-
 // QA isolates tmux on a socket under /tmp/q-*, or through the qtmux and qenv
 // wrappers; anything else reaches the user's sessions. The socket is placed
 // on its real path, since a link under /tmp/q-* can lead to the user's own
@@ -785,25 +350,9 @@ async function isolatedTmux(
 	// tmux takes the last -S it is given.
 	const socket = args.slice(0, Math.max(action, 0)).lastIndexOf('-S');
 	const socketPath = unquote(args[socket + 1] ?? '');
-	if (socket === -1 || !socketPath.startsWith('/') || mayClimb(socketPath))
-		return false;
-	const real = await resolveReal(socketPath, policy);
-	for (const root of policy.roots) {
-		const relative = below(real, await resolveReal(root, policy));
-		if (
-			relative !== null &&
-			relative.startsWith('q-') &&
-			relative.includes('/')
-		)
-			return true;
-	}
-
-	return false;
+	return socket !== -1 && isIsolatedSocket(socketPath, policy);
 }
 
-// Characters a bare word may hold and still be read here. Anything else
-// (expansions, [ ] classes, ~, zsh glob operators) needs a person.
-const PLAIN_BARE = /^[\w./@%+=:,*?{}-]*$/;
 const LEADING_VARIABLE = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/;
 const MAX_EXPANSIONS = 256;
 
@@ -813,23 +362,6 @@ const MAX_EXPANSIONS = 256;
  * anything else that expands.
  */
 type Target = {variable: string | undefined; paths: string[]};
-
-// Only flat lists such as {a,b,}. A range like {1..3} or a nested list is
-// left for a person.
-function expandBraces(text: string): string[] | null {
-	const open = text.indexOf('{');
-	const close = text.indexOf('}');
-	if (open === -1) return close === -1 ? [text] : null;
-	if (close < open) return null;
-	const options = text.slice(open + 1, close).split(',');
-	if (options.length < 2 || options.some(option => option.includes('{')))
-		return null;
-	const rest = expandBraces(text.slice(close + 1));
-	if (!rest) return null;
-	return options.flatMap(option =>
-		rest.map(tail => text.slice(0, open) + option + tail),
-	);
-}
 
 function readTarget(word: string): Target | null {
 	let variable: string | undefined;
@@ -850,7 +382,10 @@ function readTarget(word: string): Target | null {
 		let expanded: string[] | null;
 		if (quote === "'") expanded = [text];
 		else if (quote === '"') expanded = /[$`\\]/.test(text) ? null : [text];
-		else expanded = PLAIN_BARE.test(text) ? expandBraces(text) : null;
+		else
+			expanded = PLAIN_BARE.test(text)
+				? expandBraces(text, MAX_EXPANSIONS)
+				: null;
 		if (!expanded) return null;
 		paths = paths.flatMap(path => expanded.map(more => path + more));
 		if (paths.length > MAX_EXPANSIONS) return null;
@@ -907,14 +442,8 @@ async function checkTargets(
 			return hold(
 				`${what} of ${unquote(word)}, which can't be placed inside the space`,
 			);
-		// rm -rf link/ and find link/. -delete reach what the link points at.
-		const followLast = /\/\.?$/.test(unquote(word));
-		// */x and */ can pass through a link the glob matches.
-		const parts = unquote(word).replace(/\/+$/, '').split('/');
-		if (
-			parts.slice(0, -1).some(part => /[*?[]/.test(part)) ||
-			(followLast && /[*?[]/.test(parts.at(-1) ?? ''))
-		)
+		const followLast = entersLink(unquote(word));
+		if (globsThroughLinks(unquote(word)))
 			return hold(
 				`${what} of ${unquote(word)}, a glob that can pass through a link`,
 			);
@@ -926,18 +455,6 @@ async function checkTargets(
 
 	return approve;
 }
-
-const DELETES = new Set([
-	'rm',
-	'rmdir',
-	'unlink',
-	'shred',
-	'rimraf',
-	'trash',
-	'trash-put',
-	'srm',
-	'wipe',
-]);
 
 function deleteTargets(args: string[]): string[] {
 	const targets: string[] = [];
@@ -1081,6 +598,25 @@ export async function checkApproval(
 	policy: ApprovalPolicy,
 	{startDir = policy.worktree}: {startDir?: string | null} = {},
 ): Promise<ApprovalVerdict> {
+	// Both must pass. The tree can only add holds, so what the text rules hold
+	// is held whatever the parser makes of it.
+	const verdict = await checkText(command, policy, startDir);
+	return verdict.kind === 'hold'
+		? verdict
+		: checkTree(command, policy, {
+				cwd: startDir === null ? null : [startDir],
+			});
+}
+
+/**
+ * The rules over the command's text, split into segments. Alone, for a command
+ * as a screen wraps it, whose line breaks the parser would take for its own.
+ */
+export async function checkText(
+	command: string,
+	policy: ApprovalPolicy,
+	startDir: string | null,
+): Promise<ApprovalVerdict> {
 	// An empty box or a layout the screen parser doesn't know reads as no
 	// command, and the model check has nothing to judge either.
 	if (command.trim() === '') return hold('no command to read');
@@ -1095,10 +631,12 @@ export async function checkApproval(
 		// A case pattern's ) reads as the end of the $(…).
 		if (/\bcase\b/.test(inner))
 			return hold('a case inside $(…) hides where the command ends');
-		const verdict = await checkApproval(inner, policy, {
+		const verdict = await checkText(
+			inner,
+			policy,
 			// Where a cd has taken the shell by then isn't followed here.
-			startDir: CHANGES_DIRECTORY.test(text) ? null : startDir,
-		});
+			CHANGES_DIRECTORY.test(text) ? null : startDir,
+		);
 		if (verdict.kind === 'hold') return verdict;
 	}
 
@@ -1132,24 +670,14 @@ export async function checkApproval(
 		const prefixed = new Set<string>();
 		while (words[0] && ASSIGNMENT.test(words[0]))
 			prefixed.add(words.shift()!.split('=')[0]!);
-		if (words[0] === 'qkill')
-			return hold(
-				"qkill kills every tmux server its glob finds, which can be the user's through a link",
-			);
+		if (words[0] === 'qkill') return hold(QKILL);
 		const kill = KILL.exec(segment);
 		if (kill && !(await isolatedTmux(words, word => KILL.test(word), policy)))
 			return hold(`${kill[0]} outside an isolated socket`);
-		const tmux = ['tmux', 'qtmux', 'qenv'].includes(words[0] ?? '');
+		const tmux = TMUX.has(words[0] ?? '');
 		// These run a shell command, or a config file of commands, which can
 		// reach the user's server whatever socket they start on.
-		if (
-			tmux &&
-			words.some(word =>
-				/^(?:run(?:-shell)?|if(?:-shell)?|display-?p\w*|popup|source(?:-file)?|pipe-?p\w*|confirm(?:-before)?)$/.test(
-					word,
-				),
-			)
-		)
+		if (tmux && words.some(word => TMUX_RUNS.test(word)))
 			return hold('a tmux command that runs a shell command');
 		if (
 			tmux &&
@@ -1187,21 +715,8 @@ export async function checkApproval(
 		)
 			return hold(`${program} runs a script from its input`);
 		// bash -c 'cmd' runs a command written as one word.
-		const script = /^(?:ba|da|k|z)?sh$/.test(program)
-			? args.findIndex((word, index) => index > 0 && /^-\w*c\w*$/.test(word))
-			: -1;
-		if (script !== -1) {
-			// -o pipefail, +O extglob and -co pipefail take a value.
-			const takesValue = (word: string) => /^[-+][a-zA-Z]*[oO]/.test(word);
-			let skip = takesValue(args[script]!) ? 1 : 0;
-			let at = script + 1;
-			for (; at < args.length; at++) {
-				const word = args[at]!;
-				if (skip > 0) skip--;
-				else if (/^[-+]/.test(word)) skip += takesValue(word) ? 1 : 0;
-				else break;
-			}
-
+		const at = shellScriptAt(args);
+		if (at !== null) {
 			const body = args[at];
 			// bash -c "$(curl …)" runs whatever the download says; in single
 			// quotes the $(…) is the inner shell's, checked below.
@@ -1210,7 +725,7 @@ export async function checkApproval(
 				(!raw[at]!.startsWith("'") && /\$\(|`|<\(/.test(body))
 			)
 				return hold(`${program} -c runs a script made by another command`);
-			const inner = await checkApproval(body, policy, {startDir: cwd});
+			const inner = await checkText(body, policy, cwd);
 			if (inner.kind === 'hold') return inner;
 		}
 
@@ -1227,22 +742,13 @@ export async function checkApproval(
 			.map(word => /^(?:-S|--split-string=)(.+)$/.exec(bare(word))?.[1])
 			.find(Boolean);
 		if (bare(words[0] ?? '') === 'env' && split) {
-			const inner = await checkApproval(split, policy, {startDir: cwd});
+			const inner = await checkText(split, policy, cwd);
 			if (inner.kind === 'hold') return inner;
 		}
 
-		if (
-			program === 'git' &&
-			args.includes('push') &&
-			/\bGIT_(?:DIR|WORK_TREE)=/.test(text)
-		)
+		if (program === 'git' && args.includes('push') && GIT_ELSEWHERE.test(text))
 			return hold("a push from another repository's git directory");
-		if (
-			program === 'gh' &&
-			(args.some(word => word.includes('/git/refs/heads/')) ||
-				(args[1] === 'repo' && args[2] === 'sync'))
-		)
-			return hold('it moves a branch on GitHub directly');
+		if (movesBranch(args)) return hold('it moves a branch on GitHub directly');
 
 		const scope: Scope = {
 			inside: await spaceVariables(text, before, policy),

@@ -30,7 +30,7 @@
 				]
 			},
 			{
-				"matcher": "mcp__plugin_pappardelle_pappardelle__(agent_profiles_list|config_check|companion_.*|space_(get|send|message|screen|state|question_tabs|wait|watch|answer|relay|queue|schedule|schedules|unschedule|holds|open|station_chef|reparent|promote|close)|tui_(panes|focus_log))",
+				"matcher": "^mcp__plugin_pappardelle_pappardelle__(companion_run|companion_type|companion_press_keys|companion_read|companion_resize|companion_close|companion_list|companion_width|space_get|space_send|space_message|space_screen|space_state|space_question_tabs|space_wait|space_watch|space_answer|space_relay|space_holds|space_queue|space_schedule|space_schedules|space_unschedule|space_open|space_station_chef|space_reparent|space_promote|agent_profiles_list|config_check|space_close|tui_panes|tui_focus_log)$",
 				"hooks": [
 					{
 						"type": "command",

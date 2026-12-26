@@ -56,7 +56,7 @@ export type WatchedOption = Pick<
  */
 export type WatchedPermission = Omit<
 	PermissionPrompt,
-	'options' | 'choose' | 'subagentBanner'
+	'options' | 'choose' | 'subagentBanner' | 'drawn' | 'width'
 > & {options: WatchedOption[]};
 
 export type WatchedQuestion = Pick<
