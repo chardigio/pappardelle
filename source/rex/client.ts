@@ -204,15 +204,16 @@ async function runRex(
 // the Rex server so sequential RPCs cost ~0.1ms instead of ~32ms per spawn.
 // Requests are length-prefixed (`<byte-len>\n<json>`) because `io.lines()` in
 // Rex's embedded Lua caps single lines at 4 KB (too small for PATH or pastes).
+// Rex refuses session calls on a connection that takes no events, and queues
+// each event in the memory of the script, which here never reads them. The
+// `session` scope leaves out the blocks' titles and statuses, which come all
+// day. `session.attach` would bring them back. It would also make the worker
+// own each block it opens, and Rex holds back the app's size for a block that
+// another client owns. Reading the queue with `rex.wait` joins a session and
+// widens the scope again. What stays queued is layout changes and clients that
+// join or leave, 0.6 to 0.8 KB each.
 const LUA_RPC_WORKER = [
-	'local attached = {}',
-	'pcall(rex.call, "session.attach_all", {})',
-	'local function attach(sid)',
-	'  if sid and not attached[sid] then',
-	'    local ok, _, err = pcall(rex.call, "session.attach", {session_id = sid})',
-	'    if ok and err == nil then attached[sid] = true end',
-	'  end',
-	'end',
+	'assert(rex.call("session.attach_all", {event_scope = "session"}))',
 	'while true do',
 	'  local header = io.read("*l")',
 	'  if not header then break end',
@@ -224,24 +225,11 @@ const LUA_RPC_WORKER = [
 	'    if ok_dec and type(req) == "table" then',
 	'      local args = req.args',
 	'      if type(args) ~= "table" then args = {} end',
-	'      local sid = req.session_id',
-	'      if sid then',
-	'        args.session_id = sid',
-	'        attach(sid)',
-	'      end',
+	'      if req.session_id then args.session_id = req.session_id end',
 	'      local ok, res, err = pcall(rex.call, req.method, args)',
 	'      if not ok then',
 	'        err = tostring(res)',
 	'        res = nil',
-	'      end',
-	'      if err ~= nil and sid and tostring(err):find("not attached", 1, true) then',
-	'        attached[sid] = nil',
-	'        attach(sid)',
-	'        ok, res, err = pcall(rex.call, req.method, args)',
-	'        if not ok then',
-	'          err = tostring(res)',
-	'          res = nil',
-	'        end',
 	'      end',
 	'      if err ~= nil then',
 	'        io.write(rex.json.encode({id = req.id, ok = false, error = tostring(err)}), "\\n")',
