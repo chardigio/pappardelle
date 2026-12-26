@@ -243,6 +243,7 @@ export async function terminalCore(
 		restart,
 		drop,
 		report,
+		subscriberCount: fake.subscriberCount,
 		core: connection(socket),
 	};
 }

@@ -92,6 +92,41 @@ export async function firstChange(
 	});
 }
 
+/**
+ * Waits on one `watch`, which the first wait starts and `close` ends. A change
+ * reported between two waits ends the next one at once.
+ */
+export function changeWaits(watch: (listener: () => void) => () => void): {
+	wait(ms: number): Promise<void>;
+	close(): void;
+} {
+	let stop: (() => void) | undefined;
+	let changed = false;
+	let wake: (() => void) | undefined;
+	return {
+		async wait(ms) {
+			stop ??= watch(() => {
+				changed = true;
+				wake?.();
+			});
+			if (!changed) {
+				await firstChange(listener => {
+					wake = listener;
+					return () => {
+						wake = undefined;
+					};
+				}, ms);
+			}
+
+			changed = false;
+		},
+		close() {
+			stop?.();
+			stop = undefined;
+		},
+	};
+}
+
 export class StatusClient {
 	private hooks = new Map<string, ClaudeSessionState>();
 	private snapshots = new SnapshotIndex();

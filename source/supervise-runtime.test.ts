@@ -468,6 +468,51 @@ test("a wait under herdr wakes on the agent's own report, not the next screen po
 	await waiting;
 	expect(ended - started).toBeLessThan(1500);
 	expect(out.join('\n')).toContain('STA-1: permission');
+	await until(() => fake.subscriberCount() === 0, {
+		what: 'the ended command to close its watch',
+	});
+});
+
+test('the waits of a command share one watch, which keeps a change made between two of them', async () => {
+	const state = await testState();
+	const fake = await terminalCore();
+	setTestEnv('HC_SOCKET', fake.socket);
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'herdr',
+		state.daos,
+		fixedConfig(),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	teardown(deps.stopStatusWatch);
+	await deps.runtime.ensureAgent(
+		{repo: deps.repo(), key: 'STA-1'},
+		{
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {
+					command: 'codex',
+					reportExit: false,
+					cwd: tempDir('waits-'),
+					env: {},
+				},
+			}),
+		},
+	);
+
+	for (let wait = 0; wait < 3; wait++) await deps.waitForStatusChange(50);
+	expect(fake.methods.filter(name => name === 'events.subscribe')).toHaveLength(
+		1,
+	);
+
+	fake.report(fake.terminals[0]!.address, {state: 'working', app: 'codex'});
+	await delay(50);
+	const started = performance.now();
+	await deps.waitForStatusChange(3000);
+	expect(performance.now() - started).toBeLessThan(1500);
 });
 
 test('sanitizedSideEnv strips PAPPARDELLE_*, TMUX*, and REX_* while preserving unrelated env', () => {

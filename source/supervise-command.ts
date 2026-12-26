@@ -201,8 +201,13 @@ export type SuperviseDeps = {
 	railTools: RailTools | null;
 	now: () => Date;
 	sleep: (ms: number) => Promise<void>;
-	/** Resolves early when a reported status changes, else after `ms`. */
+	/**
+	 * Resolves early when a reported status changed since the last wait, else
+	 * after `ms`. The first wait starts a watch that `stopStatusWatch` ends.
+	 */
 	waitForStatusChange: (ms: number) => Promise<void>;
+	/** Called as the command ends: an open watch keeps the process running. */
+	stopStatusWatch: () => void;
 	/** `force` types over a draft in the agent's input box. */
 	send: (
 		key: string,
@@ -2872,6 +2877,8 @@ export async function runSuperviseCommand(
 	} catch (error) {
 		deps.err((error as Error).message);
 		return error instanceof SuperviseUsageError ? 2 : 1;
+	} finally {
+		deps.stopStatusWatch();
 	}
 }
 
