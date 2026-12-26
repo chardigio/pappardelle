@@ -8,6 +8,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import type {SpacePrLink} from './space-state.ts';
 import {createStateDaos} from './state-daos.ts';
 import {closeStateDb, openStateDb} from './state-db.ts';
+import {importAutomationRecords} from './state-import.ts';
 import {prepareStateDb, type StatePlace} from './state-prepare.ts';
 
 const PREPARE_SCRIPT = path.join(import.meta.dir, 'state-prepare.ts');
@@ -478,4 +479,101 @@ test('an import that cannot take the write lock fails the open instead of servin
 	});
 	const stores = await daos(stateDir, 'repo');
 	expect(() => stores.registry.openSpaces()).toThrow();
+});
+
+/** What the automations child of an older build kept in files. */
+function writeAutomationFiles(stateDir: string, lastRun: number): string[] {
+	const at = (file: string) => path.join('repos', 'repo', file);
+	return [
+		write(stateDir, at('automations.json'), {
+			'reviewer/poll': lastRun,
+			'reviewer/odd': 'soon',
+		}),
+		write(stateDir, at('automation-failures.json'), {
+			'reviewer/poll': 'exit 2: glab: 401',
+		}),
+		write(stateDir, at('automation-groups.json'), {
+			71: {key: 'reviewer/inbox', started: 'Mon'},
+			72: {key: 'reviewer/feed'},
+		}),
+	];
+}
+
+test("an older build's automation records stay in their files until the automations child asks, also once the rest was imported", async () => {
+	const stateDir = fileHome();
+	const dbPath = path.join(stateDir, 'state.db');
+	const files = writeAutomationFiles(stateDir, 5);
+	const present = () => files.filter(file => fs.existsSync(file));
+	// Any process opens the database, while the older child may still write.
+	const {automationRecords: records} = await daos(stateDir, 'repo');
+	expect(present()).toEqual(files);
+	expect([...records.lastRuns.read()]).toEqual([]);
+
+	await importAutomationRecords(openStateDb(dbPath), stateDir, 'repo');
+	expect(present()).toEqual([]);
+	expect([...records.lastRuns.read()]).toEqual([['reviewer/poll', 5]]);
+	expect([...records.failures.read()]).toEqual([
+		['reviewer/poll', 'exit 2: glab: 401'],
+	]);
+	expect([...records.scriptGroups.read()]).toEqual([
+		[71, {key: 'reviewer/inbox', started: 'Mon'}],
+	]);
+});
+
+test('automation files left again, by a crash or an older build, win over the rows, but drop no script group', async () => {
+	const stateDir = fileHome();
+	const dbPath = path.join(stateDir, 'state.db');
+	const {automationRecords: records} = await daos(stateDir, 'repo');
+	await records.lastRuns.save(
+		new Map([
+			['reviewer/poll', 5],
+			['reviewer/gone', 5],
+		]),
+	);
+	await records.failures.save(new Map([['reviewer/fixed', 'exit 1']]));
+	await records.scriptGroups.save(
+		new Map([[70, {key: 'reviewer/inbox', started: 'Sun'}]]),
+	);
+	for (let times = 0; times < 2; times++) {
+		writeAutomationFiles(stateDir, 9);
+		await importAutomationRecords(openStateDb(dbPath), stateDir, 'repo');
+		expect([...records.lastRuns.read()]).toEqual([['reviewer/poll', 9]]);
+		expect([...records.failures.read().keys()]).toEqual(['reviewer/poll']);
+		expect([...records.scriptGroups.read().keys()]).toEqual([70, 71]);
+	}
+
+	// With no files, the rows are what the last child of this build stored.
+	await importAutomationRecords(openStateDb(dbPath), stateDir, 'repo');
+	expect([...records.lastRuns.read()]).toEqual([['reviewer/poll', 9]]);
+});
+
+test('an automation file that is not one is kept, and the others are imported', async () => {
+	const stateDir = fileHome();
+	const [lastRuns, failures, groups] = writeAutomationFiles(stateDir, 5);
+	fs.writeFileSync(failures!, '[]');
+	const {automationRecords: records} = await daos(stateDir, 'repo');
+	await importAutomationRecords(
+		openStateDb(path.join(stateDir, 'state.db')),
+		stateDir,
+		'repo',
+	);
+	expect(
+		[lastRuns!, failures!, groups!].map(file => fs.existsSync(file)),
+	).toEqual([false, true, false]);
+	expect(records.failures.read().size).toBe(0);
+	expect(records.scriptGroups.read().size).toBe(1);
+});
+
+test('a database moved away from the state directory leaves its automation files', async () => {
+	const stateDir = fileHome();
+	const elsewhere = fileHome();
+	const files = writeAutomationFiles(stateDir, 5);
+	const {automationRecords: records} = await daos(elsewhere, 'repo');
+	await importAutomationRecords(
+		openStateDb(path.join(elsewhere, 'state.db')),
+		stateDir,
+		'repo',
+	);
+	expect(files.every(file => fs.existsSync(file))).toBe(true);
+	expect(records.lastRuns.read().size).toBe(0);
 });

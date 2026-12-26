@@ -155,6 +155,9 @@ async function endAgentSessions() {
 const topBorder = (lines: string[], title: string) =>
 	lines.findIndex(line => line.startsWith(`╭─ ${title}`));
 
+const startsWithRows = (rows: string[]) => (lines: string[]) =>
+	rows.every((row, index) => lines[index]?.includes(row));
+
 try {
 	execFileSync('git', ['init', '--quiet', harness.root]);
 	process.chdir(harness.root);
@@ -380,7 +383,7 @@ try {
 		clearRecentErrors();
 		await expectFrame(
 			`a ${height}-row native-border rail draws ${rows.join(', ')}`,
-			lines => rows.every((row, index) => lines[index]?.includes(row)),
+			startsWithRows(rows),
 		);
 	};
 	const [title, agents, main, partner, rail] = [
@@ -414,10 +417,15 @@ try {
 	const message = 'Config reloaded';
 	await expectFrame(
 		"a message takes the agents divider's row in a 7-row native-border rail",
-		lines =>
-			[title, message, main, partner, rail, 'In Progress', 'fixture-3'].every(
-				(row, index) => lines[index]?.includes(row),
-			),
+		startsWithRows([
+			title,
+			message,
+			main,
+			partner,
+			rail,
+			'In Progress',
+			'fixture-3',
+		]),
 	);
 
 	// Eight rows hold the group header or the status row beside a space, not
@@ -505,8 +513,11 @@ try {
 	);
 
 	// Partner edits apply to the running rail, with no remount.
-	const withAgents = (agents: string) =>
-		`version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n${agents}`;
+	const withAgents = (
+		agents: string,
+		{layout = 'single_line', primary = 'key'} = {},
+	) =>
+		`version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\n  layout: ${layout}\n  primary: ${primary}\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n${agents}`;
 	const ops = '  ops:\n    description: Keeps the deploys moving\n';
 	const qa = '  qa:\n    description: Tries the builds\n';
 	writeFileSync(
@@ -564,6 +575,74 @@ try {
 	await expectFrame('the watch takes the partner out again', lines =>
 		lines.every(line => !/ qa\b/.test(line)),
 	);
+
+	// With every open space under a partner, a message shows beside every child
+	// row an idle rail does.
+	const leadRowsWith = async (primary: 'key' | 'title') => {
+		writeFileSync(
+			path.join(harness.root, '.pappardelle.yml'),
+			withAgents(ops, {layout: 'two_line', primary}),
+		);
+		await services!.config.refresh();
+	};
+
+	const blank = `│${' '.repeat(38)}│`;
+	const [first, second, third] = [
+		'3 Rail fixture 3',
+		'2 Rail fixture 2',
+		'1 Rail fixture 1',
+	];
+	for (const {children, height, nativeBorders, idle, busy} of [
+		{
+			children: 3,
+			height: 10,
+			nativeBorders: true,
+			idle: [title, agents, main, 'ops +3', first, second, third, rail],
+			busy: [
+				title,
+				message,
+				agents,
+				main,
+				'ops +3',
+				first,
+				second,
+				third,
+				rail,
+			],
+		},
+		{
+			children: 1,
+			height: 7,
+			nativeBorders: true,
+			idle: [title, agents, main, 'ops +1', rail],
+			busy: [title, message, agents, main, 'ops +1', rail],
+		},
+		{
+			children: 3,
+			height: 10,
+			nativeBorders: false,
+			idle: [title, blank, main, 'ops +3', first, second, '╰', '╭─ rail'],
+			busy: [title, message, main, 'ops +3', first, second, '╰', '╭─ rail'],
+		},
+	]) {
+		const at = `a ${height}-row ${nativeBorders ? 'native-border' : 'framed'} rail with only ${children} of a partner's children`;
+		await seed(children);
+		for (let n = 1; n <= children; n++)
+			await daos.spaceParents.record({
+				key: `fixture-${n}`,
+				parent: 'ops',
+				kind: 'partner',
+			});
+		await leadRowsWith('key');
+		await mount({width: 40, height, nativeBorders});
+		clearRecentErrors();
+		await expectFrame(`${at}, idle`, startsWithRows(idle));
+		await leadRowsWith('title');
+		await expectFrame(`${at}, with a message`, startsWithRows(busy));
+	}
+
+	writeFileSync(path.join(harness.root, '.pappardelle.yml'), withAgents(ops));
+	await services!.config.refresh();
 
 	// A station taller than half the rows the boxes share scrolls inside the
 	// workspace box, so the rail box keeps its rows.

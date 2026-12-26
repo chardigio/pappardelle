@@ -16,6 +16,7 @@ import {
 	railWindow,
 	spaceCountLabel,
 	optionalRowFits,
+	STATUS_ROWS,
 	agentWindow,
 	agentCountLabel,
 } from './list-view-sizing.ts';
@@ -714,7 +715,6 @@ test('the stacked rail gives its status row to the list when the row has nothing
 		paneRows: 6,
 		bannerHeight: 0,
 		agentRows: 0,
-		linesPerItem: 1 as const,
 	};
 	const idle = railWindow({...layout, statusShown: false});
 	expect(idle.statusFits).toBe(false);
@@ -785,7 +785,6 @@ for (const linesPerItem of [1, 2] as const) {
 					paneRows,
 					bannerHeight: 0,
 					agentRows: 1,
-					linesPerItem,
 				});
 				expect(statusFits, at).toBe(paneRows >= keeps);
 				const shown = rows.slice(scrollOffset, scrollOffset + visibleCount);
@@ -821,7 +820,6 @@ for (const [linesPerItem, listRows, first, visible] of [
 			paneRows: 4 + 1 + listRows,
 			bannerHeight: 0,
 			agentRows: 1,
-			linesPerItem,
 		});
 		expect(window.listRows).toBe(listRows);
 		expect(window.scrollOffset).toBe(first);
@@ -838,7 +836,6 @@ test('borderless native-frame rail uses full pane height and drops idle status r
 		paneRows: 25,
 		bannerHeight: 0,
 		agentRows: 1,
-		linesPerItem: 1,
 		frameRows: 0,
 		statusShown: false,
 	});
@@ -853,7 +850,6 @@ test('borderless native-frame rail uses full pane height and drops idle status r
 		paneRows: 25,
 		bannerHeight: 0,
 		agentRows: 0,
-		linesPerItem: 1,
 		frameRows: 0,
 		statusShown: true,
 	});
@@ -865,6 +861,7 @@ test('borderless native-frame rail uses full pane height and drops idle status r
 const station = (over: {
 	rows?: number;
 	agents?: number;
+	chromeRows?: number;
 	cursorRow?: number;
 	railLines?: number;
 	paneRows?: number;
@@ -902,6 +899,42 @@ test('the workspace box scrolls with a selection inside it, and shows its top wi
 	expect(station({cursorRow: 21}).scrollOffset).toBe(12);
 	expect(station({cursorRow: 30}).scrollOffset).toBe(0);
 });
+
+// Two frames, or the title and two dividers a native-border rail draws among
+// its agent rows.
+for (const {host, frameRows, dividerRows} of [
+	{host: 'framed', frameRows: 2, dividerRows: 0},
+	{host: 'native-border', frameRows: 0, dividerRows: 3},
+]) {
+	test(`a partner's children leave the status row its row in a ${host} rail with no other space`, () => {
+		const agents = 2;
+		const chromeRows = 2 * frameRows + dividerRows;
+		const emptyRailLine = 1;
+		const shortest = chromeRows + agents + STATUS_ROWS + emptyRailLine;
+		for (let paneRows = shortest; paneRows <= shortest + 8; paneRows++) {
+			const {visibleCount} = station({
+				rows: agents + 5,
+				agents,
+				railLines: 0,
+				paneRows,
+				chromeRows,
+			});
+			const {statusFits, listRows} = railWindow({
+				merged: false,
+				rows: [],
+				cursorRow: -1,
+				paneRows,
+				bannerHeight: 0,
+				agentRows: visibleCount + dividerRows,
+				frameRows,
+			});
+			expect(statusFits, `${paneRows} rows`).toBe(true);
+			expect(listRows, `${paneRows} rows`).toBeGreaterThanOrEqual(
+				emptyRailLine,
+			);
+		}
+	});
+}
 
 test('the workspace box counts its agents, or the rows on screen while it scrolls', () => {
 	expect(agentCountLabel(3, {scrollOffset: 0, visibleCount: 3}, 3)).toBe(

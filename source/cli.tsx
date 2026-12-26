@@ -891,6 +891,7 @@ async function main(): Promise<number> {
 			spaceState: daos.spaceState,
 			issueMeta: daos.issueMeta,
 			agentSessions: daos.agentSessions,
+			automationRecords: daos.automationRecords,
 			config: await readOptionalConfig(repoConfig),
 			home: homedir(),
 			json: cli.flags.json ?? false,
