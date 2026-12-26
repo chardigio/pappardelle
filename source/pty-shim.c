@@ -18,18 +18,23 @@ int waitpid(int, int *, int);
 void *signal(int, void *);
 int sigprocmask(int, const void *, void *);
 int tcflush(int, int);
+int tcflow(int, int);
 #if defined(__APPLE__)
 #define GET_SIZE 0x40087468UL
 #define SET_SIZE 0x80087467UL
 #define TAKE_TTY 0x20007461UL
 #define SET_MASK 3
 #define UNREAD_INPUT 1
+#define STOP_OUTPUT 1
+#define START_OUTPUT 2
 #else
 #define GET_SIZE 0x5413UL
 #define SET_SIZE 0x5414UL
 #define TAKE_TTY 0x540EUL
 #define SET_MASK 2
 #define UNREAD_INPUT 0
+#define STOP_OUTPUT 0
+#define START_OUTPUT 1
 #endif
 int pty_open(int *master, int *slave, char *name, unsigned short *size) {
 	struct winsize w = {size[0], size[1], size[2], size[3]};
@@ -47,6 +52,11 @@ int pty_set_size(int fd, unsigned short *size) {
 }
 int pty_drop_input(int slave) {
 	return tcflush(slave, UNREAD_INPUT);
+}
+/* Linux only starts what tcflow stopped, so a Ctrl-S needs the stop first. */
+int pty_start_output(int slave) {
+	tcflow(slave, STOP_OUTPUT);
+	return tcflow(slave, START_OUTPUT);
 }
 /* Between fork and exec the child makes only async-signal-safe calls. */
 int pty_spawn(int master, int slave, char *const argv[], char **envp) {

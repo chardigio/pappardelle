@@ -9,8 +9,17 @@
 
 import {Buffer} from 'node:buffer';
 import {cc, dlopen, ptr} from 'bun:ffi';
-import {close as fsClose, createReadStream, write as fsWrite} from 'node:fs';
+import {
+	close as fsClose,
+	closeSync,
+	constants,
+	createReadStream,
+	openSync,
+	write as fsWrite,
+	writeSync,
+} from 'node:fs';
 import path from 'node:path';
+import {OutputEndMark} from './output-end-mark.ts';
 import {endSession} from './process-tree.ts';
 import {
 	PTY_SHIM_LIBRARY,
@@ -25,6 +34,7 @@ const symbols = {
 	pty_get_size: {args: ['int', 'ptr'], returns: 'int'},
 	pty_set_size: {args: ['int', 'ptr'], returns: 'int'},
 	pty_drop_input: {args: ['int'], returns: 'int'},
+	pty_start_output: {args: ['int'], returns: 'int'},
 	pty_spawn: {args: ['int', 'int', 'ptr', 'ptr'], returns: 'int'},
 	pty_reap: {args: ['int'], returns: 'int'},
 } as const;
@@ -201,10 +211,43 @@ async function writeAsync(
 	});
 }
 
+/**
+ * Opens the program's side of a pty for writes that never wait: a thread
+ * waiting to write would be one fewer to read the pty with.
+ */
+function openUnblocked(ttyName: string): number | undefined {
+	try {
+		return openSync(
+			ttyName,
+			constants.O_WRONLY | constants.O_NOCTTY | constants.O_NONBLOCK,
+		);
+	} catch {
+		return undefined;
+	}
+}
+
+/** Returns what `fd` had no room for, or undefined when it takes no writes. */
+function writeUnblocked(fd: number, bytes: Buffer): Buffer | undefined {
+	try {
+		return bytes.length > 0 ? bytes.subarray(writeSync(fd, bytes)) : bytes;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === 'EAGAIN'
+			? bytes
+			: undefined;
+	}
+}
+
 /** How much input a program may be behind on before its terminal's is left unread. */
 const MAX_UNTAKEN_INPUT = 64 * 1024;
-/** How long an exited program's pty has nothing to read before its output is through. */
-const LAST_OUTPUT_MS = 50;
+/**
+ * The waits for more of an exited program's output are counted, not timed: a
+ * process that gets no turn on a loaded machine has not looked for any.
+ */
+const LAST_OUTPUT_WAIT_MS = 10;
+/** Waits for the end mark, in case the pty never takes it. */
+const END_MARK_WAITS = 100;
+/** Waits after it, for what the program left running, such as a `tee`. */
+const LEFTOVER_WAITS = 5;
 /**
  * More than a pty and its reader can hold. Output past this much after the
  * exit is from something the program left running, which may never stop.
@@ -223,11 +266,10 @@ export class PtyProcess {
 	readonly exited: Promise<number>;
 	private readonly pty: Pty;
 	private readonly output: ReturnType<typeof createReadStream>;
+	private outputEnded = false;
+	private endMark: OutputEndMark | undefined;
 	private passedOnBytes = 0;
-	// Time spent with nothing to read, and since when that has been so: unset
-	// while a chunk is being passed on.
-	private waitedMs = 0;
-	private waitingSince: number | undefined = performance.now();
+	private passingOn = false;
 	// A program that isn't reading its input fills the pty, and a write then
 	// blocks. Off the event loop, its output is still read meanwhile, which
 	// is what a program blocked writing output needs before it reads again.
@@ -245,7 +287,7 @@ export class PtyProcess {
 	constructor(
 		argv: string[],
 		size: WindowSize,
-		onData: (bytes: Buffer) => Promise<void> | void,
+		private readonly onData: (bytes: Buffer) => Promise<void> | void,
 		env?: Record<string, string | undefined>,
 	) {
 		this.pty = openPty(size);
@@ -257,14 +299,21 @@ export class PtyProcess {
 			highWaterMark: 65_536,
 		});
 		this.output.on('data', chunk => {
-			this.passOn(chunk as Buffer, onData);
+			const bytes = this.endMark?.cut(chunk as Buffer) ?? (chunk as Buffer);
+			if (bytes.length > 0) this.passOn(bytes);
 		});
 		// A master read fails once the program has closed its side; its exit
 		// is read from waitpid.
 		this.output.on('error', () => undefined);
+		// macOS takes the terminal away from everyone when the program that led
+		// its session exits.
+		this.output.on('end', () => {
+			this.outputEnded = true;
+		});
 		const exit = Promise.withResolvers<number>();
 		this.exited = exit.promise;
-		// The pty's other side stays open here, so the master never reads EOF.
+		// The pty's other side stays open here, so on Linux the master never
+		// reads EOF.
 		this.exitPoll = setInterval(() => {
 			const status = exitStatus(this.pid);
 			if (status === undefined) return;
@@ -275,18 +324,14 @@ export class PtyProcess {
 		}, 50);
 	}
 
-	private passOn(
-		chunk: Buffer,
-		onData: (bytes: Buffer) => Promise<void> | void,
-	): void {
-		this.waitedMs = this.waited();
-		this.waitingSince = undefined;
+	private passOn(bytes: Buffer): void {
+		this.passingOn = true;
 		const passedOn = () => {
-			this.passedOnBytes += chunk.length;
-			this.waitingSince = performance.now();
+			this.passingOn = false;
+			this.passedOnBytes += bytes.length;
 		};
 
-		const passing = onData(chunk);
+		const passing = this.onData(bytes);
 		if (!passing) {
 			passedOn();
 			return;
@@ -299,27 +344,33 @@ export class PtyProcess {
 		});
 	}
 
-	private waited(): number {
-		return this.waitingSince === undefined
-			? this.waitedMs
-			: this.waitedMs + performance.now() - this.waitingSince;
-	}
-
 	/**
 	 * Resolves once an exited program's output is through, however slowly the
-	 * terminal takes it. What the pty still held is there to read at once, so
-	 * only time spent waiting for more counts: a program left running in the
-	 * background can print a line now and then for as long as it likes.
+	 * terminal takes it: once the end mark, written behind it, has been read.
+	 * What the program left running gets a few waits more, but not for each
+	 * line it prints: it can go on for as long as it likes.
 	 */
 	private async lastOutput(): Promise<void> {
-		const waitLimit = this.waited() + LAST_OUTPUT_MS;
+		const mark = new OutputEndMark();
+		this.endMark = mark;
 		const byteLimit = this.passedOnBytes + LAST_OUTPUT_BYTES;
-		while (
-			!this.closed &&
-			this.waited() < waitLimit &&
-			this.passedOnBytes < byteLimit
-		)
-			await Bun.sleep(10);
+		libc().pty_start_output(this.pty.slave);
+		const slave = openUnblocked(this.ttyName);
+		let unwritten: Buffer | undefined =
+			slave === undefined ? undefined : mark.bytes;
+		let waits = END_MARK_WAITS;
+		while (!this.closed && waits > 0 && this.passedOnBytes < byteLimit) {
+			if (slave !== undefined && unwritten)
+				unwritten = writeUnblocked(slave, unwritten);
+			if (mark.read || this.outputEnded || !unwritten)
+				waits = Math.min(waits, LEFTOVER_WAITS);
+			await Bun.sleep(LAST_OUTPUT_WAIT_MS);
+			if (!this.passingOn) waits--;
+		}
+
+		if (slave !== undefined) closeSync(slave);
+		const heldBack = mark.takeHeldBack();
+		if (heldBack.length > 0 && !this.closed) await this.onData(heldBack);
 	}
 
 	/** Resolves once the program's pty has taken `data` and all before it. */
@@ -358,6 +409,8 @@ export class PtyProcess {
 		// end, but one that outlives this process is left to init.
 		this.exitPoll.unref();
 		this.input?.pause();
+		// A terminal stopped with Ctrl-S would never take the byte written below.
+		libc().pty_start_output(this.pty.slave);
 		await this.endWrite();
 		// The stream closes the master once the read it has in flight ends, and
 		// that read waits for the program's side to be written to or closed

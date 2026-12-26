@@ -1,15 +1,21 @@
 import {execFileSync} from 'node:child_process';
 import {isPidAlive} from '../../source/file-lock.ts';
 
+/** One line per running process, with the `ps` columns asked for. */
+export function processLines(...columns: string[]): string[] {
+	// One -o per column: a header given with `=` runs to the end of its
+	// argument on some systems. Agents' command lines can pass 1 MiB together,
+	// the default buffer.
+	return execFileSync(
+		'ps',
+		['-A', '-ww', ...columns.flatMap(column => ['-o', `${column}=`])],
+		{encoding: 'utf8', maxBuffer: 16 * 1024 * 1024},
+	).split('\n');
+}
+
 /** The pids of the running processes whose command line has every one of `texts`. */
 export function processesNaming(...texts: string[]): number[] {
-	// One -o per column: a header given with `=` runs to the end of its
-	// argument on some systems.
-	return execFileSync('ps', ['-A', '-ww', '-o', 'pid=', '-o', 'args='], {
-		encoding: 'utf8',
-		maxBuffer: 16 * 1024 * 1024,
-	})
-		.split('\n')
+	return processLines('pid', 'args')
 		.filter(line => texts.every(text => line.includes(text)))
 		.map(line => Number.parseInt(line, 10))
 		.filter(pid => pid !== process.pid);
