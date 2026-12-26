@@ -1,10 +1,11 @@
 import {expect, test} from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import {isAlive, stopPids} from '../test/helpers/processes.ts';
+import {stopPids} from '../test/helpers/processes.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
+import {isPidAlive} from './file-lock.ts';
 import {keepChild} from './kept-child.ts';
 
 const SOON = {initialMs: 10, maxMs: 10, resetAfterMs: 60_000};
@@ -59,7 +60,7 @@ test('a line written after the child exits waits for the next one, though someth
 		'read line; echo "got $line"; read line',
 	]);
 	await until(() => events.length === 1, {what: 'the pid'});
-	await until(() => !isAlive(Number(events[0])), {what: 'the exit'});
+	await until(() => !isPidAlive(Number(events[0])), {what: 'the exit'});
 	await Bun.sleep(20);
 	expect(events).not.toContain('ended');
 	kept.write('late');
@@ -128,7 +129,7 @@ test('stopping by killing ends a child that ignores its stdin', async () => {
 	const pid = Number(events[0]);
 	teardown(async () => stopPids([pid], 0));
 	kept.stop();
-	await until(() => !isAlive(pid), {what: 'the child to end'});
+	await until(() => !isPidAlive(pid), {what: 'the child to end'});
 	expect(events).toEqual([String(pid)]);
 });
 
@@ -162,5 +163,5 @@ const kept = keepChild({
 	const pid = Number(await new Response(running.stdout).text());
 	teardown(async () => stopPids([pid], 0));
 	await running.exited;
-	expect(isAlive(pid)).toBe(true);
+	expect(isPidAlive(pid)).toBe(true);
 });

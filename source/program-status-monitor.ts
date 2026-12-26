@@ -2,16 +2,20 @@ import {Buffer} from 'node:buffer';
 import {appendFile, mkdir, readdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {isDeepStrictEqual} from './deep-equal.ts';
+import {ExitWatch} from './exit-watch.ts';
 import {
 	ProgramStatusStore,
 	TerminalStatusParser,
 	parseProgramReport,
 	type ProgramReport,
 	type ProgramStatusInfo,
+	type TerminalStatusEvent,
 } from './program-status.ts';
 import {createLogger} from './logger.ts';
 import type {MonitorStop, ResumeWatcher} from './resume-monitor.ts';
+import {isPidAlive} from './file-lock.ts';
 import {pathExists} from './path-exists.ts';
+import {sha256} from './sha256.ts';
 import {runProcess} from './subprocess.ts';
 import {tmuxFailure, tmuxResult, type TmuxResult} from './tmux-result.ts';
 import {inOrder} from './in-order.ts';
@@ -118,10 +122,7 @@ export function parseStatusPane(
 		dead: dead === '1',
 		piped: piped === '1',
 		marker,
-		generation: new Bun.CryptoHasher('sha256')
-			.update(`${socket}:${id}:${pid}:${marker}`)
-			.digest('hex')
-			.slice(0, 32),
+		generation: sha256(`${socket}:${id}:${pid}:${marker}`).slice(0, 32),
 	};
 }
 
@@ -167,8 +168,8 @@ export interface ProgramStatusSnapshot {
 	authoritative: boolean;
 	exited: boolean;
 	/**
-	 * The launch wrapper's prompt mark (OSC 133;A) came after the last status
-	 * report: the agent ended and its pane is back at the shell.
+	 * The agent ended after its last status report and its pane is back at the
+	 * shell, by the launch wrapper's prompt mark (OSC 133;A) or `ExitWatch`.
 	 */
 	atShell: boolean;
 	updatedAt: number;
@@ -422,7 +423,6 @@ export function monitorPane(
 	const store = new ProgramStatusStore();
 	let changed = false;
 	let exited = false;
-	let atShell = false;
 	let stopped = false;
 	let traceBytes = 0;
 	const publish = () => {
@@ -433,7 +433,7 @@ export function monitorPane(
 			pane,
 			authoritative: store.authoritative,
 			exited,
-			atShell,
+			atShell: exits.atShell,
 			updatedAt: Date.now(),
 			records: store.records(),
 			info: store.status(),
@@ -462,7 +462,7 @@ export function monitorPane(
 			await appendFile(file, line);
 		}).catch(() => undefined);
 	};
-	const parser = new TerminalStatusParser(event => {
+	const handle = (event: TerminalStatusEvent) => {
 		if (event.type === 'resume') {
 			// The body holds the argv and the mac.
 			const outcome = resume?.event(event);
@@ -471,14 +471,29 @@ export function monitorPane(
 		}
 		trace(event);
 		if (event.type === 'query') return;
-		if (event.type === 'prompt') atShell = true;
-		else if (event.type === 'report') atShell = false;
+		exits.event(event.type);
 		if (event.type === 'report') store.apply(event.report);
 		else if (event.type === 'prompt') {
 			store.processExit();
 			resume?.event(event);
 		} else store.reset();
 		changed = true;
+	};
+	const parser = new TerminalStatusParser(handle);
+	const publishChange = () => {
+		// One read can hold several reports. Only the state after the last of
+		// them is worth a write.
+		if (!changed) return;
+		changed = false;
+		publishing.request();
+	};
+	const exits = new ExitWatch({
+		pid: () => Number(pane.pid),
+		onExit() {
+			handle({type: 'prompt'});
+			publishChange();
+		},
+		timers: realTimers,
 	});
 	const stop = (why: MonitorStop) => {
 		if (stopped) return;
@@ -486,6 +501,7 @@ export function monitorPane(
 		exited = true;
 		resume?.stop(why);
 		publishing.cancel();
+		exits.stop();
 		clearInterval(liveness);
 		store.processExit();
 		publish();
@@ -498,19 +514,12 @@ export function monitorPane(
 	// gone by then.
 	const liveness = setInterval(() => {
 		resume?.tick();
-		try {
-			process.kill(Number(pane.pid), 0);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'ESRCH') stop('eof');
-		}
+		if (!isPidAlive(Number(pane.pid))) stop('eof');
 	}, LIVENESS_CHECK_MS);
 	process.stdin.on('data', (bytes: Buffer) => {
 		parser.feed(bytes);
-		// One read can hold several reports. Only the state after the last of
-		// them is worth a write.
-		if (!changed) return;
-		changed = false;
-		publishing.request();
+		exits.output();
+		publishChange();
 	});
 	process.stdin.on('end', () => stop('eof'));
 	process.stdin.on('error', () => stop('eof'));

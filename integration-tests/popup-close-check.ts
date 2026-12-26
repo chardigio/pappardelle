@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
+	existsSync,
 	mkdtempSync,
 	readdirSync,
 	readlinkSync,
@@ -13,9 +14,13 @@ import {
 	openPopupTerminal,
 	type PopupTerminal,
 } from '../source/popup/terminal.ts';
+import {runCommandPopup} from '../source/popup/host.ts';
+import {closePopupLayer, createPopupLayer} from '../source/popup/layer.ts';
 import {shellQuote} from '../source/shell-quote.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
 import {until} from '../test/helpers/wait.ts';
+import {stubbornCommand} from '../test/helpers/stubborn-command.ts';
+import {isPidAlive} from '../source/file-lock.ts';
 
 requireTmuxGuard();
 
@@ -24,6 +29,8 @@ requireTmuxGuard();
 // release its pty; a stuck one keeps every key the user types.
 const root = mkdtempSync(path.join(tmpdir(), 'pappa-popup-close-'));
 const socket = path.join(root, 'tmux.sock');
+// Exists once tmux was asked for a popup, which it opens 0.3 s later.
+const openingPath = path.join(root, 'opening');
 // tmux closes whichever popup is on the client when a `display-popup -C`
 // arrives, and on a loaded machine one can arrive well after the close that
 // sent it. Every -C here arrives half a second late, so a popup opened right
@@ -34,7 +41,7 @@ writeFileSync(
 	path.join(root, 'tmux'),
 	[
 		'#!/bin/sh',
-		'case " $* " in *" display-popup "*"-C "*) sleep 0.5 ;; esac',
+		`case " $* " in *" display-popup "*"-C "*) sleep 0.5 ;; *" display-popup "*) : > ${shellQuote(openingPath)}; sleep 0.3 ;; esac`,
 		`exec ${shellQuote(realTmux)} "$@"`,
 	].join('\n'),
 	{mode: 0o755},
@@ -43,7 +50,7 @@ process.env['PATH'] = `${root}:${process.env['PATH'] ?? ''}`;
 const tmux = (args: string[]) =>
 	execFileSync('tmux', ['-S', socket, ...args], {encoding: 'utf8'});
 
-async function settles(promise: Promise<void>, ms: number) {
+async function settles(promise: Promise<unknown>, ms: number) {
 	return Promise.race([
 		promise.then(() => true),
 		Bun.sleep(ms).then(() => false),
@@ -146,6 +153,105 @@ try {
 	second.close();
 	assert.ok(await settles(second.closed, 3000), 'second popup stayed open');
 	console.log('PASS a popup opened right after a close stays open');
+
+	const lastOutput = () => JSON.stringify(clientOutput.slice(-600));
+
+	// A command popup runs whatever the user's default-shell is.
+	tmux(['set-option', '-g', 'default-shell', Bun.which('false')!]);
+	const failing = runCommandPopup(
+		createPopupLayer(null),
+		"echo 'no such model'; exit 3",
+		{cwd: root, title: ' check '},
+	);
+	const shown = (text: string) => async () => clientOutput.includes(text);
+	await until(shown('press Enter to close'), {
+		what: 'the failed command to wait for Enter',
+		frame: lastOutput,
+	});
+	assert.ok(clientOutput.includes('no such model'));
+	assert.equal(
+		await settles(failing, 500),
+		false,
+		'the popup of a failed command closed before its output could be read',
+	);
+	client.terminal!.write('\r');
+	assert.equal(await failing, 3);
+	// A popup still on the client would take the key.
+	client.terminal!.write('typed after the popup\r');
+	await until(
+		() => tmux(['capture-pane', '-p', '-t', 'host']).includes('typed after'),
+		{
+			what: 'a key to reach the pane once the popup has closed',
+			frame: lastOutput,
+		},
+	);
+	console.log("PASS a failed command's popup closes on Enter");
+
+	// A quit closes a command popup wherever it is, and ends what it runs.
+	const pidPath = path.join(root, 'pid');
+	const stubborn = stubbornCommand(pidPath);
+	const quits = [
+		{
+			name: 'a running command, one that ignores a hangup',
+			command: stubborn.command,
+			starts: true,
+			quitWhen: stubborn.pid,
+		},
+		{
+			name: 'a failed command that waits for Enter',
+			command: `echo $$ > '${pidPath}'; echo 'gone wrong'; exit 3`,
+			starts: true,
+			async quitWhen() {
+				await until(shown('gone wrong'), {
+					what: 'the failed command to print',
+					frame: lastOutput,
+				});
+				await Bun.sleep(200);
+			},
+		},
+		{
+			name: 'a command whose popup tmux is still opening',
+			command: `echo $$ > '${pidPath}'; exec sleep 60`,
+			starts: false,
+			async quitWhen() {
+				await until(() => existsSync(openingPath), {
+					what: 'tmux to be asked for the popup',
+				});
+			},
+		},
+	];
+	for (const [index, {name, command, starts, quitWhen}] of quits.entries()) {
+		rmSync(pidPath, {force: true});
+		rmSync(openingPath, {force: true});
+		const popups = createPopupLayer(null);
+		const running = runCommandPopup(popups, command, {
+			cwd: root,
+			title: ' check ',
+		});
+		await quitWhen();
+		void closePopupLayer(popups);
+		assert.ok(await settles(running, 5000), `a quit left the popup of ${name}`);
+		assert.equal(await running, undefined);
+		const isStarted = existsSync(pidPath);
+		assert.equal(isStarted, starts, `${name}: started ${isStarted}`);
+		if (isStarted)
+			assert.equal(
+				isPidAlive(await stubborn.pid()),
+				false,
+				`a quit left ${name}`,
+			);
+
+		const typed = `typed after ${index}`;
+		client.terminal!.write(`${typed}\r`);
+		await until(
+			() => tmux(['capture-pane', '-p', '-t', 'host']).includes(typed),
+			{
+				what: 'a key to reach the pane once the TUI has quit',
+				frame: lastOutput,
+			},
+		);
+		console.log(`PASS a quit ends ${name}`);
+	}
 } finally {
 	try {
 		tmux(['kill-server']);

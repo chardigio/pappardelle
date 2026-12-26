@@ -4,12 +4,13 @@ import {
 	getTeamPrefix,
 	type ConfigLoad,
 } from './config.ts';
+import type {ConfigError} from './config-errors.ts';
 import {isIssueNumber, resolveSpaceKey} from './issue-utils.ts';
 import type {TrackerProviderName} from './providers/types.ts';
 
 export type CliSpaceKey =
 	| {kind: 'key'; key: string}
-	| {kind: 'invalid-config'; errors: string[]};
+	| {kind: 'invalid-config'; errors: ConfigError[]};
 
 /**
  * A bare number needs the configured team prefix, so it can't be resolved

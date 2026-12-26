@@ -4,7 +4,6 @@ import {
 	buildPartnerLaunchCommand,
 	findPartnerAgent,
 	heldPartners,
-	isPartnerAgentName,
 	keptSessionKeys,
 	listPartnerAgents,
 	partnerAgentProfile,
@@ -13,23 +12,14 @@ import {
 	partnerMemoryDir,
 	recordPartnerIdentities,
 	resolvePartnerLaunch,
-	validatePartnerAgents as validatePartners,
+	sharesOpencodeDirectory,
 } from './partner-agents.ts';
 import type {PappardelleConfig, ResolvedAgentProfile} from './config.ts';
-import type {SpaceIdentity} from './space-identity.ts';
 import type {Stations} from './station.ts';
-import {WHOLE_CONFIG} from './config-checks.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
+import {testState} from '../test/helpers/state.ts';
 
-const REFERENCES = {
-	agentProfiles: new Set(['claude', 'codex']),
-	workspaceAware: true,
-};
-const validatePartnerAgents = (agents: unknown) =>
-	validatePartners(agents, REFERENCES, WHOLE_CONFIG);
-
-test('no agents key validates and lists nothing (off by default)', () => {
-	expect(validatePartnerAgents(undefined)).toEqual([]);
+test('no agents key lists nothing (off by default)', () => {
 	expect(listPartnerAgents({})).toEqual([]);
 });
 
@@ -42,106 +32,6 @@ test('listPartnerAgents keeps config order', () => {
 	});
 	expect(agents.map(agent => agent.name)).toEqual(['trotbot', 'reviewer']);
 	expect(agents[0]!.emoji).toBe('🐴');
-});
-
-test('validatePartnerAgents accepts a normal agent and an attach agent', () => {
-	expect(
-		validatePartnerAgents({
-			reviewer: {
-				emoji: '🔍',
-				agent_profile: 'codex',
-				initialization_command: '/review-queue',
-			},
-			trotbot: {attach: {socket: 'trotbot', session: 'trotbot'}},
-			scribe: {},
-		}),
-	).toEqual([]);
-});
-
-test('validatePartnerAgents rejects a non-object map', () => {
-	expect(validatePartnerAgents(['a'])).toEqual(['agents: must be an object']);
-});
-
-test('validatePartnerAgents rejects names that could collide with a space', () => {
-	const errors = validatePartnerAgents({
-		main: {},
-		'STA-1': {},
-		'has space': {},
-	});
-	expect(errors.some(error => error.startsWith('agents.main:'))).toBe(true);
-	expect(errors.some(error => error.startsWith('agents.STA-1:'))).toBe(true);
-	expect(errors.some(error => error.startsWith('agents.has space:'))).toBe(
-		true,
-	);
-});
-
-test('validatePartnerAgents checks field types and profile references', () => {
-	const errors = validatePartnerAgents({
-		a: {emoji: 3},
-		b: {agent_profile: 'nope'},
-		c: {initialization_command: 7},
-		d: 'x',
-	});
-	expect(errors.includes('agents.a.emoji: must be a string')).toBe(true);
-	expect(
-		errors.includes(
-			'agents.b.agent_profile: agent profile "nope" not found in agent_profiles',
-		),
-	).toBe(true);
-	expect(
-		errors.includes('agents.c.initialization_command: must be a string'),
-	).toBe(true);
-	expect(errors.includes('agents.d: must be an object')).toBe(true);
-});
-
-test('validatePartnerAgents rejects a half-set or mixed attach', () => {
-	const errors = validatePartnerAgents({
-		a: {attach: {socket: 'x'}},
-		b: {attach: {socket: 'x', session: 'y'}, agent_profile: 'codex'},
-		c: {attach: 'x'},
-		d: {
-			attach: {socket: 'x', session: 'y'},
-			initialization_command: '/go',
-		},
-	});
-	expect(
-		errors.includes('agents.a.attach.session: required non-empty string'),
-	).toBe(true);
-	// The program that starts an attach agent reads its profile's flags.
-	expect(errors.some(error => error.startsWith('agents.b'))).toBe(false);
-	expect(errors.includes('agents.c.attach: must be an object')).toBe(true);
-	expect(
-		errors.includes(
-			'agents.d: initialization_command does not apply to an attach agent',
-		),
-	).toBe(true);
-});
-
-test('an instructions file is one path, for a launched partner only', () => {
-	const errors = (agent: Record<string, unknown>) =>
-		validatePartnerAgents({bot: agent});
-	expect(errors({instructions_file: '~/notes/bot.md'})).toEqual([]);
-	for (const instructions_file of ['', ' ', 'a.md\nb.md'])
-		expect(errors({instructions_file})).toEqual([
-			'agents.bot.instructions_file: must be a path on one line',
-		]);
-	expect(
-		errors({
-			instructions_file: 'bot.md',
-			attach: {socket: 'bot', session: 'bot'},
-		}),
-	).toEqual([
-		'agents.bot: instructions_file does not apply to an attach agent',
-	]);
-});
-
-test('isPartnerAgentName only takes lowercase slugs other than main', () => {
-	expect(isPartnerAgentName('trotbot')).toBe(true);
-	expect(isPartnerAgentName('code-review_2')).toBe(true);
-	expect(isPartnerAgentName('main')).toBe(false);
-	expect(isPartnerAgentName('STA-12')).toBe(false);
-	expect(isPartnerAgentName('9lives')).toBe(false);
-	expect(isPartnerAgentName('')).toBe(false);
 });
 
 test('buildAttachCommand attaches a nested client and retries while the bot is down', () => {
@@ -339,6 +229,61 @@ test('a configured partner is never held, nor a space parent', () => {
 	expect(heldPartners({agents: {}}, spaceChild)).toEqual([]);
 });
 
+const sharing = ({
+	agents,
+	launched,
+	stations = kitchen({}, []),
+}: {
+	agents?: PappardelleConfig['agents'];
+	launched: Record<string, string>;
+	stations?: Stations;
+}) =>
+	sharesOpencodeDirectory(
+		testConfig({
+			agent_profiles: {
+				oc: {command: 'opencode'},
+				codex: {command: 'codex'},
+				claude: {command: 'claude'},
+			},
+			agents,
+		}),
+		stations,
+		partner => {
+			const name = launched[partner];
+			return name ? {name, isClaude: name === 'claude'} : undefined;
+		},
+	);
+
+test('main shares its directory with a partner launched on OpenCode', () => {
+	expect(sharing({agents: {bot: {}}, launched: {bot: 'oc'}})).toBe(true);
+});
+
+test('a partner that never launched, runs another CLI or is attached leaves main alone in its directory', () => {
+	expect(sharing({launched: {}})).toBe(false);
+	expect(sharing({agents: {bot: {}}, launched: {}})).toBe(false);
+	for (const cli of ['claude', 'codex'])
+		expect(sharing({agents: {bot: {}}, launched: {bot: cli}})).toBe(false);
+	const attach = {socket: 'bots', session: 'bot'};
+	expect(sharing({agents: {bot: {attach}}, launched: {bot: 'oc'}})).toBe(false);
+});
+
+test('a partner counts by what it launched on, not by what the config gives it now', () => {
+	expect(
+		sharing({
+			agents: {bot: {agent_profile: 'claude'}},
+			launched: {bot: 'oc'},
+		}),
+	).toBe(true);
+});
+
+test('a held OpenCode partner and main share a directory, even once its agent profile is deleted', () => {
+	const stations = kitchen({'STA-1': 'bot'}, ['STA-1']);
+	for (const profile of ['oc', 'deleted']) {
+		expect(sharing({launched: {bot: profile}, stations})).toBe(true);
+	}
+	expect(sharing({launched: {bot: 'claude'}, stations})).toBe(false);
+});
+
 const launchConfig = (
 	agent: Record<string, unknown> = {},
 	extra: Partial<PappardelleConfig> = {},
@@ -525,27 +470,39 @@ test('a held partner keeps its row after the configured ones, marked removed', (
 	]);
 });
 
-test('each partner gets a stored identity in the main root, since no idow run records one', async () => {
-	const recorded: SpaceIdentity[] = [];
-	await recordPartnerIdentities(
-		{
-			async record(identity) {
-				recorded.push(identity);
+test("each partner is stored at main's stored checkout, not the clone a verb runs in, and keeps its session names", async () => {
+	const {
+		daos: {spaceIdentities},
+	} = await testState();
+	const stored = async (key: string, worktreePath: string, session: string) =>
+		spaceIdentities.record({
+			repo: 'repo',
+			key,
+			worktreePath,
+			tmux: {
+				socket: 'sock',
+				agentSession: session,
+				companionSession: `${session}-companion`,
 			},
-		},
+		});
+	await stored('main', '/repo', 'agent-main');
+	await stored('reviewer', '/repo-before-it-moved', 'agent-reviewer');
+
+	await recordPartnerIdentities(
+		spaceIdentities,
 		{agents: {trotbot: {}, reviewer: {}}},
-		{repo: 'repo', mainRoot: '/repo', socket: 'sock'},
+		{repo: 'repo', mainRoot: '/clone/repo', socket: 'clone-sock'},
 	);
-	expect(
-		recorded.map(identity => [identity.key, identity.worktreePath]),
-	).toEqual([
-		['trotbot', '/repo'],
-		['reviewer', '/repo'],
-	]);
-	expect(recorded[0]!.tmux.socket).toBe('sock');
-	expect(recorded[0]!.tmux.agentSession).not.toBe(
-		recorded[1]!.tmux.agentSession,
-	);
+
+	expect(spaceIdentities.get('trotbot')).toMatchObject({
+		identity: {worktreePath: '/repo', tmux: {socket: 'sock'}},
+	});
+	expect(spaceIdentities.get('reviewer')).toMatchObject({
+		identity: {
+			worktreePath: '/repo',
+			tmux: {socket: 'sock', agentSession: 'agent-reviewer'},
+		},
+	});
 });
 
 test("an attach partner's harness is its own agent profile's, not the top-level one", () => {

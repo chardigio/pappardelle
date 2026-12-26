@@ -141,6 +141,11 @@ assert_not_key "unknown prefix" "nope-x1" "$MULTI"
 assert_not_key "nesting deeper than beads allows" "myproj-a1b2.1.2.3.4" "$MULTI"
 assert_not_key "anything at all when no prefix is configured" "solo-a1b2" "$BARE"
 
+DASH_LED="$TMPDIR_ROOT/dash-led.yml"
+printf 'version: 1\nteam_prefix: "-eird"\n' > "$DASH_LED"
+assert_key "prefix that starts with a hyphen" "-eird-1.1" "$DASH_LED"
+assert_not_key "the same key without its leading hyphen" "eird-1" "$DASH_LED"
+
 if is_beads_issue_key "dbprefix-a1b2" "$BARE" "$BEADS_CONFIG"; then
     pass "database issue-prefix alone recognizes a key"
 else

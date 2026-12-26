@@ -4,14 +4,13 @@ import {unreachable} from '../test/helpers/unreachable.ts';
 import {testState} from '../test/helpers/state.ts';
 import {
 	LinearProvider,
-	MAX_RETRIES,
 	linearLineage,
 	type CliExecutor,
 	type LinearGraphQLClient,
-	type SleepFn,
 } from './providers/linear-provider.ts';
 import type {TrackerIssue} from './providers/types.ts';
 import type {ProcessOutcome} from './subprocess.ts';
+import {MAX_RETRIES, type SleepFn} from './providers/retry.ts';
 import {StateColorCache} from './providers/state-color-cache.ts';
 
 // ============================================================================

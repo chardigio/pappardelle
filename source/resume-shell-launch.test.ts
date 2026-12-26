@@ -10,16 +10,8 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {until, REAL_TMUX_TIMEOUT_MS} from '../test/helpers/wait.ts';
 import {buildShellLaunchArgs} from './agent-launch.ts';
+import {isPidAlive} from './file-lock.ts';
 import type {PaneLaunchFiles} from './resume-launch.ts';
-
-function alive(pid: number) {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
-}
 
 const HOSTILE = [
 	'$(touch pwned)',
@@ -73,7 +65,7 @@ function fixture(shellName: 'bash' | 'zsh') {
 			.filter(Boolean)
 			.map(Number);
 		tmux('kill-server');
-		await until(() => pids.every(pid => !alive(pid)), {
+		await until(() => pids.every(pid => !isPidAlive(pid)), {
 			what: 'the panes to exit',
 			timeoutMs: REAL_TMUX_TIMEOUT_MS,
 		});

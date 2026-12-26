@@ -2,6 +2,7 @@ import {createStore} from 'jotai/vanilla';
 import {configPathsOf} from '../../source/config.ts';
 import {fileConfigSource, openConfig} from '../../source/config-repository.ts';
 import {errorLog} from '../../source/logger.ts';
+import {createPopupLayer} from '../../source/popup/layer.ts';
 import {createProviders, type Providers} from '../../source/providers/index.ts';
 import type {SpaceStateDao} from '../../source/space-state.ts';
 import type {Checkout} from '../../source/space-target.ts';
@@ -25,7 +26,7 @@ export function memoryTuiServices(
 			async write() {},
 		} as unknown as SpaceStateDao),
 		errors: errorLog,
-		popups: {host: null, shown: new Set()},
+		popups: createPopupLayer(null),
 	};
 }
 
@@ -50,6 +51,6 @@ export async function fileTuiServices(
 		providers,
 		issues: new IssueReads(providers.tracker, titles),
 		errors: errorLog,
-		popups: {host: null, shown: new Set()},
+		popups: createPopupLayer(null),
 	};
 }

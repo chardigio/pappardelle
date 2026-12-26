@@ -120,6 +120,8 @@ export type ReportedStatus = {
 	/** Which run of the agent reported; a new run starts a new one. */
 	generation: string;
 	updatedAt: number;
+	/** The agent's own ids of its sessions in a turn, where the backend keeps them. */
+	sessionsInTurn?: readonly string[];
 };
 export type AgentFacts = {
 	reported: ReportedStatus | null;
@@ -402,6 +404,12 @@ export type LayoutEvents = {
 	 * panes out again.
 	 */
 	relayout?(): void;
+	/**
+	 * Only tmux emits it: something outside the TUI replaced the agent session
+	 * of the space on screen, whose viewer ended with the old one. Showing the
+	 * space again attaches it.
+	 */
+	agentReplaced?(): void;
 };
 
 /** Whether `companion width` can set the companion column's width. */
@@ -421,10 +429,14 @@ export type PopupHost = {
 		},
 		title?: string,
 	): Promise<PopupTerminal | {cancelled: true} | undefined>;
-	/** Run an interactive shell command in a floating terminal; resolves with its exit code. */
+	/**
+	 * Run an interactive shell command in a floating terminal; resolves with its
+	 * exit code. An abort ends the command and all it started and closes the
+	 * terminal, also one still opening, and resolves undefined once it has.
+	 */
 	runCommand(
 		command: string,
-		options: {cwd: string; title: string},
+		options: {cwd: string; title: string; signal: AbortSignal},
 	): Promise<number | undefined>;
 };
 

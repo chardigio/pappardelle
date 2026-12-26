@@ -18,6 +18,8 @@ import {until, untilValue} from '../test/helpers/wait.ts';
 import {createStateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
+import {newSpaceIdentity} from './space-identity.ts';
+import {sessionEnv} from './spawn-env.ts';
 
 const entry = path.join(import.meta.dirname, 'mcp-cli.ts');
 
@@ -64,6 +66,36 @@ profiles:
 		TMUX_TMPDIR: tmuxDir,
 	};
 	return {root, repo, home, tmuxDir, env};
+}
+
+/**
+ * Starts the fixture's own inner server with one session, and stops it when
+ * the test ends. Its socket is under the fixture's TMUX_TMPDIR, so `-L` finds
+ * it as the children do.
+ */
+function startInnerServer(
+	f: ReturnType<typeof fixture>,
+	session: string,
+	...command: string[]
+) {
+	const tmux = (...args: string[]) => {
+		const r = spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
+			encoding: 'utf8',
+			env: f.env,
+			timeout: 5000,
+		});
+		if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.stderr}`);
+		return r.stdout.trim();
+	};
+
+	tmux('-f', '/dev/null', 'new-session', '-d', '-s', session, ...command);
+	const socket = tmux('display-message', '-p', '#{socket_path}');
+	if (!socket.startsWith(f.tmuxDir))
+		expect.unreachable(`tmux is not isolated: ${socket}`);
+	teardown(() => {
+		spawnSync('tmux', ['-S', socket, 'kill-server'], {env: f.env});
+	});
+	return tmux;
 }
 
 /** Record a space as idow does before it starts the space's sessions. */
@@ -267,16 +299,7 @@ test('a child its station chef detaches reports to the sous-chef from its next s
 
 test('with no PAPPARDELLE_SPACE, the worktree path names the space for the server and the CLI', async () => {
 	const f = fixture();
-	const git = (...args: string[]) =>
-		spawnSync(
-			'git',
-			['-c', 'user.email=a@b', '-c', 'user.name=a', '-C', f.repo, ...args],
-			{encoding: 'utf8'},
-		);
-	git('commit', '--quiet', '--allow-empty', '-m', 'init');
-	const tree = path.join(f.home, '.worktrees', 'project', 'KEY-9');
-	git('worktree', 'add', '--quiet', tree, '-b', 'KEY-9');
-	prepareSpace(f, 'KEY-9', tree);
+	const tree = openWorktree(f, 'KEY-9');
 	const client = await connect({...f, repo: tree});
 	expect(client.getInstructions() ?? '').toMatch(
 		/space KEY-9 \(repo project\)/,
@@ -287,6 +310,123 @@ test('with no PAPPARDELLE_SPACE, the worktree path names the space for the serve
 	});
 	expect(result.isError).toBe(true);
 	expect(text(result)).toMatch(/No companion running for KEY-9/);
+});
+
+/** A linked worktree of `f.repo` with an open space in it. */
+function openWorktree(f: ReturnType<typeof fixture>, key: string): string {
+	const git = (...args: string[]) =>
+		spawnSync(
+			'git',
+			['-c', 'user.email=a@b', '-c', 'user.name=a', '-C', f.repo, ...args],
+			{encoding: 'utf8'},
+		);
+	if (git('rev-parse', 'HEAD').status !== 0)
+		git('commit', '--quiet', '--allow-empty', '-m', 'init');
+	const tree = path.join(f.home, '.worktrees', 'project', key);
+	git('worktree', 'add', '--quiet', tree, '-b', key);
+	prepareSpace(f, key, tree);
+	return tree;
+}
+
+/** Who the last supervised action of `f`'s repo is logged as. */
+function lastCaller(f: ReturnType<typeof fixture>): unknown {
+	const log = path.join(
+		f.home,
+		'.pappardelle',
+		'repos',
+		'project',
+		'supervise.jsonl',
+	);
+	const lines = fs.readFileSync(log, 'utf8').trim().split('\n');
+	return (JSON.parse(lines.at(-1)!) as {caller: unknown}).caller;
+}
+
+const envOf = (key: string, f: ReturnType<typeof fixture>) =>
+	sessionEnv(key, 'project', f.repo, 'tmux');
+
+test("with another space's environment, the server and its tools go by the directory", async () => {
+	const f = fixture();
+	fs.appendFileSync(
+		path.join(f.repo, '.pappardelle.yml'),
+		'sous_chef:\n  enabled: true\n',
+	);
+	openWorktree(f, 'KEY-1');
+	const second = openWorktree(f, 'KEY-2');
+	const leaked = envOf('KEY-1', f);
+
+	const main = await connect(f, leaked);
+	expect(main.getInstructions()).toContain('Sous-chef mode is on');
+	await main.callTool({
+		name: 'space_send',
+		arguments: {key: 'KEY-2', text: 'hi'},
+	});
+	expect(lastCaller(f)).toBe('main');
+
+	const worker = await connect({...f, repo: second}, leaked);
+	expect(worker.getInstructions()).toContain('space KEY-2 (repo project)');
+	const marked = await worker.callTool({
+		name: 'space_station_chef',
+		arguments: {},
+	});
+	expect(text(marked)).toBe('KEY-2 is now a station chef');
+});
+
+test('a partner in the main checkout keeps its name', async () => {
+	const f = fixture();
+	fs.appendFileSync(
+		path.join(f.repo, '.pappardelle.yml'),
+		'agents:\n  bot: {}\n',
+	);
+	const {spaceIdentities} = await stateDaos(f);
+	for (const key of ['main', 'bot'])
+		await spaceIdentities.record(
+			newSpaceIdentity({
+				repo: 'project',
+				key,
+				worktreePath: f.repo,
+				socket: 's',
+			}),
+		);
+	const bot = await connect(f, envOf('bot', f));
+	expect(bot.getInstructions()).toContain('You are bot, a partner');
+});
+
+test("main's tools act as main when its environment names no space", async () => {
+	const f = fixture();
+	openWorktree(f, 'KEY-1');
+	const main = await connect(f);
+	await main.callTool({
+		name: 'space_send',
+		arguments: {key: 'KEY-1', text: 'hi'},
+	});
+	expect(lastCaller(f)).toBe('main');
+});
+
+test("with another repo's environment, the server serves its own repo", async () => {
+	const first = fixture();
+	openWorktree(first, 'KEY-1');
+	const other = path.join(first.root, 'other');
+	fs.mkdirSync(other);
+	spawnSync('git', ['init', '--quiet', other]);
+	fs.writeFileSync(
+		path.join(other, '.pappardelle.yml'),
+		`version: 1
+workspace_aware_agents: true
+sous_chef:
+  enabled: true
+profiles:
+  test:
+    display_name: Test
+`,
+	);
+	const client = await connect(
+		{...first, repo: other},
+		{...envOf('KEY-1', first), PAPPARDELLE_BACKEND: 'rex'},
+	);
+	expect(client.getInstructions()).toContain('Sous-chef mode is on');
+	const listed = await client.callTool({name: 'spaces_list', arguments: {}});
+	expect(listed.isError, text(listed)).toBeFalsy();
+	expect(JSON.parse(text(listed))).toMatchObject({spaces: []});
 });
 
 test('link_pr verifies through gh from the source repository and saves the link', async () => {
@@ -356,26 +496,7 @@ tmuxTest(
 	'a call still running when the client closes stdin is stopped with the server',
 	async () => {
 		const f = fixture();
-		const tmux = (...args: string[]) =>
-			spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
-				encoding: 'utf8',
-				env: f.env,
-				timeout: 5000,
-			});
-		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'idle', 'sleep 600');
-		const socket = tmux(
-			'display-message',
-			'-p',
-			'#{socket_path}',
-		).stdout.trim();
-		teardown(() => {
-			if (socket.startsWith(f.tmuxDir))
-				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: f.env});
-		});
-		if (!socket.startsWith(f.tmuxDir)) {
-			expect.unreachable(`tmux is not isolated: ${socket}`);
-			return;
-		}
+		startInnerServer(f, 'idle', 'sleep 600');
 
 		const server = spawn(process.execPath, [entry], {
 			cwd: f.repo,
@@ -427,27 +548,7 @@ tmuxTest(
 	'companion tools and space_send reach real panes, and quoting survives',
 	async () => {
 		const f = fixture();
-		const tmuxEnv = f.env;
-		const tmux = (...args: string[]) => {
-			const r = spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
-				encoding: 'utf8',
-				env: tmuxEnv,
-				timeout: 5000,
-			});
-			if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.stderr}`);
-			return r.stdout.trim();
-		};
-
-		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'companion-project-KEY-1', 'sleep 600'); // prettier-ignore
-		const socket = tmux('display-message', '-p', '#{socket_path}');
-		teardown(() => {
-			if (socket.startsWith(f.tmuxDir))
-				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: tmuxEnv});
-		});
-		if (!socket.startsWith(f.tmuxDir)) {
-			expect.unreachable(`tmux is not isolated: ${socket}`);
-			return;
-		}
+		const tmux = startInnerServer(f, 'companion-project-KEY-1', 'sleep 600');
 
 		tmux('new-session', '-d', '-s', 'agent-project-KEY-1', '-x', '200', 'cat');
 		prepareSpace(f, 'KEY-1');
@@ -521,26 +622,7 @@ tmuxTest(
 	'space_message reaches a real pane tagged with its sender, and is logged as from that sender',
 	async () => {
 		const f = fixture();
-		const tmux = (...args: string[]) => {
-			const r = spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
-				encoding: 'utf8',
-				env: f.env,
-				timeout: 5000,
-			});
-			if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.stderr}`);
-			return r.stdout.trim();
-		};
-
-		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'agent-project-KEY-1', '-x', '200', 'cat'); // prettier-ignore
-		const socket = tmux('display-message', '-p', '#{socket_path}');
-		teardown(() => {
-			if (socket.startsWith(f.tmuxDir))
-				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: f.env});
-		});
-		if (!socket.startsWith(f.tmuxDir)) {
-			expect.unreachable(`tmux is not isolated: ${socket}`);
-			return;
-		}
+		const tmux = startInnerServer(f, 'agent-project-KEY-1', '-x', '200', 'cat');
 
 		prepareSpace(f, 'KEY-1');
 		prepareSpace(f, 'KEY-2');
@@ -587,27 +669,7 @@ tmuxTest(
 	'space_state reads a real prompt, space_answer approves cleanup and holds a push, space_wait sees it finish',
 	async () => {
 		const f = fixture();
-		const tmuxEnv = f.env;
-		const tmux = (...args: string[]) => {
-			const r = spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
-				encoding: 'utf8',
-				env: tmuxEnv,
-				timeout: 5000,
-			});
-			if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.stderr}`);
-			return r.stdout.trim();
-		};
-
-		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'seed', 'sleep 600'); // prettier-ignore
-		const socket = tmux('display-message', '-p', '#{socket_path}');
-		teardown(() => {
-			if (socket.startsWith(f.tmuxDir))
-				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: tmuxEnv});
-		});
-		if (!socket.startsWith(f.tmuxDir)) {
-			expect.unreachable(`tmux is not isolated: ${socket}`);
-			return;
-		}
+		const tmux = startInnerServer(f, 'seed', 'sleep 600');
 
 		// A stand-in agent: shows a Claude permission prompt for `command`,
 		// records the one key it gets, then drops to an idle prompt. It clears

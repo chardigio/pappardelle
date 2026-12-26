@@ -393,9 +393,15 @@ test("a respelled name another repo's space already holds is left as it is, and 
 	});
 });
 
-test('main follows its checkout when a TUI starts there, not when a space is opened', async () => {
+test('main follows its checkout when a TUI starts there, not when a space is opened, and partners follow main', async () => {
 	const f = await fixture();
 	const first = await f.open('main');
+	const space = await f.open('STA-1');
+	await f.state.daos.spaceIdentities.record({
+		...first,
+		key: 'bot',
+		tmux: {...first.tmux, agentSession: 'agent-bot'},
+	});
 	const moved = {
 		...first,
 		worktreePath: '/moved/repo',
@@ -406,10 +412,20 @@ test('main follows its checkout when a TUI starts there, not when a space is ope
 		kind: 'identity',
 		identity: first,
 	});
-	await f.state.daos.spaceIdentities.moveMain(moved);
+	await f.state.daos.spaceIdentities.moveCheckout(moved);
 	expect(f.state.daos.spaceIdentities.get('main')).toStrictEqual({
 		kind: 'identity',
 		identity: moved,
+	});
+	expect(f.state.daos.spaceIdentities.get('bot')).toMatchObject({
+		identity: {
+			worktreePath: '/moved/repo',
+			tmux: {socket: 'another-socket', agentSession: 'agent-bot'},
+		},
+	});
+	expect(f.state.daos.spaceIdentities.get('STA-1')).toStrictEqual({
+		kind: 'identity',
+		identity: space,
 	});
 });
 

@@ -203,6 +203,11 @@ test('space_get maps onto space get, and all onto space list', async () => {
 		(JSON.parse(outputs[3]!) as Array<{key: string}>).map(each => each.key),
 	).toStrictEqual(['main', 'STA-1']);
 	expect(errors).toStrictEqual([]);
+
+	// A beads key may start with a dash.
+	await state.daos.spaceState.write('-eird-1', {profile: 'dashed'});
+	expect(await run({space: '-eird-1', field: 'profile'})).toBe(0);
+	expect(outputs.at(-1)).toBe('dashed');
 });
 
 test('space_open passes agent_profile to the CLI as --agent-profile', () => {

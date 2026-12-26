@@ -340,6 +340,11 @@ export function holdDelivery(
 			`The message is in ${key}'s input box but didn't send. Check it with space_screen; space_press_keys with Enter submits it:`,
 			message,
 		];
+	if (sent === 'unconfirmed')
+		return [
+			`The message was pasted into ${key}, but not seen to go through, so it may still be in its input box. Check it with space_screen before sending it with space_send:`,
+			message,
+		];
 	return [
 		`The message didn't reach ${key} (${sent}). Send it with space_send once the space is free:`,
 		message,

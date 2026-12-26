@@ -336,9 +336,9 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				args: [
 					'space',
 					'get',
-					...(space === undefined ? [] : [space]),
 					'--json',
-					...(field === undefined ? [] : [`--field=${field}`]),
+					...flags({field}),
+					...(space === undefined ? [] : ['--', space]),
 				],
 			};
 		},
@@ -380,7 +380,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_send',
 		description:
-			"Type a prompt into a space's agent TUI as if the user did: clears the input line, types the text literally, presses Enter. Slash commands are prompts. For a message from you to another agent, use space_message (or SendMessage between Claude spaces). Fails with No active session when the agent's session isn't running: reopen with space_open (resume and wait) first. Fails with Not submitted when the text reached the input box but didn't send: it is still there, so look at space_screen before sending again, since a resend would see it as a draft",
+			"Type a prompt into a space's agent TUI as if the user did: clears the input line, types the text literally, presses Enter. Slash commands are prompts. For a message from you to another agent, use space_message (or SendMessage between Claude spaces). Fails with No active session when the agent's session isn't running: reopen with space_open (resume and wait) first. Fails when the agent's input box isn't on screen: a person may have a dialog such as /model open, so leave it to them and retry later. Fails with Not submitted when the text reached the input box but didn't send: it is still there, so look at space_screen before sending again, since a resend would see it as a draft. Fails with Not confirmed when the text was pasted but not seen in the input box: look at space_screen before sending again, since it may be there or already sent",
 		inputSchema: {
 			key,
 			text: z.string().min(1),
@@ -399,7 +399,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_message',
 		description:
-			"Message another space's agent, or the sous-chef in main. It arrives as [from @<your space>] <text> with a hint to reply the same way, through the receiving agent's own channel where it has one (codex queue, OpenCode's API, agy's inbox) and typed into its input box otherwise. Answer a [from @<key>] message with space_message to that key, only when there is something to say. A refusal (a draft, a prompt or dialog up, no agent running) delivers nothing: carry on, and retry once after space_wait with until idle",
+			"Message another space's agent, or the sous-chef in main. It arrives as [from @<your space>] <text> with a hint to reply the same way, through the receiving agent's own channel where it has one (codex queue, OpenCode's API, agy's inbox) and typed into its input box otherwise. Answer a [from @<key>] message with space_message to that key, only when there is something to say. A refusal (a draft, a prompt or dialog up, no agent running) delivers nothing: carry on, and retry once after space_wait with until idle, or in a few minutes when its input box isn't on screen, since that space already reads idle",
 		inputSchema: {
 			key,
 			text: z.string().min(1),

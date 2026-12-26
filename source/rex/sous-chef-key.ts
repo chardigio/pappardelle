@@ -25,7 +25,7 @@ import {parseAgentKeys} from '../agent-keys.ts';
 import type {BindOutcome, GlobalKeyBinding} from '../backend-port.ts';
 import {describeLockNotTaken, withFileLock} from '../file-lock.ts';
 import {createLogger} from '../logger.ts';
-import {sha256} from '../program-resume.ts';
+import {sha256} from '../sha256.ts';
 import {railResumeArgv} from '../tui-sessions.ts';
 import {REX_LOCK_TIMEOUT_MS, rexArray, type RexClient} from './client.ts';
 import {rexKeyStep} from './keys.ts';

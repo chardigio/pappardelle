@@ -26,8 +26,12 @@ import type {
 	TerminalConfig,
 	VcsConfig,
 } from './config.ts';
+import {formatKeyPath, type KeyPath} from './config-errors.ts';
 import type {AutomationConfig} from './partner-automations.ts';
-import type {PartnerAgentAttach, PartnerAgentConfig} from './partner-agents.ts';
+import type {
+	PartnerAgentAttach,
+	PartnerAgentConfig,
+} from './partner-agent-config.ts';
 import type {IssueTrackerConfig, VcsHostConfig} from './providers/types.ts';
 import type {RailGroupConfig} from './rail-groups.ts';
 
@@ -224,11 +228,13 @@ const config = fields<PappardelleConfig & {experimental: unknown}>({
 });
 
 /** The path of each key under `node` that isn't known. A value of the wrong type is the validator's to report. */
-function unknownIn(node: unknown, known: KnownKeys, at: string): string[] {
+function unknownIn(node: unknown, known: KnownKeys, at: KeyPath): KeyPath[] {
 	if (typeof node !== 'object' || node === null || known.kind === 'value')
 		return [];
-	const pathOf = (key: string) =>
-		Array.isArray(node) ? `${at}[${key}]` : at ? `${at}.${key}` : key;
+	const pathOf = (key: string): KeyPath => [
+		...at,
+		Array.isArray(node) ? Number(key) : key,
+	];
 	if (known.kind === 'each')
 		return Object.entries(node).flatMap(([key, entry]) =>
 			unknownIn(entry, known.entry, pathOf(key)),
@@ -258,5 +264,7 @@ export function unknownKeys(file: {
 	layer: Record<string, unknown> | null;
 }): string[] {
 	const anchored = anchoredKeys(file.content);
-	return unknownIn(file.layer, config, '').filter(key => !anchored.has(key));
+	return unknownIn(file.layer, config, [])
+		.filter(path => path.length > 1 || !anchored.has(String(path[0])))
+		.map(path => formatKeyPath(path));
 }

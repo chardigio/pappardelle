@@ -1,10 +1,12 @@
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {isAlive, stopPids} from '../test/helpers/processes.ts';
+import {stopPids} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
+import {isPidAlive} from './file-lock.ts';
 import {
 	commandFailedMessage,
 	ProcessError,
@@ -12,6 +14,7 @@ import {
 	readProcess,
 	runProcess,
 	runProcessSync,
+	runTiedProcess,
 	startDetached,
 	startProcess,
 	textChunks,
@@ -306,8 +309,92 @@ test('a detached command that times out or is aborted takes what it started with
 		if (stop === 'abort') abort.abort();
 		const ended = await outcome;
 		expect(ended.kind).toBe(stop === 'timeout' ? 'timed-out' : 'signaled');
-		await until(() => !isAlive(grandchild), {what: 'the grandchild to end'});
+		await until(() => !isPidAlive(grandchild), {what: 'the grandchild to end'});
 	}
+});
+
+/** Starts `script` in a bun of its own, with `runTiedProcess` in scope. */
+function startTying(script: string) {
+	const child = spawn(
+		process.execPath,
+		[
+			'--input-type=module',
+			'-e',
+			`import {runTiedProcess} from ${JSON.stringify(moduleUrl)};\n${script}`,
+		],
+		{stdio: ['ignore', 'pipe', 'inherit']},
+	);
+	teardown(() => child.kill('SIGKILL'));
+	const output = {stdout: ''};
+	child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+		output.stdout += chunk;
+	});
+	return {child, output, closed: once(child, 'close')};
+}
+
+test('a process that dies of a signal ends its tied commands and what they started first, even what ignores SIGTERM', async () => {
+	await Promise.all(
+		(['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map(async signal => {
+			const dir = tempDir('pappardelle-subprocess-tied-');
+			const stubborn = executable(
+				dir,
+				'stubborn',
+				`trap "" TERM; echo $$ > "$1.new"; mv "$1.new" "$1"; while :; do sleep 0.1; done`,
+			);
+			const wrapper = executable(dir, 'wrapper', `'${stubborn}' "$1" & wait`);
+			const pidFiles = ['a', 'b'].map(name => path.join(dir, name));
+			const {child, output, closed} = startTying(
+				`await Promise.any(${JSON.stringify(pidFiles)}.map(async file => runTiedProcess(${JSON.stringify(wrapper)}, [file])));
+console.log('returned');`,
+			);
+			await until(() => pidFiles.every(file => fs.existsSync(file)), {
+				what: 'the pids of what the commands started',
+			});
+			const pids = pidFiles.map(file => Number(fs.readFileSync(file, 'utf8')));
+			teardown(async () => stopPids(pids, 0));
+			child.kill(signal);
+			// An impatient second one must not kill it before it has ended them.
+			await Bun.sleep(200);
+			child.kill(signal);
+			expect(await closed).toStrictEqual([null, signal]);
+			await until(() => !pids.some(pid => isPidAlive(pid)), {
+				what: 'what the commands started to end',
+			});
+			expect(output.stdout).toBe('');
+		}),
+	);
+});
+
+test('a process that handles the signal itself keeps its tied commands', async () => {
+	const {child, output, closed} = startTying(`
+process.on('SIGTERM', () => console.log('handled'));
+const running = runTiedProcess('sh', ['-c', 'sleep 0.5; echo kept']);
+console.log('ready');
+const outcome = await running;
+console.log(outcome.kind, outcome.stdout.trim());`);
+	await until(() => output.stdout.includes('ready'), {what: 'the process'});
+	child.kill('SIGTERM');
+	expect(await closed).toStrictEqual([0, null]);
+	expect(output.stdout).toBe('ready\nhandled\nexited kept\n');
+});
+
+test('a tied command is stopped at its limit with what it started', async () => {
+	const {kind} = await runTiedProcess('sh', ['-c', 'sleep 60 & wait'], {
+		timeoutMs: 200,
+	});
+	expect(kind).toBe('timed-out');
+});
+
+test('a tied command leaves no signal listener behind', async () => {
+	const listeners = () => process.listenerCount('SIGTERM');
+	const before = listeners();
+	const running = Promise.all([
+		runTiedProcess('sleep', ['0.1']),
+		runTiedProcess('true', []),
+	]);
+	expect(listeners()).toBe(before + 1);
+	await running;
+	expect(listeners()).toBe(before);
 });
 
 test('a detached command leads a session of its own', async () => {

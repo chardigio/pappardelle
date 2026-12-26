@@ -17,7 +17,11 @@ import {
 	getStateColors,
 } from './config.ts';
 import {validateConfig} from './config-validation.ts';
-import {ConfigNotFoundError, ConfigValidationError} from './config-errors.ts';
+import {
+	configErrorText,
+	ConfigNotFoundError,
+	ConfigValidationError,
+} from './config-errors.ts';
 
 // ============================================================================
 // deepMerge — pure utility tests
@@ -1199,7 +1203,9 @@ profiles:
 		expect(
 			error?.message.includes('profiles.t.initialization_command'),
 		).toBeTruthy();
-		expect(error?.message.includes('cannot both be specified')).toBeTruthy();
+		expect(
+			error?.message.includes('cannot be specified together with'),
+		).toBeTruthy();
 	} finally {
 		cleanup();
 	}
@@ -1222,7 +1228,9 @@ profiles:
 			ConfigValidationError,
 		);
 		expect(error?.message.includes('.pappardelle.yml')).toBeTruthy();
-		expect(error?.message.includes('cannot both be specified')).toBeTruthy();
+		expect(
+			error?.message.includes('cannot be specified together with'),
+		).toBeTruthy();
 	} finally {
 		cleanup();
 	}
@@ -1455,7 +1463,11 @@ state_colors:
 			ConfigValidationError,
 		);
 		expect(error?.errors).toStrictEqual([
-			'state_colors: duplicate state name "in progress" (names are matched case-insensitively)',
+			{
+				path: ['state_colors', 'in progress'],
+				message:
+					'duplicate state name "in progress" (names are matched case-insensitively)',
+			},
 		]);
 	} finally {
 		cleanup();
@@ -1485,12 +1497,13 @@ async function schemaErrors(files: Record<string, string>): Promise<string[]> {
 		});
 		return [];
 	} catch (error) {
-		if (error instanceof ConfigValidationError) return error.errors;
+		if (error instanceof ConfigValidationError)
+			return error.errors.map(error => configErrorText(error));
 		throw error;
 	}
 }
 
-test('a single-file config reports its schema errors without a file name', async () => {
+test('a schema error in a single-file config is labelled with that file', async () => {
 	expect(
 		await schemaErrors({
 			'project/.pappardelle.yml': opusProfile.replace(
@@ -1498,7 +1511,9 @@ test('a single-file config reports its schema errors without a file name', async
 				'    command: claude\n    model: 5\n',
 			),
 		}),
-	).toStrictEqual(['agent_profiles.opus.model: must be a string']);
+	).toStrictEqual([
+		'.pappardelle.yml: agent_profiles.opus.model: must be a string',
+	]);
 });
 
 test('a schema error from the local file is labelled with it', async () => {
@@ -1531,6 +1546,42 @@ test('an error no single file causes stays unlabelled', async () => {
 			'project/.pappardelle.yml': 'profiles: {}\n',
 		}),
 	).toStrictEqual(['version: must be 1']);
+});
+
+test('a setting missing everywhere is not blamed on the only file that is not empty', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml': 'ide_command: 1\nprofiles: {}\n',
+			'project/.pappardelle.yml': '# nothing yet\n',
+		}),
+	).toStrictEqual([
+		'version: must be 1',
+		'~/.pappardelle/.pappardelle.yml: ide_command: must be a string',
+	]);
+});
+
+test('a wrong required setting is labelled with its file, though leaving it out reads the same', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml': '# nothing yet\n',
+			'project/.pappardelle.yml': opusProfile.replace(
+				'version: 1',
+				'version: 2',
+			),
+		}),
+	).toStrictEqual(['.pappardelle.yml: version: must be 1']);
+});
+
+test('a setting wrong in two files is labelled with the one in effect', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml': 'default_emoji: 1\n',
+			'project/.pappardelle.yml': opusProfile,
+			'project/.pappardelle.local.yml': 'default_emoji: 1\n',
+		}),
+	).toStrictEqual([
+		'.pappardelle.local.yml: default_emoji: must be a string when specified',
+	]);
 });
 
 test('a bad value shadowed by a good one in a higher file is no error', async () => {
@@ -1600,6 +1651,32 @@ test('an error about a missing key is labelled with the file that sets its paren
 	]);
 });
 
+test('a setting that does not fit an attach partner is labelled with the file that sets it', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml':
+				'agents:\n  bot:\n    initialization_command: go\n    attach: {socket: a, session: b}\n',
+			'project/.pappardelle.yml': opusProfile,
+			'project/.pappardelle.local.yml': 'agents:\n  bot:\n    emoji: B\n',
+		}),
+	).toStrictEqual([
+		'~/.pappardelle/.pappardelle.yml: agents.bot.initialization_command: does not apply to an attach agent',
+	]);
+});
+
+test('a state name spelled twice in one file is labelled with it, though another file sets colors too', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml':
+				'state_colors:\n  In Progress: cyan\n  in progress: red\n',
+			'project/.pappardelle.yml': opusProfile,
+			'project/.pappardelle.local.yml': 'state_colors:\n  Done: green\n',
+		}),
+	).toStrictEqual([
+		'~/.pappardelle/.pappardelle.yml: state_colors."in progress": duplicate state name "in progress" (names are matched case-insensitively)',
+	]);
+});
+
 test('an error under a name with a dot is labelled with its file', async () => {
 	expect(
 		await schemaErrors({
@@ -1660,6 +1737,21 @@ test('a bad keybinding in a higher file stays unlabelled', async () => {
 `,
 		}),
 	).toStrictEqual(['keybindings[1].key: "q" conflicts with built-in shortcut']);
+});
+
+test('a bad keybinding is labelled with its file when no other file has any', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml': opusProfile,
+			'project/.pappardelle.local.yml': `keybindings:
+  - key: q
+    name: Q
+    run: echo q
+`,
+		}),
+	).toStrictEqual([
+		'.pappardelle.local.yml: keybindings[0].key: "q" conflicts with built-in shortcut',
+	]);
 });
 
 test('a keybinding error names no file, since merging re-indexes the bindings', async () => {

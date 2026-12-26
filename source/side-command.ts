@@ -4,9 +4,14 @@
 // without the agent pane's PAPPARDELLE_* and TMUX* variables.
 
 import {homedir} from 'node:os';
+import path from 'node:path';
 import {unwrapCommand} from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
-import {expandHome} from './expand-home.ts';
+
+/** The home an agent started in `cwd` with `env` keeps its files in. */
+export function agentHome(env: NodeJS.ProcessEnv, cwd: string): string {
+	return path.resolve(cwd, env['HOME'] || homedir());
+}
 
 /** A profile's command word with the environment its command line sets. */
 export type SideCommandTarget = {
@@ -17,8 +22,12 @@ export type SideCommandTarget = {
 
 export function profileSideCommand(
 	profile: Pick<ResolvedAgentProfile, 'command' | 'env'>,
+	baseEnv: NodeJS.ProcessEnv = process.env,
 ): SideCommandTarget | null {
-	const unwrapped = unwrapCommand(profile.command);
+	const unwrapped = unwrapCommand(
+		profile.command,
+		profile.env?.['HOME'] || baseEnv['HOME'] || homedir(),
+	);
 	return unwrapped
 		? {
 				command: unwrapped.word,
@@ -57,8 +66,5 @@ export function sideCommandSpawn(
 			([name]) => !dropped.has(name),
 		),
 	);
-	return {
-		executable: expandHome(target.command, env['HOME'] || homedir()),
-		env,
-	};
+	return {executable: target.command, env};
 }

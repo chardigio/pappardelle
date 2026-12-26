@@ -4,11 +4,12 @@
 // ~/.pappardelle and could reach the live tmux server every agent runs in.
 import os from 'node:os';
 import path from 'node:path';
-import {herdrHostEnv, isHostPappardelleEnv, rexHostEnv} from './env.ts';
+import {isDroppedForTestRuns} from './env.ts';
 import {tmuxGuardProblems} from './tmux-guard-check.ts';
 import {
 	HC_GUARDED_BINARIES,
-	TEST_CODEX_STANDIN,
+	STANDIN_AGENTS,
+	TEST_AGENT_STANDINS,
 	TEST_HC_GUARD,
 	TEST_HOME,
 	TEST_REX_GUARD,
@@ -35,13 +36,7 @@ const problems = [
 		`TMPDIR is ${env['TMPDIR'] ?? 'unset'}`,
 	process.cwd() !== repoRoot && `the working directory is ${process.cwd()}`,
 	...Object.keys(env)
-		.filter(name => isHostPappardelleEnv(name))
-		.map(name => `${name} is set`),
-	...herdrHostEnv
-		.filter(name => env[name] !== undefined)
-		.map(name => `${name} is set`),
-	...rexHostEnv
-		.filter(name => env[name] !== undefined)
+		.filter(name => isDroppedForTestRuns(name))
 		.map(name => `${name} is set`),
 	// The hc guard keeps hc, herdr and herdr-app off the user's own core,
 	// session and window, and off cores that would outlive the run.
@@ -52,9 +47,11 @@ const problems = [
 	// The rex guard keeps rex off the user's own Rex server.
 	Bun.which('rex') !== path.join(env[TEST_REX_GUARD] ?? '', 'bin', 'rex') &&
 		'rex on PATH is not the test rex guard',
-	Bun.which('codex') !==
-		path.join(env[TEST_CODEX_STANDIN] ?? '', 'bin', 'codex') &&
-		'codex on PATH is not the test codex stand-in',
+	...STANDIN_AGENTS.filter(
+		name =>
+			Bun.which(name) !==
+			path.join(env[TEST_AGENT_STANDINS] ?? '', 'bin', name),
+	).map(name => `${name} on PATH is not the test ${name} stand-in`),
 ].filter(problem => typeof problem === 'string');
 
 if (problems.length > 0) {
