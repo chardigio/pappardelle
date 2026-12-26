@@ -10,7 +10,9 @@ function read(command: string) {
 /** What the last word of each `rm` can be, and where it can run. */
 function targets(command: string) {
 	return read(command)
-		.filter(({words}) => words[0]?.spelled === 'rm')
+		.filter(
+			({words, dropped}) => words[0]?.spelled === 'rm' && dropped.length === 0,
+		)
 		.map(({words}) => words.at(-1)!.values);
 }
 
@@ -33,6 +35,17 @@ test('a word is every string the paths to it allow', () => {
 	// bash splits this into two words.
 	expect(targets('D="/a /b"; rm $D')).toStrictEqual([null]);
 	expect(targets('D="/a /b"; rm "$D"')).toStrictEqual([['/a /b']]);
+});
+
+test('a word that may be empty is read with it and without it', () => {
+	const words = (command: string) =>
+		read(command)
+			.filter(({words}) => words[0]?.spelled === 'git')
+			.map(({words}) => words.slice(1).map(({spelled}) => spelled));
+	expect(words('E=; git $E push')).toStrictEqual([['', 'push'], ['push']]);
+	expect(words('git $E push')).toStrictEqual([['$E', 'push'], ['push']]);
+	expect(words('E=; git "$E" push')).toStrictEqual([['', 'push']]);
+	expect(words('E=a; git $E push')).toStrictEqual([['a', 'push']]);
 });
 
 test('mktemp gives a new path when it works and nothing when it fails', () => {

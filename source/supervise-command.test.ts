@@ -71,6 +71,7 @@ const space = (key: string): Caller => ({kind: 'space', key});
 const worktree = '/home/u/.worktrees/repo/STA-1';
 const policy: ApprovalPolicy = {
 	worktree,
+	mainRoot: '/home/u/repo',
 	roots: ['/tmp/'],
 	reserved: ['/tmp/tmux-'],
 	shared: ['/tmp/claude-1000'],

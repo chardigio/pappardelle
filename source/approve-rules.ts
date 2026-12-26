@@ -12,6 +12,8 @@ export type ApprovalVerdict =
 export type ApprovalPolicy = {
 	/** The space's worktree. Null for the main checkout, which every space shares. */
 	worktree: string | null;
+	/** The main checkout, whose agent configuration is the user's. */
+	mainRoot: string;
 	/** Temp directories: anything strictly below one is inside the space. */
 	roots: readonly string[];
 	/**

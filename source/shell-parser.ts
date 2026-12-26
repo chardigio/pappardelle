@@ -148,6 +148,8 @@ export function runsSubscript(text: string): boolean {
 	return false;
 }
 
+/** An assignment with a \\⏎ before its =: D\\⏎=x, D+\\⏎=x. */
+const SPLIT_NAME = /^[A-Za-z_][^=\s]*\\\n(?:[^=\s]|\\\n)*=/;
 /** A NAME[ that a word starts with, or an element's [. */
 const SUBSCRIPT = /^(?:[A-Za-z_]\w*)?\[/;
 
@@ -405,6 +407,8 @@ class Parser {
 			const option = this.match(/-p(?=\s)/y);
 			if (option) this.at += option[0].length;
 			this.blanks();
+			// bash skips a -- here, and other shells run it.
+			if (this.char === '-') this.fail('an option of time');
 			return this.pipeline();
 		}
 
@@ -713,7 +717,7 @@ class Parser {
 				// bash reads on to the ] of a[ #], and joins D\⏎=x.
 				if (words.length === 0 || DECLARES.has(words[0]!.source)) {
 					this.closesSubscript(word);
-					if (/^[A-Za-z_]\w*\\\n[^=\s]*=/.test(word.source))
+					if (SPLIT_NAME.test(word.source))
 						this.fail('a name split by a line break');
 				}
 
@@ -855,6 +859,15 @@ class Parser {
 		}
 
 		if (this.at === start) this.unexpected();
+		const [only, ...more] = parts;
+		// zsh ends a group at a bare }, so { a } always { b } runs b.
+		if (
+			more.length === 0 &&
+			only?.kind === 'text' &&
+			!only.quoted &&
+			/^[{}]$/.test(only.text)
+		)
+			this.fail(`a ${only.text} that may start or end a block`);
 		return {
 			source: this.source.slice(start, this.at),
 			parts,
@@ -1035,7 +1048,7 @@ class Parser {
 		if (text.endsWith('@P') || text.startsWith('(') || /^!.*=/.test(text))
 			this.fail('an expansion that evaluates a variable');
 		const part = opaque(inner);
-		const sets = /^\W*([A-Za-z_]\w*)(?:\[[^\]]*\])?:{0,2}=/.exec(text)?.[1];
+		const sets = /^\W*([A-Za-z_]\w*)(?:\[.*\])?:{0,2}=/s.exec(text)?.[1];
 		return sets ? {...part, sets: [...part.sets, sets]} : part;
 	}
 
