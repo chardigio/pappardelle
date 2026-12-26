@@ -4,6 +4,7 @@
 import {readBlockMetaMap, resolveBlockMeta} from './block-meta.ts';
 import {
 	blockOwnsRepo,
+	invalidateRepoSession,
 	listBlocks,
 	resolveRepoSession,
 	type RexPlace,
@@ -33,7 +34,7 @@ export type RexSessionFollower = {
 
 /**
  * Follow the events of the Rex session holding `repo`'s blocks, connecting
- * again when the session does not exist yet or the stream drops.
+ * again when the session does not exist yet, is destroyed or the stream drops.
  */
 export function followRepoSession(
 	repo: string,
@@ -68,6 +69,11 @@ export function followRepoSession(
 			event.payload['session_id'] === activeSessionId
 		) {
 			follower.destroyed?.();
+			// Rex keeps the stream of a destroyed session open, so it never ends
+			// by itself.
+			stream?.close();
+			stream = undefined;
+			scheduleRetry();
 		}
 	};
 
@@ -75,6 +81,8 @@ export function followRepoSession(
 		if (stopped || retryTimer) return;
 		retryTimer = setTimeout(() => {
 			retryTimer = undefined;
+			// The session may be gone, and another in its place.
+			invalidateRepoSession(repo, client);
 			void connect();
 		}, retryMs);
 		retryTimer.unref();

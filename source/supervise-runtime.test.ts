@@ -504,6 +504,7 @@ test('the waits of a command share one watch, which keeps a change made between 
 	);
 
 	for (let wait = 0; wait < 3; wait++) await deps.waitForStatusChange(50);
+	await until(() => fake.subscriberCount() > 0, {what: 'the watch to start'});
 	expect(fake.methods.filter(name => name === 'events.subscribe')).toHaveLength(
 		1,
 	);
