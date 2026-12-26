@@ -324,6 +324,7 @@ test('a command waiting on a client that another command timed out answers timed
 		path.join(dir, 'tmux'),
 		[
 			'#!/bin/sh',
+			'for arg do [ "$arg" = "#{version}" ] && echo 3.8 && exit; done',
 			'for arg do [ "$arg" = -C ] && break; done',
 			'[ "$arg" = -C ] || exit 1',
 			String.raw`printf '%%begin 1 1 0\n%%end 1 1 0\n%%begin 1 2 0\n%%end 1 2 0\n'`,

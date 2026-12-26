@@ -34,7 +34,7 @@ import {
 	defaultServerTmuxRunner,
 	displayMessageInPaneAsync,
 	dropDraggedWidths,
-	enableTmuxControlClients,
+	connectTmuxControlClients,
 	focusPane,
 	forgetViewedSpace,
 	getCurrentlyViewingSpace,
@@ -216,7 +216,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 		},
 
 		async setup(inputs): Promise<SetupOutcome> {
-			enableTmuxControlClients();
+			connectTmuxControlClients(deps.spaces.innerSocket);
 			// The viewer frames start with the layout, and their command line
 			// says whether the terminal reads image files.
 			await prepareCompanionGraphics(viewer);
@@ -387,13 +387,16 @@ export function tmuxLayoutSession(
 						await syncCompanionSplits(viewer, layout, viewing, {run: deps.run});
 				} else {
 					layout = reconciled.layout;
-					// Replaces the watch on the viewer that is gone.
-					if (stopAgentSize)
+					// The viewer it watched is gone.
+					if (stopAgentSize) {
+						stopAgentSize();
 						stopAgentSize = watchAgentViewerSize(
 							viewer,
 							layout.agentViewerPaneId,
 							deps.run,
 						);
+					}
+
 					// The new viewers show the space again, splits included.
 					takePendingSplitSync(viewer);
 				}

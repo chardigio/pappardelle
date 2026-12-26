@@ -8,12 +8,16 @@ import {runProcess} from './subprocess.ts';
 import {spawnTmuxRunner} from './tmux.ts';
 import {tmuxFailure, type TmuxResult} from './tmux-result.ts';
 
-/** A `tmux` that runs `controlClient` when started as one, else `command`. */
+/**
+ * A `tmux` that runs `controlClient` when started as one, else `command`,
+ * for a server that is safe to connect one to.
+ */
 function fakeTmux(dir: string, command: string, controlClient = command): void {
 	fs.writeFileSync(
 		path.join(dir, 'tmux'),
 		[
 			'#!/bin/sh',
+			'for arg do [ "$arg" = "#{version}" ] && echo 3.8 && exit; done',
 			'for arg do [ "$arg" = -C ] && break; done',
 			`[ "$arg" = -C ] && ${controlClient}`,
 			command,
@@ -100,6 +104,37 @@ test('a control client that times out while it starts answers timed-out without 
 		),
 	).toStrictEqual([timedOut(300), 'tmux timed out after 0.3 s']);
 	expect(fs.existsSync(ran)).toBe(false);
+});
+
+// The server may be older than the `tmux` on PATH, too old for a client.
+test('a server that does not say its version in time gets no control client', async () => {
+	const dir = tempDir('papp-tmux-timeout-');
+	const connected = path.join(dir, 'connected');
+	fs.writeFileSync(
+		path.join(dir, 'tmux'),
+		[
+			'#!/bin/sh',
+			'case "$*" in',
+			"*'#{version}'*) exec sleep 30 ;;",
+			"-V) echo 'tmux 3.8' ;;",
+			`*' -C '*) : > '${connected}' ;;`,
+			'*) echo ran ;;',
+			'esac',
+		].join('\n'),
+		{mode: 0o755},
+	);
+
+	expect(
+		await runWithFakeTmux(
+			dir,
+			[
+				'enableTmuxControlClients();',
+				"const result = await tmuxRunner()(['-L', 'fake', 'list-sessions']);",
+				'console.log(JSON.stringify(result));',
+			].join('\n'),
+		),
+	).toStrictEqual({status: 0, stdout: 'ran\n', stderr: ''});
+	expect(fs.existsSync(connected)).toBe(false);
 });
 
 test('a command queued on a control client that never starts runs as a process', async () => {
