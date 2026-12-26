@@ -39,6 +39,7 @@ import {
 	mainRootOf,
 	namedMainRoot,
 	repoNameOf,
+	sessionRepo,
 	type CheckoutLookup,
 } from './space-target.ts';
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -492,9 +493,7 @@ async function target(
 			repo: caller.checkout.repoName,
 			typed: false,
 		};
-	// A session started in a nested repo has a git dir that names that repo,
-	// so its own space's repo comes from its environment.
-	const repo = deps.env['PAPPARDELLE_REPO']?.trim() || repoNameOf(checkout);
+	const repo = sessionRepo(deps.env, repoNameOf(checkout));
 	return repo === undefined
 		? {kind: 'not-in-a-repo'}
 		: {kind: 'space', key: caller.key, repo, typed: false};

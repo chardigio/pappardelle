@@ -38,11 +38,12 @@ export function promptsFor(
 		}
 
 		case 'opencode': {
-			return opencodePrompts({
-				service: opencodeService(endpoint.command),
-				cwd: endpoint.command.cwd,
-				ownServer: endpoint.ownServer,
-			});
+			return endpoint.unreachable === null
+				? opencodePrompts({
+						service: opencodeService(endpoint),
+						cwd: endpoint.command.cwd,
+					})
+				: screenOnly(endpoint.unreachable);
 		}
 
 		case 'codex': {

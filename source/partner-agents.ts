@@ -1,6 +1,7 @@
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {
+	checkAgentProfile,
 	getCompanionCommand,
 	getDangerouslySkipPermissions,
 	getNamedAgentProfile,
@@ -35,7 +36,8 @@ import {
 import {shellQuote} from './shell-quote.ts';
 import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
 import {childrenOf, type Stations} from './station.ts';
-import {claudeProjectDir} from './space-state.ts';
+import {claudeProjectDir, type LaunchedAgentProfile} from './space-state.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
 /**
  * A session that runs outside Pappardelle, on its own tmux server. The
@@ -404,6 +406,30 @@ export function heldPartners(
 }
 
 /**
+ * Whether a partner launched on OpenCode, in `agents:` or held, has sessions
+ * in the main checkout beside main's.
+ */
+export function sharesOpencodeDirectory(
+	config: PappardelleConfig,
+	stations: Stations,
+	/** What Pappardelle last launched a partner on; an attach partner has none. */
+	lastLaunched: (partner: string) => LaunchedAgentProfile | undefined,
+): boolean {
+	const held = heldPartners(config, stations);
+	const configured = listPartnerAgents(config)
+		.filter(agent => !agent.attach)
+		.map(agent => agent.name);
+	return [...configured, ...held].some(partner => {
+		const last = lastLaunched(partner);
+		if (!last) return false;
+		// A profile deleted along with its partner may have been OpenCode's.
+		return checkAgentProfile(config, last.name).kind === 'known'
+			? isOpencodeCommand(getNamedAgentProfile(config, last.name).command)
+			: !last.isClaude;
+	});
+}
+
+/**
  * The session keys the startup reaper must keep: the registered workspaces,
  * every configured partner agent, whose sessions are not in the registry,
  * and the held partners that have stored session names. A partner removed
@@ -501,9 +527,6 @@ function partnerDir(repoName: string, name: string, home: string): string {
 /**
  * The agent profile a partner runs: its own, else the top-level one. An
  * attach partner is started elsewhere, so nothing records what it last ran.
- * OpenCode's shared service runs one MCP server for the main checkout, which
- * answers a partner there as the main space, so a launched partner's OpenCode
- * gets a server of its own.
  */
 export function partnerAgentProfile(
 	config: PappardelleConfig,
@@ -514,9 +537,18 @@ export function partnerAgentProfile(
 		config,
 		agent.agent_profile || resolveAgentProfileName(config),
 	);
-	return !agent.attach &&
-		isOpencodeCommand(profile.command) &&
-		!hasOwnOpencodeServer(profile)
+	return agent.attach ? profile : launchedPartnerProfile(profile);
+}
+
+/**
+ * `profile` as a partner is launched on it. OpenCode's shared service runs
+ * one MCP server for the main checkout, which answers a partner there as the
+ * main space, so a launched partner's OpenCode gets a server of its own.
+ */
+export function launchedPartnerProfile(
+	profile: ResolvedAgentProfile,
+): ResolvedAgentProfile {
+	return isOpencodeCommand(profile.command) && !hasOwnOpencodeServer(profile)
 		? {
 				...profile,
 				args: profile.args ? `--standalone ${profile.args}` : '--standalone',
@@ -627,21 +659,30 @@ export function partnerAgentRows(
  * Give each configured partner the identity a space gets when idow creates
  * it. A partner has no idow run: without this a runtime that looks a space
  * up by its stored names (tmux) can start nothing for it. A partner that has
- * an identity keeps it, since its session may run under those names.
+ * an identity keeps its names, since its session may run under them.
  */
 export async function recordPartnerIdentities(
-	identities: Pick<SpaceIdentityDao, 'record'>,
+	identities: Pick<SpaceIdentityDao, 'get' | 'moveCheckout'>,
 	config: Pick<PappardelleConfig, 'agents'> | null | undefined,
 	space: {repo: string; mainRoot: string; socket: string},
 ): Promise<void> {
+	// A verb may run from another clone, and only a TUI start moves main.
+	const main = identities.get(MAIN_WORKTREE_KEY);
+	const {worktreePath, socket} =
+		main.kind === 'identity'
+			? {
+					worktreePath: main.identity.worktreePath,
+					socket: main.identity.tmux.socket,
+				}
+			: {worktreePath: space.mainRoot, socket: space.socket};
 	for (const agent of listPartnerAgents(config)) {
 		// One at a time: the store takes one writer.
-		await identities.record(
+		await identities.moveCheckout(
 			newSpaceIdentity({
 				repo: space.repo,
 				key: agent.name,
-				worktreePath: space.mainRoot,
-				socket: space.socket,
+				worktreePath,
+				socket,
 			}),
 		);
 	}

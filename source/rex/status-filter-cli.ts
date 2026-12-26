@@ -5,7 +5,12 @@
 
 import {constants} from 'node:os';
 import process from 'node:process';
-import {ProgramStatusStore, TerminalStatusParser} from '../program-status.ts';
+import {ExitWatch} from '../exit-watch.ts';
+import {
+	ProgramStatusStore,
+	TerminalStatusParser,
+	type TerminalStatusEvent,
+} from '../program-status.ts';
 import {
 	realTimers,
 	type ProgramStatusSnapshot,
@@ -43,7 +48,6 @@ async function filterStatus(): Promise<void> {
 		start: true,
 	});
 	let latestSnapshot: ProgramStatusSnapshot | undefined;
-	let atShell = false;
 	let lastSend: Promise<void> = Promise.resolve();
 
 	function buildSnapshot(exited: boolean): ProgramStatusSnapshot {
@@ -54,7 +58,7 @@ async function filterStatus(): Promise<void> {
 			pane,
 			authoritative: store.authoritative,
 			exited,
-			atShell,
+			atShell: exits.atShell,
 			updatedAt: Date.now(),
 			records: store.records(),
 			info: store.status(),
@@ -76,17 +80,16 @@ async function filterStatus(): Promise<void> {
 		}
 	});
 
-	const parser = new TerminalStatusParser(event => {
+	const handle = (event: TerminalStatusEvent) => {
+		exits.event(event.type);
 		switch (event.type) {
 			case 'report': {
-				atShell = false;
 				store.apply(event.report);
 				publish(false);
 				break;
 			}
 
 			case 'prompt': {
-				atShell = true;
 				store.processExit();
 				publish(false);
 				break;
@@ -103,6 +106,15 @@ async function filterStatus(): Promise<void> {
 				break;
 			}
 		}
+	};
+
+	const parser = new TerminalStatusParser(handle);
+	const exits = new ExitWatch({
+		pid: () => program.pid,
+		onExit() {
+			handle({type: 'prompt'});
+		},
+		timers: realTimers,
 	});
 
 	let relay: ResumeRelay | undefined;
@@ -126,6 +138,7 @@ async function filterStatus(): Promise<void> {
 		async bytes => {
 			try {
 				parser.feed(bytes);
+				exits.output();
 			} catch {
 				// Status parsing never blocks terminal output.
 			}
@@ -164,6 +177,7 @@ async function filterStatus(): Promise<void> {
 		if (finishing) return;
 		finishing = true;
 		clearInterval(relayTimer);
+		exits.stop();
 		relay?.stop();
 		const trailing = filter.flush();
 		if (trailing.length > 0) process.stdout.write(trailing);

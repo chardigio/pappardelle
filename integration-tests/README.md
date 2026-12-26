@@ -102,6 +102,14 @@ Each scenario has a timeout. Claude uses hooks, while Pi, Codex, OpenCode, and a
 
 `PAPPARDELLE_PROGRAM_STATUS_DIR` moves the monitors' leases. `PAPPARDELLE_STATUS_SOCKET` moves the status daemon's socket. `PAPPARDELLE_TMUX_SOCKET` selects the isolated server. `PAPPARDELLE_PROGRAM_STATUS_TRACE_DIR` enables bounded, parsed-event traces for verification; screen output is never saved by the monitor. `PAPPARDELLE_CLAUDE_CONFIG_PATH` isolates launch-time trust writes in synthetic tests.
 
+## agy's message inbox
+
+```bash
+bun integration-tests/verify-inbox-agy.ts
+```
+
+`space_message` reaches a working agy through the files agy's own agents message each other with, a format agy doesn't document. This check fails when an agy release reads or writes them differently, so run it after each agy update. A real agy (`PAPPARDELLE_AGY_BIN` picks the binary) takes one turn in a throwaway HOME against a stub Gemini API, so it needs no account and spends no quota. It skips when agy isn't installed, and doesn't run in CI, which has no agy. The turn is a `--print` one, so it can't see a format agy uses only in its TUI or only for signed-in accounts.
+
 ## Prerequisites
 
 - **Linear**: `linctl` on your PATH, authenticated (`linctl auth login`)

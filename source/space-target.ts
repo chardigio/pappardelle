@@ -1,7 +1,14 @@
 import path from 'node:path';
 import {NotInGitRepoError} from './config-errors.ts';
-import type {SpaceIdentityDao} from './space-identity.ts';
+import {sameFile} from './same-file.ts';
+import {
+	isUnderWorktree,
+	type SpaceIdentityDao,
+	type SpaceIdentityLookup,
+} from './space-identity.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {runProcessSync, succeeded} from './subprocess.ts';
+import {callerFromEnv} from './supervise-log.ts';
 
 export class NoTargetSpaceError extends Error {
 	constructor() {
@@ -133,11 +140,10 @@ export type CallerSpace =
 
 /**
  * The space the caller is in: PAPPARDELLE_SPACE, else the space whose
- * worktree holds `cwd`. Codex starts MCP servers with a filtered environment
- * and OpenCode from a shared service, so PAPPARDELLE_SPACE reaches them only
- * for a partner, which is launched so that it does, and an agent started by
- * hand in a worktree never had it; all of them run in the space's directory.
- * Outside a git checkout only PAPPARDELLE_SPACE names a space.
+ * worktree holds `cwd`. Codex starts MCP servers with a filtered environment,
+ * and an agent started by hand in a worktree never had PAPPARDELLE_SPACE; both
+ * run in the space's directory. Outside a git checkout only PAPPARDELLE_SPACE
+ * names a space.
  */
 export async function callerSpace(options: {
 	env: NodeJS.ProcessEnv;
@@ -154,4 +160,91 @@ export async function callerSpace(options: {
 	return found.kind === 'identity'
 		? {kind: 'cwd', key: found.identity.key, checkout}
 		: {kind: 'none'};
+}
+
+/**
+ * The repo of the session `env` comes from. One started in a nested repo has a
+ * git dir that names that repo, so its own space's repo is in its environment.
+ */
+export function sessionRepo<T extends string | undefined>(
+	env: NodeJS.ProcessEnv,
+	repoName: T,
+): string | T {
+	return env['PAPPARDELLE_REPO']?.trim() || repoName;
+}
+
+/**
+ * Takes another space's variables out of `env`, so the directory names the
+ * space. OpenCode's shared service starts every directory's MCP server with
+ * the environment of the agent that started the service.
+ */
+export async function dropOthersEnv(options: {
+	env: NodeJS.ProcessEnv;
+	cwd: string;
+	checkout: CheckoutLookup;
+	/** The identities of a repo's spaces. */
+	identities: (repo: string) => Pick<SpaceIdentityDao, 'get' | 'atPath'>;
+}): Promise<void> {
+	const {env, cwd, checkout, identities} = options;
+	const named = callerFromEnv(env);
+	if (named.kind !== 'space' || checkout.kind !== 'checkout') return;
+	const {repoName} = checkout.checkout;
+	const sameRepo = sessionRepo(env, repoName) === repoName;
+	const belongs = await belongsAt(cwd, {
+		key: named.key,
+		sameRepo,
+		own: identities(sessionRepo(env, repoName)),
+		here: await identities(repoName).atPath(cwd),
+	});
+	if (belongs) return;
+
+	delete env['PAPPARDELLE_SPACE'];
+	delete env['PAPPARDELLE_REPO'];
+	// The other session's may be from before the main checkout moved.
+	env['PAPPARDELLE_MAIN_REPO_ROOT'] = checkout.checkout.mainRoot;
+	// A rail started on another backend for one run hands it to its own repo.
+	if (!sameRepo) delete env['PAPPARDELLE_BACKEND'];
+}
+
+/**
+ * Whether a session of `key` may be running at `cwd`, where `here` is the
+ * space or main stored for it, if any. A key with no identity in a directory
+ * of its repo may be a session Pappardelle didn't start.
+ */
+async function belongsAt(
+	cwd: string,
+	session: {
+		key: string;
+		sameRepo: boolean;
+		own: Pick<SpaceIdentityDao, 'get'>;
+		here: SpaceIdentityLookup;
+	},
+): Promise<boolean> {
+	const {key, sameRepo, own, here} = session;
+	const identity = own.get(key);
+	if (identity.kind !== 'identity') return sameRepo || here.kind !== 'identity';
+	const {worktreePath} = identity.identity;
+	// A space's agent may work in a worktree it made. A partner is stored in the
+	// main checkout.
+	if (sameRepo)
+		return (
+			here.kind !== 'identity' ||
+			sameFile(worktreePath, here.identity.worktreePath)
+		);
+	const isMain = key === MAIN_WORKTREE_KEY;
+	const main = own.get(MAIN_WORKTREE_KEY);
+	// An attach partner may run in a repo of its own. A launched one has its own
+	// server, so its name never reaches another repo.
+	if (
+		!isMain &&
+		main.kind === 'identity' &&
+		main.identity.worktreePath === worktreePath
+	)
+		return true;
+	// A child repo cloned into a space is the space's, even with a main stored.
+	return (
+		(here.kind !== 'identity' ||
+			(!isMain && here.identity.key === MAIN_WORKTREE_KEY)) &&
+		isUnderWorktree(worktreePath, cwd)
+	);
 }

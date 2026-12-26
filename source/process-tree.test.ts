@@ -14,6 +14,7 @@ import {
 	parsePsListing,
 	systemProcesses,
 	parseChildForeground,
+	terminalFront,
 } from './process-tree.ts';
 
 /** A directory with one command, a shell script of `body`. */
@@ -41,6 +42,16 @@ test('a child process is found with its parent, user, start time and directory',
 	expect(
 		depthBelow(systemProcesses.processes()!, child.pid!, process.pid),
 	).toBe(1);
+});
+
+test('a process without a terminal has nothing in front', async () => {
+	const child = spawn('sleep', ['30'], {detached: true});
+	teardown(() => child.kill());
+	await new Promise(resolve => {
+		child.once('spawn', resolve);
+	});
+	expect(await terminalFront(child.pid!)).toBeUndefined();
+	expect(await terminalFront(2 ** 22 + 7)).toBeUndefined();
 });
 
 test('a process that is gone has no directory', async () => {

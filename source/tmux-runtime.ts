@@ -26,6 +26,7 @@ import {
 	type StatusPane,
 	type StatusTmuxRunner,
 } from './program-status-monitor.ts';
+import {idsInTurn} from './program-status.ts';
 import {legacyAgentSession, type SpaceIdentity} from './space-identity.ts';
 import {listKnownRepos} from './state-db.ts';
 import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
@@ -176,6 +177,7 @@ function factsOf(
 						atShell: snapshot.atShell,
 						generation: pane.generation,
 						updatedAt: snapshot.updatedAt,
+						sessionsInTurn: idsInTurn(snapshot.records),
 					}
 				: null,
 		cwd: agent.cwd,
@@ -402,7 +404,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		return factsOf(found.agent, found.pane, snapshot);
 	};
 
-	/** The facts of the pane the rail already monitors, while its monitor still may publish. */
+	/** The facts of the pane the rail already monitors, while its monitor still may publish and its agent has not ended. */
 	const knownFacts = async (
 		key: string,
 		session: string,
@@ -417,6 +419,8 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		if (
 			!snapshot ||
 			snapshot.exited ||
+			// The listing may predate the agent's exit.
+			snapshot.atShell ||
 			!(await status.snapshots.monitored(key, found.pane.generation))
 		)
 			return 'stale';
@@ -448,35 +452,10 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		return {kind: 'agent', facts};
 	};
 
-	/**
-	 * The facts with the pane's foreground command read now: a monitored
-	 * pane's listing is the one taken when its monitor attached, so it still
-	 * names the agent after it exits to its shell.
-	 */
-	const currentAgentFacts = async (
-		space: SpaceRef,
-	): Promise<AgentFactsLookup> => {
-		const lookup = await agentFacts(space);
-		const names = identities.get(space.key);
-		if (lookup.kind !== 'agent' || names.kind !== 'identity') return lookup;
-		const session = names.identity.tmux.agentSession;
-		const listed = await listAgentPanes(session);
-		const pane = listed instanceof Map ? listed.get(session) : undefined;
-		if (!pane) return lookup;
-		return {
-			kind: 'agent',
-			facts: {
-				...lookup.facts,
-				currentCommand: pane.command,
-				exited: pane.dead,
-			},
-		};
-	};
-
 	return {
 		async ensureAgent(space, start) {
 			if (start.kind === 'start' && start.relaunch) {
-				const lookup = await currentAgentFacts(space);
+				const lookup = await agentFacts(space);
 				if (lookup.kind === 'agent' && !agentRuns(lookup.facts)) {
 					const ended = await endAgentSession(spaces, space.key, runners.run);
 					if (ended.kind !== 'killed') return ended;

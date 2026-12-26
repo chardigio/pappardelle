@@ -1,6 +1,7 @@
 import {readStatus} from '../test/helpers/tmux-status.ts';
 import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
+import {mkdirSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
@@ -13,7 +14,7 @@ import {
 	testCheckout,
 	spacesNamedBy,
 } from '../test/helpers/state.ts';
-import {setTestEnv} from '../test/helpers/teardown.ts';
+import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
@@ -28,6 +29,8 @@ import {
 import {sanitizedSideEnv} from './side-command.ts';
 import {systemProcesses} from './process-tree.ts';
 import {stateDbPath} from './state-db.ts';
+import {newSpaceIdentity} from './space-identity.ts';
+import {claudeProjectDir} from './space-state.ts';
 
 const NO_TRACKER = {
 	getIssueLineage: async () => unreachable('the tracker is not stubbed'),
@@ -72,8 +75,13 @@ test('a space reports to a sous-chef that is not Claude with space_message', asy
 	);
 });
 
-test("a message goes on a Codex space's queue, and is typed to a Codex partner, whose recorded thread may not be the one it shows", async () => {
-	const state = await testState();
+test("a message goes on a Codex space's queue, and is typed to a Codex partner, held ones too, whose recorded thread may not be the one it shows", async () => {
+	const state = await testState({spaces: ['STA-1']});
+	await state.daos.spaceParents.record({
+		key: 'STA-1',
+		parent: 'held',
+		kind: 'partner',
+	});
 	const deps = await defaultSuperviseDeps(
 		async raw => raw,
 		'tmux',
@@ -90,7 +98,7 @@ test("a message goes on a Codex space's queue, and is typed to a Codex partner, 
 		await readSettings(process.env),
 	);
 	const {started} = systemProcesses.processes()!.get(process.pid)!;
-	for (const key of ['STA-1', 'bot'])
+	for (const key of ['STA-1', 'bot', 'held'])
 		recordAgentSessions(stateDbPath(state.stateDir), state.repo, key, {
 			codex: {sessionId: `thread-${key}`, pid: process.pid, started},
 		});
@@ -99,6 +107,262 @@ test("a message goes on a Codex space's queue, and is typed to a Codex partner, 
 		name: 'codex-queue',
 	});
 	expect(await deps.messageChannel?.('bot', 'main')).toBeNull();
+	expect(await deps.messageChannel?.('held', 'main')).toBeNull();
+});
+
+test("beside a held OpenCode partner, main and the partner are typed into and read from the screen, not through OpenCode's service", async () => {
+	const state = await testState({spaces: ['STA-1']});
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'oc',
+				agent_profiles: {oc: {command: 'opencode'}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	expect(await deps.messageChannel('main', 'STA-1')).toMatchObject({
+		name: 'opencode-api',
+	});
+
+	await state.daos.spaceState.write('bot', {
+		agentProfile: {name: 'oc', isClaude: false},
+	});
+	await state.daos.spaceParents.record({
+		key: 'STA-1',
+		parent: 'bot',
+		kind: 'partner',
+	});
+	expect(await deps.messageChannel('main', 'bot')).toBeNull();
+	expect(await deps.messageChannel('bot', 'main')).toBeNull();
+	expect(await deps.messageChannel('STA-1', 'main')).toMatchObject({
+		name: 'opencode-api',
+	});
+	const prompts = await deps.prompts('main');
+	expect(await prompts.read({permission: null, question: null})).toMatchObject({
+		kind: 'unavailable',
+	});
+});
+
+/** An `opencode` whose service runs and lists the sessions in `listing`, with no prompt pending. */
+function stubOpencode() {
+	const dir = tempDir('stub-opencode-');
+	const listing = path.join(dir, 'sessions.json');
+	const command = path.join(dir, 'opencode');
+	writeFileSync(
+		command,
+		`#!/bin/sh
+case "$*" in
+'service status') echo http://127.0.0.1:4096 ;;
+'api GET /api/session') cat '${listing}' ;;
+*) echo '{"data":[]}' ;;
+esac
+`,
+		{mode: 0o755},
+	);
+	return {
+		command,
+		dir,
+		list(...sessions: Array<{id: string; directory: string; at: number}>) {
+			writeFileSync(
+				listing,
+				JSON.stringify({
+					data: sessions.map(({id, directory, at}) => ({
+						id,
+						location: {directory},
+						time: {updated: at, idle: at, viewed: at},
+					})),
+				}),
+			);
+		},
+	};
+}
+
+test("main's prompts are not looked up in the session a removed OpenCode partner left behind", async () => {
+	const state = await testState();
+	const fake = await terminalCore();
+	setTestEnv('HC_SOCKET', fake.socket);
+	const {command, dir, list} = stubOpencode();
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'herdr',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'oc',
+				agent_profiles: {oc: {command}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	await deps.runtime.ensureAgent(
+		{repo: state.repo, key: 'main'},
+		{
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {command, reportExit: false, cwd: dir, env: {}},
+			}),
+		},
+	);
+	fake.report(fake.terminals[0]!.address, {state: 'idle', app: 'opencode'});
+	const ended = fake.terminals[0]!.status_ms!;
+	const lookup = async () => {
+		const prompts = await deps.prompts('main');
+		return prompts.read({permission: null, question: null});
+	};
+
+	const main = {id: 'ses_main', directory: dir, at: ended};
+	list(main);
+	expect(await lookup()).toEqual({kind: 'none'});
+	list({id: 'ses_partner', directory: dir, at: ended + 60_000}, main);
+	expect(await lookup()).toMatchObject({kind: 'unavailable'});
+});
+
+test.each([
+	[
+		'running in the main checkout',
+		(root: string) =>
+			`printf '0\\t42\\t1700000000\\topencode\\t%s\\n' '${root}'`,
+	],
+	["whose tmux can't be read", () => 'exit 1'],
+])(
+	"prompts of an attach partner %s are not looked up in main's OpenCode session",
+	async (_, script) => {
+		const state = await testState();
+		const checkout = testCheckout(state.repo);
+		const {command, dir, list} = stubOpencode();
+		const tmux = path.join(dir, 'tmux');
+		writeFileSync(
+			tmux,
+			`#!/bin/sh
+${script(checkout.mainRoot)}
+`,
+			{mode: 0o755},
+		);
+		const deps = await defaultSuperviseDeps(
+			async raw => raw,
+			'tmux',
+			state.daos,
+			fixedConfig(
+				testConfig({
+					agent_profile: 'oc',
+					agent_profiles: {oc: {command}},
+					agents: {bot: {attach: {socket: 'bots', session: 'bot', tmux}}},
+				}),
+			),
+			checkout,
+			NO_TRACKER,
+			await readSettings(process.env),
+		);
+		list({id: 'ses_main', directory: checkout.mainRoot, at: Date.now()});
+		const prompts = await deps.prompts('bot');
+		expect(
+			await prompts.read({permission: null, question: null}),
+		).toMatchObject({
+			kind: 'unavailable',
+		});
+	},
+);
+
+test("a held Claude partner's prompt is read from its own transcript, not the newest in the main checkout's folder", async () => {
+	const state = await testState({spaces: ['STA-1']});
+	await state.daos.spaceParents.record({
+		key: 'STA-1',
+		parent: 'held',
+		kind: 'partner',
+	});
+	const checkout = testCheckout(state.repo);
+	await state.daos.spaceIdentities.record(
+		newSpaceIdentity({
+			repo: state.repo,
+			key: 'held',
+			worktreePath: checkout.mainRoot,
+			socket: state.innerSocket,
+		}),
+	);
+	const folder = claudeProjectDir(checkout.mainRoot);
+	mkdirSync(folder, {recursive: true});
+	const now = Date.now();
+	for (const [session, writtenAt] of [
+		['main-session', now],
+		['held-session', now - 60_000],
+	] as const) {
+		const file = path.join(folder, `${session}.jsonl`);
+		writeFileSync(
+			file,
+			JSON.stringify({
+				timestamp: new Date(writtenAt).toISOString(),
+				message: {
+					content: [
+						{
+							type: 'tool_use',
+							id: session,
+							name: 'Bash',
+							input: {command: `echo ${session}`},
+						},
+					],
+				},
+			}),
+		);
+		utimesSync(file, writtenAt / 1000, writtenAt / 1000);
+		teardown(() => {
+			rmSync(file, {force: true});
+		});
+	}
+
+	await writeClaudeStatus(state, {
+		sessionId: 'held-session',
+		workspaceName: 'repo-held',
+		status: 'waiting_for_approval',
+		lastUpdate: now,
+		cwd: checkout.mainRoot,
+	});
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(testConfig({})),
+		checkout,
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	const prompts = await deps.prompts('held');
+	expect(await prompts.read({permission: null, question: null})).toMatchObject({
+		kind: 'prompt',
+		prompt: {action: {command: 'echo held-session'}},
+	});
+});
+
+test("a configured OpenCode partner's prompts are read from the screen, since it has a server of its own", async () => {
+	const state = await testState();
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'oc',
+				agent_profiles: {oc: {command: 'opencode'}},
+				agents: {bot: {}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	const prompts = await deps.prompts('bot');
+	expect(await prompts.read({permission: null, question: null})).toMatchObject({
+		kind: 'unavailable',
+		reason: expect.stringContaining('a server of its own'),
+	});
 });
 
 test('a supervised wait ends early when a hook status or a native status changes', async () => {

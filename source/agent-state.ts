@@ -107,7 +107,7 @@ export type AgentPaneState = {
 	currentCommand?: string | null;
 	/** False when a Claude hook record predates the tmux session's creation. */
 	hookFresh?: boolean;
-	/** The agent's launch wrapper marked its exit, and nothing reported since. */
+	/** The agent ended back to its pane's shell, and nothing reported since. */
 	atShell?: boolean;
 };
 
@@ -142,8 +142,8 @@ export function isShellCommand(command: string | null | undefined): boolean {
 }
 
 /**
- * The agent's launch wrapper marked its exit and nothing has reported since,
- * with a shell, not a restarted agent, in the foreground.
+ * The agent ended back to its pane's shell and nothing has reported since, with
+ * a shell, not a restarted agent, in the foreground.
  */
 export function isBackAtShell(
 	atShell: boolean | undefined,

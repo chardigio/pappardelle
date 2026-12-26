@@ -120,6 +120,8 @@ export type ReportedStatus = {
 	/** Which run of the agent reported; a new run starts a new one. */
 	generation: string;
 	updatedAt: number;
+	/** The agent's own ids of its sessions in a turn, where the backend keeps them. */
+	sessionsInTurn?: readonly string[];
 };
 export type AgentFacts = {
 	reported: ReportedStatus | null;
