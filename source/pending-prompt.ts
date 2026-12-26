@@ -81,6 +81,11 @@ export function screenAction(permission: PermissionPrompt): ApprovalAction {
 				? "part of the command is hidden on screen, so the call can't be read"
 				: "the top of the prompt is off the screen, so the call can't be read",
 		};
+	if (permission.unclear)
+		return {
+			kind: 'unreadable',
+			reason: "the command's own lines look like the prompt's options",
+		};
 	if (permission.files)
 		return permission.files.length === 0
 			? {kind: 'unreadable', reason: "the files this edit writes can't be read"}
