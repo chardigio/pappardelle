@@ -15,22 +15,33 @@ export const MIN_TMUX_VERSION = {major: 3, minor: 4};
  */
 export type TmuxVersion = {version: string; source: 'server' | 'binary'};
 
-async function runTmux(args: string[]): Promise<string | null> {
-	const result = await runProcess('tmux', args, {timeoutMs: 5000});
-	return (succeeded(result) && result.stdout.trim()) || null;
-}
-
 /**
- * The running server's version, which is what Pappardelle's commands run
- * against, or the binary's when no server is running yet.
+ * The version of the running server that `socketArgs` name, the default one
+ * without them, which is what Pappardelle's commands run against, or the
+ * binary's when that server is not running yet. Null when tmux did not
+ * answer: a server too busy to may be older than the binary.
  */
-export async function readTmuxVersion(): Promise<TmuxVersion | null> {
-	const server = await runTmux(['display-message', '-p', '#{version}']);
-	if (server !== null) return {version: server, source: 'server'};
-	const binary = await runTmux(['-V']);
-	return binary === null
-		? null
-		: {version: binary.replace(/^tmux /, ''), source: 'binary'};
+export async function readTmuxVersion(
+	socketArgs: readonly string[] = [],
+): Promise<TmuxVersion | null> {
+	const ask = async (args: readonly string[]) =>
+		runProcess('tmux', args, {timeoutMs: 5000});
+	const server = await ask([
+		...socketArgs,
+		'display-message',
+		'-p',
+		'#{version}',
+	]);
+	if (server.kind !== 'exited') return null;
+	if (succeeded(server) && server.stdout.trim())
+		return {version: server.stdout.trim(), source: 'server'};
+	const binary = await ask(['-V']);
+	return succeeded(binary)
+		? {
+				version: binary.stdout.trim().replace(/^tmux /, ''),
+				source: 'binary',
+			}
+		: null;
 }
 
 /**
@@ -60,11 +71,35 @@ export function parseTmuxVersion(version: string): TmuxRelease | null {
  */
 export function tmuxVersionTooOld(version: string): boolean {
 	const release = parseTmuxVersion(version);
-	if (release === null) return false;
+	return release !== null && isBelow(release, MIN_TMUX_VERSION);
+}
+
+function isBelow(release: TmuxRelease, floor: TmuxRelease): boolean {
 	return (
-		release.major < MIN_TMUX_VERSION.major ||
-		(release.major === MIN_TMUX_VERSION.major &&
-			release.minor < MIN_TMUX_VERSION.minor)
+		release.major < floor.major ||
+		(release.major === floor.major && release.minor < floor.minor)
+	);
+}
+
+// A tmux server below 3.7 crashes, and every session on it ends, when a
+// control client is still connecting as the server has something to tell its
+// control clients (a session made or closed, a client detached) or as that
+// client dies. A `next-3.7` build may lack the fix.
+const CONTROL_CLIENT_FIX = {major: 3, minor: 7};
+
+/**
+ * Whether a server of this version is safe to connect a control client to.
+ * One without a release number is not: a wrong guess ends every agent, and
+ * going without only costs a process per command.
+ */
+export function controlClientSafe(version: string): boolean {
+	const release = parseTmuxVersion(version);
+	return (
+		release !== null &&
+		!isBelow(release, CONTROL_CLIENT_FIX) &&
+		!version.startsWith(
+			`next-${CONTROL_CLIENT_FIX.major}.${CONTROL_CLIENT_FIX.minor}`,
+		)
 	);
 }
 

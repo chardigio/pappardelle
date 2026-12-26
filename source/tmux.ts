@@ -48,63 +48,84 @@ export function tmuxProcessRunner(
 }
 
 // One control-mode client per tmux server, keyed by the socket flags a call
-// carries. A server that refuses one is left to processes.
-const controlClients = new Map<string, TmuxControlClient | null>();
+// carries. A server that refuses one, or that one could crash, is left to
+// processes.
+const controlClients = new Map<string, Promise<TmuxControlClient | null>>();
 let controlClientsEnabled = false;
 
 /**
  * Send this process's tmux commands over long-lived control-mode clients
- * instead of a `tmux` process each. For the TUI, which sends them for as long
- * as it runs; a one-shot subcommand has nothing to gain from a second client.
+ * instead of a `tmux` process each, on servers that are safe to connect one
+ * to. For the TUI, which sends them for as long as it runs; a one-shot
+ * subcommand has nothing to gain from a second client.
  */
 export function enableTmuxControlClients(): void {
 	controlClientsEnabled = true;
 }
+
+/**
+ * Enables control clients and connects to the rail's own server and the inner
+ * one at once, as each first has to say its version.
+ */
+export function connectTmuxControlClients(innerSocket: string): void {
+	enableTmuxControlClients();
+	void controlClient([]);
+	void controlClient(innerTmuxArgs([], innerSocket));
+}
 const CONTROL_FLAGS = 'ignore-size,no-output';
 
-function controlClient(server: string[]): TmuxControlClient | undefined {
+async function controlClient(
+	server: string[],
+): Promise<TmuxControlClient | undefined> {
+	if (!controlClientsEnabled) return undefined;
 	const key = server.join(' ');
-	let client = controlClients.get(key);
-	if (client === undefined) {
-		const pane = process.env['TMUX_PANE'];
-		if (server.length === 0 && !(process.env['TMUX'] && pane)) {
-			client = null;
-		} else {
-			// The rail's own session is there to join on its server. Any other
-			// server gets a session that lasts exactly as long as this client.
-			const session = `pappardelle-control-${process.pid}`;
-			client = new TmuxControlClient(
-				server.length === 0
-					? ['-C', 'attach-session', '-f', CONTROL_FLAGS, '-t', pane!]
-					: [
-							...server,
-							'-C',
-							'new-session',
-							'-f',
-							CONTROL_FLAGS,
-							'-s',
-							session,
-							'tail -f /dev/null',
-							';',
-							'set-option',
-							'-t',
-							exactSessionTarget(session),
-							'destroy-unattached',
-							'on',
-						],
-				{cwd: TMUX_SERVER_CWD},
-			);
-		}
-
-		controlClients.set(key, client);
+	let connecting = controlClients.get(key);
+	if (!connecting) {
+		connecting = connectControlClient(server);
+		controlClients.set(key, connecting);
 	}
 
-	if (client && !client.usable) {
-		controlClients.set(key, null);
-		return undefined;
+	const client = await connecting;
+	return client?.usable ? client : undefined;
+}
+
+async function connectControlClient(
+	server: string[],
+): Promise<TmuxControlClient | null> {
+	const pane = process.env['TMUX_PANE'];
+	if (server.length === 0 && !(process.env['TMUX'] && pane)) return null;
+	const running = await readTmuxVersion(server);
+	if (!running || !controlClientSafe(running.version)) {
+		log.info(
+			`No control client for the ${server.join(' ') || "rail's own"} tmux server (version ${running?.version ?? 'unknown'}): running a tmux process per command`,
+		);
+		return null;
 	}
 
-	return client ?? undefined;
+	// The rail's own session is there to join on its server. Any other
+	// server gets a session that lasts exactly as long as this client.
+	const session = `pappardelle-control-${process.pid}`;
+	return new TmuxControlClient(
+		server.length === 0
+			? ['-C', 'attach-session', '-f', CONTROL_FLAGS, '-t', pane!]
+			: [
+					...server,
+					'-C',
+					'new-session',
+					'-f',
+					CONTROL_FLAGS,
+					'-s',
+					session,
+					'tail -f /dev/null',
+					';',
+					'set-option',
+					'-t',
+					exactSessionTarget(session),
+					'destroy-unattached',
+					'on',
+				],
+		{cwd: TMUX_SERVER_CWD},
+	);
 }
 
 /**
@@ -120,9 +141,7 @@ export function tmuxRunner(
 		const server = hasSocket ? args.slice(0, 2) : [];
 		const command = controlCommandLine(hasSocket ? args.slice(2) : args);
 		const client =
-			controlClientsEnabled && command !== undefined
-				? controlClient(server)
-				: undefined;
+			command === undefined ? undefined : await controlClient(server);
 		if (!client) return runTmuxProcess(args);
 		let timedOut = false;
 		// A client that stops answering is not asked again, and every command
@@ -239,7 +258,11 @@ import {
 import {sameFile} from './same-file.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {shellQuote} from './shell-quote.ts';
-import {BEFORE_TMUX_3_6} from './tmux-version.ts';
+import {
+	BEFORE_TMUX_3_6,
+	controlClientSafe,
+	readTmuxVersion,
+} from './tmux-version.ts';
 import {listOpenSpaces, type SpaceRegistryDao} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
@@ -1649,35 +1672,90 @@ async function setInnerDefaultSize(
 	}
 }
 
+type FollowedFormat = {name: string; target: string; format: string};
+
 /**
  * Calls `onValue` with what `format` gives on `target`, at first and each
- * time it changes, over the server's control client. Following `name` again
- * replaces what followed it before. Without a control client nothing is
- * followed.
+ * time it changes: over the server's control client, or on a server without
+ * one by asking as often as tmux checks a subscription. Only the TUI, which
+ * enables control clients, follows anything. Stop following `name` before
+ * following it again.
  */
 function followFormat(
 	server: string[],
-	{name, target, format}: {name: string; target: string; format: string},
+	followed: FollowedFormat,
 	onValue: (value: string) => void,
 ): () => void {
-	const client = controlClientsEnabled ? controlClient(server) : undefined;
-	if (!client) return () => {};
-	client.onSubscription(name, onValue);
-	// Not a caller's runner: tmux reports to the client that subscribed.
-	void readTmux(runTmux, [
-		...server,
-		'refresh-client',
-		'-B',
-		`${name}:${target}:${format}`,
-	]).catch((error: unknown) => {
-		log.warn(
-			`Could not follow ${name}`,
-			error instanceof Error ? error : undefined,
-		);
-	});
-	return () => {
-		client.onSubscription(name, null);
+	const {name, target, format} = followed;
+	const stopped = new AbortController();
+	const follow = async () => {
+		const client = await controlClient(server);
+		if (stopped.signal.aborted) return;
+		if (!client) {
+			pollFormat(server, followed, onValue, stopped.signal);
+			return;
+		}
+
+		client.onSubscription(name, onValue);
+		stopped.signal.addEventListener('abort', () => {
+			client.onSubscription(name, null);
+		});
+		// Not a caller's runner: tmux reports to the client that subscribed.
+		await readTmux(runTmux, [
+			...server,
+			'refresh-client',
+			'-B',
+			`${name}:${target}:${format}`,
+		]);
 	};
+
+	if (controlClientsEnabled)
+		void follow().catch((error: unknown) => {
+			log.warn(
+				`Could not follow ${name}`,
+				error instanceof Error ? error : undefined,
+			);
+		});
+	return () => {
+		stopped.abort();
+	};
+}
+
+const FORMAT_POLL_MS = 1000;
+
+function pollFormat(
+	server: string[],
+	{target, format}: FollowedFormat,
+	onValue: (value: string) => void,
+	stopped: AbortSignal,
+): void {
+	let last: string | undefined;
+	let next: ReturnType<typeof setTimeout> | undefined;
+	const poll = async () => {
+		const answer = await runTmux([
+			...server,
+			'display-message',
+			'-p',
+			...(target ? ['-t', target] : []),
+			format,
+		]);
+		if (stopped.aborted) return;
+		if (answer.status === 0) {
+			const value = answer.stdout.trimEnd();
+			if (value !== last) onValue(value);
+			last = value;
+		}
+
+		next = setTimeout(() => {
+			void poll();
+		}, FORMAT_POLL_MS);
+		next.unref();
+	};
+
+	stopped.addEventListener('abort', () => {
+		clearTimeout(next);
+	});
+	void poll();
 }
 
 // Empty while a pane is zoomed: a zoomed agent viewer is as large as the
@@ -1688,8 +1766,7 @@ const AGENT_VIEWER_SIZE_FORMAT =
 /**
  * Keeps the inner default-size at the agent viewer's size when the border
  * between it and the companion moves, which leaves the rail's size alone and
- * so runs no reconcile. Watching another pane replaces the last. Without a
- * control client the next reconcile catches up.
+ * so runs no reconcile.
  */
 export function watchAgentViewerSize(
 	viewer: TmuxViewer,
@@ -1737,8 +1814,7 @@ const VIEWER_SHELL_POLL_MS = 1000;
  * the space on screen and made it again, which ended its viewer's client. A
  * session that only ends leaves its viewer alone, as does a client the user
  * detached. What the user runs in the shell the viewer left is waited for, as
- * attaching again ends it. Watching again replaces the last watch. Without a
- * control client the viewer stays ended until the space is shown again.
+ * attaching again ends it.
  */
 export function watchAgentReplaced(
 	viewer: TmuxViewer,
@@ -2484,10 +2560,6 @@ async function closeOrphanedViewerPanes(
 
 // A command list that stops part-way has still printed what its earlier
 // commands had to say, which the caller needs.
-//
-// It goes over the control client: tmux 3.4 crashes when a command from
-// another client notifies a control client that is still being set up, and
-// the layout's splits are sent while the control client starts.
 async function runSetup(
 	args: string[],
 ): Promise<{ok: boolean; stdout: string; stderr: string}> {
