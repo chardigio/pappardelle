@@ -308,8 +308,11 @@ test('a report watch follows the session that replaces a destroyed one', async (
 	await until(() => report().length > 0, {what: 'the watch to connect'});
 
 	const [destroyed] = fake.sessions.keys();
+	fake.calls.length = 0;
 	await fake.client.call('session.destroy', {}, {sessionId: destroyed!});
-	await runtime.liveSpaces(space.repo);
+	await until(() => fake.calls.some(({method}) => method === 'session.list'), {
+		what: 'the watch to look for the session again',
+	});
 	await runtime.ensureAgent(space, start);
 	await until(() => report().length > 0, {
 		what: 'the watch to hear of the new session',

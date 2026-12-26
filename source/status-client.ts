@@ -94,7 +94,8 @@ export async function firstChange(
 
 /**
  * Waits on one `watch`, which the first wait starts and `close` ends. A change
- * reported between two waits ends the next one at once.
+ * reported between two waits ends the next one at once. Meant for one wait at
+ * a time: waits that overlap may each last their full `ms`.
  */
 export function changeWaits(watch: (listener: () => void) => () => void): {
 	wait(ms: number): Promise<void>;

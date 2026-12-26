@@ -206,12 +206,13 @@ async function runRex(
 // Rex's embedded Lua caps single lines at 4 KB (too small for PATH or pastes).
 // Rex refuses session calls on a connection that takes no events, and queues
 // each event in the memory of the script, which here never reads them. The
-// `session` scope leaves out the blocks' titles and statuses, which come all
-// day. `session.attach` would bring them back. It would also make the worker
-// own each block it opens, and Rex holds back the app's size for a block that
+// subscription covers every session of the server, but the `session` scope
+// leaves out the blocks' titles and statuses, which come all day.
+// `session.attach` would bring them back. It would also make the worker own
+// each block it opens, and Rex holds back the app's size for a block that
 // another client owns. Reading the queue with `rex.wait` joins a session and
-// widens the scope again. What stays queued is layout changes and clients that
-// join or leave, 0.6 to 0.8 KB each.
+// widens the scope again. Layout changes and clients that join or leave still
+// queue up until the worker ends.
 const LUA_RPC_WORKER = [
 	'assert(rex.call("session.attach_all", {event_scope = "session"}))',
 	'while true do',
