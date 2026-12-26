@@ -17,31 +17,26 @@ test('the mark is taken out of the output wherever a read ends in it, and what f
 			Buffer.from(', and more'),
 		]);
 		expect(output).toBe('last left over, and more');
-		expect(mark.read).toBe(true);
+		expect(mark.found).toBe(true);
 	}
 });
 
 test('the mark is found when it is read a byte at a time', () => {
 	const mark = new OutputEndMark();
-	const reads = [...Buffer.concat([Buffer.from('last'), mark.bytes])];
+	const read = Buffer.concat([Buffer.from('last'), mark.bytes]);
 	expect(
 		passedOn(
 			mark,
-			reads.map(byte => Buffer.of(byte)),
+			Array.from(read, byte => Buffer.of(byte)),
 		),
 	).toBe('last');
-	expect(mark.read).toBe(true);
+	expect(mark.found).toBe(true);
 });
 
-test('output that only starts like the mark is passed on, at the latest when asked for', () => {
+test('output that only starts like the mark is passed on', () => {
 	const mark = new OutputEndMark();
 	expect(
-		passedOn(mark, [
-			Buffer.from('a\u001B'),
-			Buffer.from(']0;title\u0007b\u001B'),
-		]),
+		passedOn(mark, [Buffer.from('a\u001B'), Buffer.from(']0;title\u0007b')]),
 	).toBe('a\u001B]0;title\u0007b');
-	expect(mark.takeHeldBack().toString()).toBe('\u001B');
-	expect(mark.takeHeldBack()).toHaveLength(0);
-	expect(mark.read).toBe(false);
+	expect(mark.found).toBe(false);
 });

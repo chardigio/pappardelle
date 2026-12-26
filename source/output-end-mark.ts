@@ -9,21 +9,14 @@ const ESC = 0x1b;
  * the reading took.
  */
 export class OutputEndMark {
-	/**
-	 * An OSC no terminal knows, so one that ever got it would show nothing.
-	 * Upper case, as a terminal set to `olcuc` would make it.
-	 */
+	/** An OSC no terminal knows, so one that ever got it would show nothing. */
 	readonly bytes = Buffer.from(
-		`\u001B]PAPPARDELLE;${crypto.randomUUID().toUpperCase()}\u0007`,
+		`\u001B]pappardelle-end;${crypto.randomUUID()}\u0007`,
 	);
 
-	private found = false;
-	private heldBack = Buffer.alloc(0);
-
 	/** Whether the mark has been read. */
-	get read(): boolean {
-		return this.found;
-	}
+	found = false;
+	private heldBack = Buffer.alloc(0);
 
 	/**
 	 * Takes the mark out of what is read. A read can end inside the mark, so a
@@ -31,28 +24,22 @@ export class OutputEndMark {
 	 */
 	cut(chunk: Buffer): Buffer {
 		if (this.found) return chunk;
-		const read = Buffer.concat([this.takeHeldBack(), chunk]);
-		const mark = read.indexOf(this.bytes);
+		const output = Buffer.concat([this.heldBack, chunk]);
+		this.heldBack = Buffer.alloc(0);
+		const mark = output.indexOf(this.bytes);
 		if (mark !== -1) {
 			this.found = true;
 			return Buffer.concat([
-				read.subarray(0, mark),
-				read.subarray(mark + this.bytes.length),
+				output.subarray(0, mark),
+				output.subarray(mark + this.bytes.length),
 			]);
 		}
 
-		const start = read.lastIndexOf(ESC);
-		if (start === -1) return read;
-		const tail = read.subarray(start);
-		if (!tail.equals(this.bytes.subarray(0, tail.length))) return read;
+		const start = output.lastIndexOf(ESC);
+		if (start === -1) return output;
+		const tail = output.subarray(start);
+		if (!tail.equals(this.bytes.subarray(0, tail.length))) return output;
 		this.heldBack = tail;
-		return read.subarray(0, start);
-	}
-
-	/** What is held back, which is output after all if the mark never comes. */
-	takeHeldBack(): Buffer {
-		const bytes = this.heldBack;
-		this.heldBack = Buffer.alloc(0);
-		return bytes;
+		return output.subarray(0, start);
 	}
 }

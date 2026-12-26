@@ -19,6 +19,8 @@ void *signal(int, void *);
 int sigprocmask(int, const void *, void *);
 int tcflush(int, int);
 int tcflow(int, int);
+int open(const char *, int, ...);
+long write(int, const void *, unsigned long);
 #if defined(__APPLE__)
 #define GET_SIZE 0x40087468UL
 #define SET_SIZE 0x80087467UL
@@ -27,6 +29,8 @@ int tcflow(int, int);
 #define UNREAD_INPUT 1
 #define STOP_OUTPUT 1
 #define START_OUTPUT 2
+/* O_WRONLY | O_NOCTTY | O_NONBLOCK */
+#define WRITE_NOW 0x20005
 #else
 #define GET_SIZE 0x5413UL
 #define SET_SIZE 0x5414UL
@@ -35,6 +39,7 @@ int tcflow(int, int);
 #define UNREAD_INPUT 0
 #define STOP_OUTPUT 0
 #define START_OUTPUT 1
+#define WRITE_NOW 0x901
 #endif
 int pty_open(int *master, int *slave, char *name, unsigned short *size) {
 	struct winsize w = {size[0], size[1], size[2], size[3]};
@@ -57,6 +62,17 @@ int pty_drop_input(int slave) {
 int pty_start_output(int slave) {
 	tcflow(slave, STOP_OUTPUT);
 	return tcflow(slave, START_OUTPUT);
+}
+/* Writes to the program's side what it has room for, and returns how much that
+   was. O_NONBLOCK needs an open of its own: set on the slave, the program's
+   own reads and writes would get it. */
+int pty_write_now(const char *name, const char *bytes, int length) {
+	long written;
+	int fd = open(name, WRITE_NOW);
+	if (fd < 0) return 0;
+	written = write(fd, bytes, length);
+	close(fd);
+	return written < 0 ? 0 : (int)written;
 }
 /* Between fork and exec the child makes only async-signal-safe calls. */
 int pty_spawn(int master, int slave, char *const argv[], char **envp) {

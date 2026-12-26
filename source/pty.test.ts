@@ -186,27 +186,23 @@ function blockFileThreads(): () => Promise<void> {
 	};
 }
 
+// The second byte ends the read that was waiting when the threads were blocked,
+// and the pty has room for the rest, so the program exits with it unread.
 test('output still in the pty when a program exits is read, however late the reads get their turn', async () => {
 	for (const leftRunning of ['', 'sleep 30 & ']) {
 		let read = 0;
-		const gone = Promise.withResolvers<void>();
 		await using program = start(
-			`${leftRunning}head -c 90000 /dev/zero; exit 3`,
-			async bytes => {
+			`${leftRunning}printf 1; sleep 0.3; printf 2; sleep 0.2; head -c 12000 /dev/zero; exit 3`,
+			bytes => {
 				read += bytes.length;
-				// Held, the stream reads on up to 64 KiB. The rest stays in the
-				// pty, which on Linux has room for it, so the program exits.
-				return gone.promise;
 			},
 		);
 		const readAtExit = program.exited.then(() => read);
 		await until(() => read > 0);
-		await delay(300);
 		const unblock = blockFileThreads();
-		gone.resolve();
-		await delay(300);
+		await delay(1000);
 		await unblock();
-		expect(await readAtExit).toBe(90_000);
+		expect(await readAtExit).toBe(12_002);
 	}
 });
 
