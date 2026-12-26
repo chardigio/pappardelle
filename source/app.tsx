@@ -77,12 +77,7 @@ import {
 } from './close-state-choice.ts';
 import CloseSpaceDialog from './components/CloseSpaceDialog.tsx';
 import {buildGlobalHelpRows} from './components/help-rows.ts';
-import {
-	closeShownPopups,
-	openPopup,
-	runCommandPopup,
-	type PopupHandlers,
-} from './popup/host.ts';
+import {openPopup, runCommandPopup, type PopupHandlers} from './popup/host.ts';
 import {viewIssue} from './popup/issue-viewer.ts';
 import type {CloseSpacePopupProps, PopupSpec} from './popup/spec.ts';
 import {
@@ -495,27 +490,12 @@ export default function App({
 	// A keybinding's command from its key press until it runs, while it reads
 	// the config.
 	const commandStarting = useRef<string | null>(null);
-	// One key reaches the rail's key handler and then the search input's
-	// onChange before it is committed, and a click is not committed before a
-	// key that follows it. Search handlers read the ref so each acts on what
-	// the one before left; the state copy is for drawing.
-	const searchNow = useRef<RailSearch | null>(null);
 	const [search, setSearch] = useState<RailSearch | null>(null);
-	// Until the search row is drawn there is no input to take typed text.
-	const searchInputDrawn = useRef(false);
-	// A search reopened before its closing is drawn gets a new input, not the
-	// closed one with its text.
-	const [searchSession, setSearchSession] = useState(0);
-	const updateSearch = useCallback((next: RailSearch | null) => {
-		if (!next) searchInputDrawn.current = false;
-		searchNow.current = next;
-		setSearch(next);
-	}, []);
 	const isSearching = search !== null;
+	// Read by the highlight watch, which outlives the render it began in.
+	const isSearchingRef = useRef(isSearching);
+	isSearchingRef.current = isSearching;
 	const displaySpacesRef = useRef<SpaceData[]>([]);
-	useEffect(() => {
-		searchInputDrawn.current = isSearching;
-	}, [isSearching, searchSession]);
 	const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
 	// Whether the "Update Pappardelle?" confirm dialog is open. Reached via the
 	// always-available U key (STA-1548) — the banner's U routes here too, so the
@@ -600,7 +580,6 @@ export default function App({
 
 	const [stackedLayout, setStackedLayout] = useState(false);
 	const railNow = useCallback(() => {
-		if (searchNow.current) return null;
 		const {spaces, selectedIndex} = currentSelection();
 		const rows = drawnRailRows({
 			displaySpaces: [
@@ -613,6 +592,12 @@ export default function App({
 		});
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
+	/** The same for a search, which draws no groups. */
+	const flatRailNow = useCallback(() => {
+		const {spaces, selectedIndex} = currentSelection();
+		const rows = flatRailRows(spaces);
+		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
+	}, [currentSelection]);
 	const mainLabel = sousChefLaunch(configMemo) ? SOUS_CHEF_NAME : undefined;
 	/** What the rail shows in place of a space's key, if anything. */
 	const railLabel = useCallback(
@@ -947,18 +932,9 @@ export default function App({
 				case 'next-space':
 				case 'prev-space': {
 					if (dialogOpenRef.current) return;
-					const rail = railNow();
-					const {rows, cursor} =
-						rail ??
-						(() => {
-							const {spaces: currentSpaces, selectedIndex: currentIdx} =
-								currentSelection();
-							const flat = flatRailRows(currentSpaces);
-							return {
-								rows: flat,
-								cursor: resolveCursorRow(flat, currentSpaces[currentIdx]),
-							};
-						})();
+					const {rows, cursor} = isSearchingRef.current
+						? flatRailNow()
+						: railNow();
 					const targetKey =
 						action.kind === 'next-fire'
 							? findNextFireSpaceKey(rows, cursor)
@@ -1003,7 +979,7 @@ export default function App({
 		layout,
 		repoName,
 		railNow,
-		currentSelection,
+		flatRailNow,
 	]);
 
 	// Subscribe to error count for header badge
@@ -1113,14 +1089,11 @@ export default function App({
 	// that teardown must still find a listener.
 	useEffect(() => {
 		const quit = () => {
-			void quitTui(renderer, layout, statusReporter);
+			void quitTui(renderer, {layout, popups, statusReporter});
 		};
 
 		quitOnCtrlC(renderer, quit);
-		quitOnSignals(() => {
-			closeShownPopups(popups);
-			quit();
-		});
+		quitOnSignals(quit);
 	}, [renderer, layout, statusReporter, popups]);
 
 	const dialogRequest = useRef({zoomed: railInputBlocked, revision: 0});
@@ -1281,11 +1254,10 @@ export default function App({
 	// PgUp and PgDown go back to.
 	const sectionMemory = useRef<Partial<Record<RailSection, string>>>({});
 	useEffect(() => {
-		const rail = railNow();
-		const row = rail?.rows[rail.cursor];
-		if (rail && row?.kind === 'space')
-			sectionMemory.current[railSectionOf(rail.rows, rail.cursor)] =
-				row.space.name;
+		const {rows, cursor} = railNow();
+		const row = rows[cursor];
+		if (row?.kind === 'space')
+			sectionMemory.current[railSectionOf(rows, cursor)] = row.space.name;
 	}, [railNow, selectedSpaceName]);
 	/** Shows the selected space again, starting what a show may start now. */
 	const reshowSelected = useCallback(() => {
@@ -2183,6 +2155,8 @@ export default function App({
 							}),
 						repository.current().layers,
 					);
+					// Quitting ended claude, and nothing is left to show a reload.
+					if (popups.isClosed) return;
 					if (exitCode !== 0) {
 						log.warn(`claude for the config fix exited with ${exitCode}`);
 					}
@@ -2268,16 +2242,10 @@ export default function App({
 
 	// Returns whether search took the key.
 	const handleSearchKey = (event: KeyEvent): boolean => {
-		const {current} = searchNow;
-		if (!current) return false;
-		const step = searchKeyStep(
-			current,
-			displaySpacesRef.current,
-			event,
-			searchInputDrawn.current,
-		);
+		if (!search) return false;
+		const step = searchKeyStep(search, displaySpacesRef.current, event);
 		if (step.select) selectSpace(step.select);
-		updateSearch(step.search);
+		setSearch(step.search);
 		return true;
 	};
 
@@ -2296,34 +2264,31 @@ export default function App({
 			return;
 		}
 
-		const rail = railNow();
-		if (rail) {
-			const {rows, cursor} = rail;
-			const step =
-				event.name === 'up' || input === 'k'
-					? -1
-					: event.name === 'down' || input === 'j'
-						? 1
-						: 0;
-			if (step !== 0) {
-				const row = rows[nextSelectableRow(rows, cursor, step)];
-				if (row?.kind === 'space') selectSpace(row.space.name);
-				return;
-			}
+		const {rows, cursor} = railNow();
+		const step =
+			event.name === 'up' || input === 'k'
+				? -1
+				: event.name === 'down' || input === 'j'
+					? 1
+					: 0;
+		if (step !== 0) {
+			const row = rows[nextSelectableRow(rows, cursor, step)];
+			if (row?.kind === 'space') selectSpace(row.space.name);
+			return;
+		}
 
-			if (event.name === 'pageup' || event.name === 'pagedown') {
-				const row =
-					rows[
-						sectionJumpRow(
-							rows,
-							cursor,
-							event.name === 'pageup' ? 'up' : 'down',
-							sectionMemory.current,
-						)
-					];
-				if (row?.kind === 'space') selectSpace(row.space.name);
-				return;
-			}
+		if (event.name === 'pageup' || event.name === 'pagedown') {
+			const row =
+				rows[
+					sectionJumpRow(
+						rows,
+						cursor,
+						event.name === 'pageup' ? 'up' : 'down',
+						sectionMemory.current,
+					)
+				];
+			if (row?.kind === 'space') selectSpace(row.space.name);
+			return;
 		}
 
 		// Non-overridable built-in shortcuts
@@ -2452,12 +2417,11 @@ export default function App({
 		} else
 			switch (input) {
 				case '/': {
-					setSearchSession(session => session + 1);
-					updateSearch({query: '', index: 0});
+					setSearch({query: '', index: 0});
 					break;
 				}
 				case 'q': {
-					void quitTui(renderer, layout, statusReporter);
+					void quitTui(renderer, {layout, popups, statusReporter});
 					break;
 				}
 				case '?': {
@@ -3313,15 +3277,33 @@ export default function App({
 
 			if (targets.length === 0) return;
 
+			// Read here because the first poll runs before the rows have their
+			// worktrees, and a space polled without one is looked up by its key,
+			// which finds no PR when its branch has another name.
+			const worktrees = await Promise.all(
+				targets.map(async ({name}) => ({
+					name,
+					worktree: await lookUpWorktree(daos.spaceIdentities, name),
+				})),
+			);
+			const worktreePaths = new Map<string, string>();
+			for (const {name, worktree} of worktrees) {
+				if (worktree.kind === 'found') worktreePaths.set(name, worktree.path);
+				if (worktree.kind === 'unreadable')
+					log.warn(
+						`Could not read the worktree of ${name} for its rail status`,
+						worktree.error instanceof Error ? worktree.error : undefined,
+					);
+			}
+
 			// Single bulk GraphQL request for all workspaces — one API call
 			// instead of N parallel calls, avoiding GitHub rate-limit pressure.
+			// A space whose worktree can't be read keeps the status it has.
 			const lookup = await vcs.getBulkRailStatus(
-				targets.map(t => t.name),
-				new Map(
-					targets
-						.filter(t => t.worktreePath)
-						.map(t => [t.name, t.worktreePath!]),
-				),
+				worktrees
+					.filter(({worktree}) => worktree.kind !== 'unreadable')
+					.map(({name}) => name),
+				worktreePaths,
 			);
 
 			// Empty Map means total failure (e.g. rate-limited) — keep old state.
@@ -3359,7 +3341,7 @@ export default function App({
 			// Transcript reads yield to input; unchanged files reuse cached recaps.
 			const entries: Array<{key: string; patch: RailStatusPatch}> = [];
 			for (const [name, rail] of lookup) {
-				const worktreePath = await getWorktreePath(daos.spaceIdentities, name);
+				const worktreePath = worktreePaths.get(name) ?? null;
 				const state = spaceState.read(name);
 				const {kind} = resolveSpaceAgentKind(name, state, configMemo);
 				const transcript = await findSpaceTranscript({
@@ -3651,14 +3633,11 @@ export default function App({
 	const searchSelectedIndex = search
 		? highlightedIndex(search, filteredDisplaySpaces.length)
 		: 0;
-	const typeSearch = useCallback(
-		(query: string) => {
-			const {current} = searchNow;
-			if (!searchInputDrawn.current) return;
-			if (current && current.query !== query) updateSearch({query, index: 0});
-		},
-		[updateSearch],
-	);
+	const typeSearch = useCallback((query: string) => {
+		setSearch(current =>
+			current && current.query !== query ? {query, index: 0} : current,
+		);
+	}, []);
 
 	// Map selectedIndex (which indexes into `spaces`) to the display list.
 	// When a pending row is inserted before the selected item, shift by 1.
@@ -3729,6 +3708,9 @@ export default function App({
 						dialogOpenRef.current,
 						dialogRequest.current.revision,
 					);
+				},
+				agentReplaced() {
+					setAttachmentRevision(revision => revision + 1);
 				},
 				drag(key, columns) {
 					spaceWidth.current.dragged(
@@ -3871,21 +3853,21 @@ export default function App({
 	const selectRow = useCallback(
 		(name: string) => {
 			if (railInputBlocked) return;
-			const {current} = searchNow;
-			if (current) {
+			// A click is not a key, so nothing else commits it before a key that
+			// arrives with it in one write.
+			flushSync(() => {
+				if (!isSearching) {
+					selectSpace(name);
+					return;
+				}
+
 				const index = filteredDisplaySpaces.findIndex(
 					space => space.name === name && !space.isPending,
 				);
-				if (index !== -1) updateSearch({...current, index});
-			} else {
-				// A click is not a key, so nothing else commits it before a key
-				// that arrives with it in one write.
-				flushSync(() => {
-					selectSpace(name);
-				});
-			}
+				if (index !== -1) setSearch(current => current && {...current, index});
+			});
 		},
-		[railInputBlocked, filteredDisplaySpaces, selectSpace, updateSearch],
+		[railInputBlocked, isSearching, filteredDisplaySpaces, selectSpace],
 	);
 
 	const renderRow = (row: RailRow, isSelected: boolean) =>
@@ -3915,7 +3897,7 @@ export default function App({
 		);
 
 	const renderList = () => {
-		if (visibleRows.length === 0) {
+		if (split.spaces.length === 0) {
 			return (
 				<box
 					flexDirection="column"
@@ -3933,7 +3915,11 @@ export default function App({
 		}
 
 		return (
-			<box flexDirection="column">
+			<box
+				flexDirection="column"
+				maxHeight={Math.max(0, listRows)}
+				overflow="hidden"
+			>
 				{visibleRows.map((row, index) =>
 					renderRow(row, index === visibleCursor),
 				)}
@@ -3979,7 +3965,6 @@ export default function App({
 			</box>
 			<box flexDirection="row" flexGrow={1} flexShrink={1} minWidth={1}>
 				<TextInput
-					key={searchSession}
 					value={searchQuery}
 					onChange={typeSearch}
 					placeholder="filter by key or title..."

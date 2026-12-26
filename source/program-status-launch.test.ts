@@ -304,6 +304,38 @@ for (const launcher of ['tui', 'shell'] as const) {
 			},
 		);
 	}
+	tmuxTest(
+		`${launcher} agent runs again when its pane is respawned, and is monitored anew`,
+		async () => {
+			const h = fixture(false);
+			h.launch(launcher, h.blockedAgent);
+			await untilUp(
+				() => h.status()?.info.status === 'blocked',
+				'initial blocked report',
+			);
+			const started = path.join(h.root, 'started');
+			rmSync(started);
+			h.tmux('respawn-pane', '-k', '-t', '=agent-repo-TEST-1:');
+			await untilUp(() => existsSync(started), 'the agent to run again');
+
+			h.launch(launcher, h.blockedAgent);
+			h.tmux('send-keys', '-t', '=agent-repo-TEST-1:', 'reply', 'Enter');
+			const pid = h
+				.tmux(
+					'display-message',
+					'-p',
+					'-t',
+					'=agent-repo-TEST-1:',
+					'#{pane_pid}',
+				)
+				.trim();
+			await untilUp(
+				() => h.status()?.pane.pid === pid && h.status()?.atShell === true,
+				'the new agent to be seen to end',
+			);
+			expect().pass();
+		},
+	);
 	for (const isClaude of [true, false]) {
 		tmuxTest(
 			`${launcher} records the primary session for a ${isClaude ? 'Claude' : 'Codex'} profile and rejects a nested agent`,

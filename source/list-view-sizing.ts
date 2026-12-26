@@ -101,7 +101,9 @@ export function railListRows(
  * The window over the rows that scroll, and whether the status row keeps its
  * row. Merged (search and the stacked rail), the status or search row always
  * shows. Split, it gives way when the pane is too short for it (see
- * `optionalRowFits`).
+ * `optionalRowFits`). With the selection above the list (`cursorRow` below
+ * 0), the window keeps the first space in view, so a list too short for the
+ * space and its group header drops the header.
  */
 export function railWindow(layout: {
 	merged: boolean;
@@ -126,10 +128,14 @@ export function railWindow(layout: {
 	const {rows, cursorRow, paneRows, bannerHeight, agentRows} = layout;
 	const frameRows = layout.frameRows ?? BOX_FRAME_ROWS;
 	const heights = rows.map(row => row.height);
+	const keptRow =
+		cursorRow < 0 ? rows.findIndex(row => row.isSpace) : cursorRow;
 	const windowFor = (statusFits: boolean, listRows: number) => ({
 		statusFits,
 		listRows,
-		...calculateRowWindow(heights, cursorRow, listRows),
+		...(listRows > 0
+			? calculateRowWindow(heights, keptRow, listRows)
+			: {scrollOffset: 0, visibleCount: 0}),
 	});
 	if (layout.merged) {
 		const statusShown = layout.statusShown ?? true;

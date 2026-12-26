@@ -1,5 +1,5 @@
 import {rankByFuzzyMatch} from './profile-picker.ts';
-import {typedText, type KeyPress} from './key-press.ts';
+import type {KeyPress} from './key-press.ts';
 import type {SpaceData} from './types.ts';
 
 /** The rail's search: what was typed and which match is highlighted. */
@@ -23,17 +23,13 @@ export function highlightedIndex(
 
 /**
  * What one key does to an open search: the search afterwards (null once it
- * closes) and the workspace to select, if any.
- *
- * The search row's input takes typed text once it is drawn. Keys that arrive
- * in the same input write as the `/` that opened the search come before that,
- * so their text is added here.
+ * closes) and the workspace to select, if any. Typed text is left to the search
+ * row's input.
  */
 export function searchKeyStep(
 	search: RailSearch,
 	rows: SpaceData[],
 	key: KeyPress,
-	inputDrawn: boolean,
 ): {search: RailSearch | null; select?: string} {
 	const matches = filterSpaces(rows, search.query);
 	const index = highlightedIndex(search, matches.length);
@@ -57,10 +53,5 @@ export function searchKeyStep(
 		};
 	}
 
-	if (inputDrawn) return {search};
-	if (key.name === 'backspace')
-		return {search: {query: search.query.slice(0, -1), index: 0}};
-	const typed = typedText(key);
-	if (typed) return {search: {query: search.query + typed, index: 0}};
 	return {search};
 }

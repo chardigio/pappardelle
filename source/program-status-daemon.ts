@@ -90,13 +90,22 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 			if (pin.length > 0 && (pane.dead || pane.piped))
 				await readTmux(run, statusTmuxArgs(pin, socket));
 			if (pane.dead) return pane;
-			if (pane.piped) {
-				if (markerPid(pane.marker) !== pane.pid)
+			// respawn-pane leaves the pipe to the monitor of the program it ended,
+			// which closes only once the new one prints something.
+			const monitored = markerPid(pane.marker);
+			const respawned =
+				pane.piped && monitored !== undefined && monitored !== pane.pid;
+			if (pane.piped && !respawned) {
+				if (monitored === undefined)
 					log.debug(
 						`Status monitoring skipped for ${session}: pane already has a pipe`,
 					);
 				return pane;
 			}
+			// `!:` needs tmux 3.6, so the unpiped check is spelled with `==:`.
+			const attachCondition = respawned
+				? `#{==:#{${STATUS_MONITOR_OPTION}},${pane.marker}}`
+				: '#{==:#{pane_pipe},0}';
 			const marker = statusMarker(pane.pid);
 			pane = parseStatusPane(
 				`${pane.id}\t${pane.pid}\t0\t0\t${marker}`,
@@ -139,7 +148,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 				['set-option', '-p', '-t', pane.id, STATUS_MONITOR_OPTION, marker],
 				[
 					'pipe-pane',
-					'-Oo',
+					respawned ? '-O' : '-Oo',
 					'-t',
 					pane.id,
 					tmuxFormatLiteral(command.replaceAll('%', '%%')),
@@ -150,8 +159,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 			// The tmux command queue keeps the pin, marker and pipe owned by the
 			// same attachment, and the read that follows sees what it left. tmux
 			// resolves a closed pane's id without error, so the condition checks
-			// the pane still exists before pinning the session to it. `!:` needs
-			// tmux 3.6, so the unpiped check is spelled with `==:`.
+			// the pane still exists before pinning the session to it.
 			const attached = parseStatusPane(
 				await readTmux(
 					run,
@@ -161,7 +169,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 							'-F',
 							'-t',
 							pane.id,
-							'#{&&:#{pane_id},#{==:#{pane_pipe},0}}',
+							`#{&&:#{pane_id},${attachCondition}}`,
 							commands,
 							';',
 							'display-message',

@@ -102,7 +102,8 @@ export function agyBrainDir(home: string): string {
 export function agentEndpoint(target: {
 	profile: Pick<ResolvedAgentProfile, 'command' | 'args' | 'env'>;
 	session: AgentSession | undefined;
-	processes: () => ReadonlyMap<number, {started: string}>;
+	/** Undefined when they could not be listed: no session is then known to be the running agent's. */
+	processes: () => ReadonlyMap<number, {started: string}> | undefined;
 	/** The agent's directory, where its side commands run. */
 	cwd: string;
 	baseEnv?: NodeJS.ProcessEnv;
@@ -113,10 +114,14 @@ export function agentEndpoint(target: {
 	if (!side) return {kind: 'other'};
 	const {executable, env} = sideCommandSpawn(side, target.baseEnv);
 	const command = {executable, env, cwd: target.cwd};
-	const ownedSession = () =>
-		target.session && isOwnerAlive(target.session, target.processes())
-			? target.session.sessionId
+	const ownedSession = () => {
+		const {session} = target;
+		if (!session) return null;
+		const processes = target.processes();
+		return processes && isOwnerAlive(session, processes)
+			? session.sessionId
 			: null;
+	};
 	if (isOpencodeCommand(program))
 		return {
 			kind: 'opencode',

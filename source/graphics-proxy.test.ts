@@ -9,6 +9,7 @@ import {expect, test} from 'bun:test';
 import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxStdoutOn, tmuxTest} from '../test/helpers/tmux-test.ts';
+import {unreadOutput} from '../test/helpers/unread-output.ts';
 import {until, untilValue} from '../test/helpers/wait.ts';
 import {internalEntryCommand} from './runtime.ts';
 
@@ -215,6 +216,20 @@ test(
 			spawnSync('pkill', ['-KILL', '-f', marker]);
 			feeder.kill('SIGKILL');
 		}
+	},
+	PROXY_TEST_TIMEOUT_MS,
+);
+
+test(
+	'a program waits for a terminal that is not reading, instead of its output piling up in the proxy',
+	async () => {
+		const proxied = unreadOutput(
+			internalEntryCommand('--internal-graphics-proxy', 'graphics-proxy-cli'),
+		);
+		await proxied.started();
+		await delay(1500);
+		expect(proxied.isAllWritten()).toBe(false);
+		await proxied.read();
 	},
 	PROXY_TEST_TIMEOUT_MS,
 );

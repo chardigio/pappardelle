@@ -6,6 +6,8 @@ import {readlink} from 'node:fs/promises';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
 import {
+	endGroup,
+	KILL_GRACE_MS,
 	processFailure,
 	runProcess,
 	runProcessSync,
@@ -24,7 +26,8 @@ export type ProcessInfo = {
 };
 
 export interface ProcessInspector {
-	processes(): Map<number, ProcessInfo>;
+	/** Every process, or undefined when they could not be listed. */
+	processes(): Map<number, ProcessInfo> | undefined;
 	/** A process's working directory, or undefined when the OS won't say. */
 	cwd(pid: number): Promise<string | undefined>;
 	/** The id of a process's session, or undefined once it has exited. */
@@ -51,6 +54,7 @@ function loadGetsid(): ((pid: number) => number) | null {
 	}
 }
 
+// ps can fail once while a pane's terminal is torn down.
 const PS_ATTEMPTS = 3;
 const PS_COLUMNS = 'pid=,ppid=,uid=,lstart=';
 const PS_EVERY_PROCESS = ['-A', '-o', PS_COLUMNS];
@@ -87,37 +91,36 @@ async function lsofCwd(pid: number): Promise<string | undefined> {
 	return name?.slice(1) || undefined;
 }
 
-// On Linux CI a listing taken while a pane's terminal was torn down came back
-// empty now and then, which left a hung-up program running, so a failed one
-// is taken again. Undefined means try again.
 function listingAfter(
 	result: ProcessOutcome,
 	attempt: number,
 ): Map<number, ProcessInfo> | undefined {
 	if (succeeded(result)) return parsePsListing(result.stdout);
 	log.warn(`ps failed (attempt ${attempt}): ${processFailure(result)}`);
-	return attempt === PS_ATTEMPTS ? new Map() : undefined;
+	return undefined;
 }
 
-async function listProcesses(): Promise<Map<number, ProcessInfo>> {
-	for (let attempt = 1; ; attempt++) {
+async function listProcesses(): Promise<Map<number, ProcessInfo> | undefined> {
+	for (let attempt = 1; attempt <= PS_ATTEMPTS; attempt++) {
 		const listing = listingAfter(
 			await runProcess('ps', PS_EVERY_PROCESS, {env: psEnv()}),
 			attempt,
 		);
 		if (listing) return listing;
 	}
+	return undefined;
 }
 
 export const systemProcesses: ProcessInspector = {
 	processes() {
-		for (let attempt = 1; ; attempt++) {
+		for (let attempt = 1; attempt <= PS_ATTEMPTS; attempt++) {
 			const listing = listingAfter(
 				runProcessSync('ps', PS_EVERY_PROCESS, {env: psEnv()}),
 				attempt,
 			);
 			if (listing) return listing;
 		}
+		return undefined;
 	},
 	async cwd(pid) {
 		if (process.platform === 'linux') {
@@ -155,19 +158,22 @@ export function signalSession(
 	sessionId: number,
 	signal: NodeJS.Signals = 'SIGHUP',
 	inspector: ProcessInspector = systemProcesses,
-): number {
-	return signalListed(sessionId, signal, inspector.processes(), {inspector});
+): void {
+	const processes = inspector.processes();
+	if (processes) signalListed(sessionId, signal, processes, {inspector});
 }
 
 /** signalSession's hangup for the TUI, which a blocking ps would freeze. */
 export async function hangUpSession(
 	sessionId: number,
 	send: SendSignal = sendSignal,
-): Promise<number> {
-	return signalListed(sessionId, 'SIGHUP', await listProcesses(), {
-		inspector: systemProcesses,
-		send,
-	});
+): Promise<void> {
+	const processes = await listProcesses();
+	if (processes)
+		signalListed(sessionId, 'SIGHUP', processes, {
+			inspector: systemProcesses,
+			send,
+		});
 }
 
 type SendSignal = (pid: number, signal: NodeJS.Signals) => void;
@@ -175,6 +181,22 @@ type SendSignal = (pid: number, signal: NodeJS.Signals) => void;
 const sendSignal: SendSignal = (pid, signal) => {
 	process.kill(pid, signal);
 };
+
+/**
+ * The order to signal a terminal's processes in. The terminal hangs up its
+ * foreground job when the session's leader exits, and a shell above that job
+ * that has no hangup of its own yet runs what comes after it: `agent
+ * --continue || agent` starts a fresh agent. So every process is signalled
+ * before its children, and the leader last.
+ */
+function parentsFirst(
+	processes: Map<number, ProcessInfo>,
+	leader: number,
+): (a: number, b: number) => number {
+	const order = (pid: number) =>
+		pid === leader ? Infinity : (depthBelow(processes, pid, leader) ?? 0);
+	return (a, b) => order(a) - order(b);
+}
 
 function signalListed(
 	sessionId: number,
@@ -185,15 +207,9 @@ function signalListed(
 		send = sendSignal,
 	}: {inspector: ProcessInspector; send?: SendSignal},
 ): number {
-	// The terminal hangs up its foreground job when the session's leader exits,
-	// and a shell above that job that has no hangup of its own yet runs what
-	// comes after it: `agent --continue || agent` starts a fresh agent. So
-	// every process is signalled before its children, and the leader last.
-	const order = (pid: number) =>
-		pid === sessionId ? Infinity : (depthBelow(processes, pid, sessionId) ?? 0);
 	const members = [...processes.keys()]
 		.filter(pid => pid !== process.pid && inspector.session(pid) === sessionId)
-		.sort((a, b) => order(a) - order(b));
+		.sort(parentsFirst(processes, sessionId));
 	const signalled: number[] = [];
 	for (const pid of members) {
 		try {
@@ -222,7 +238,9 @@ export async function endSession(
 ): Promise<void> {
 	const deadline = Date.now() + SESSION_END_MS;
 	for (let round = 1; ; round++) {
-		const left = signalSession(sessionId, signal, inspector);
+		const processes = inspector.processes();
+		const left =
+			processes && signalListed(sessionId, signal, processes, {inspector});
 		if (left === 0) {
 			log.debug(
 				`Session ${sessionId} ended after ${round} ${round === 1 ? 'round' : 'rounds'} of ${signal}`,
@@ -232,12 +250,76 @@ export async function endSession(
 
 		if (Date.now() >= deadline) {
 			log.warn(
-				`Session ${sessionId} still had ${left} ${left === 1 ? 'process' : 'processes'} after ${SESSION_END_MS} ms of ${signal}`,
+				left === undefined
+					? `Could not list the processes of session ${sessionId} to send ${signal}`
+					: `Session ${sessionId} still had ${left} ${left === 1 ? 'process' : 'processes'} after ${SESSION_END_MS} ms of ${signal}`,
 			);
 			return;
 		}
 
 		await Bun.sleep(SESSION_POLL_MS);
+	}
+}
+
+const TREE_POLL_MS = 50;
+
+/**
+ * Ends what a terminal's first process started, and nothing else: its session,
+ * and whatever descends from that in sessions of its own, as the commands
+ * claude runs do. SIGTERM once each, then SIGKILL for what is left after the
+ * grace. A process in a session of its own whose parent ended before this was
+ * called is not found: nothing links it to the terminal any more.
+ */
+export async function endProcessTree(leader: number): Promise<void> {
+	// By start time as well: a process whose parent has gone is still known,
+	// and one that was given its pid since is not.
+	const known = new Map<number, string>();
+	const begun = Date.now();
+	for (;;) {
+		const processes = await listProcesses();
+		if (!processes) return endGroup(leader);
+		const isKnown = ({pid, started}: ProcessInfo) =>
+			known.get(pid) === started ||
+			(known.size === 0 && pid === leader) ||
+			systemProcesses.session(pid) === leader;
+		const left = [...processes.keys()]
+			.filter(pid => [...ancestry(processes, pid)].some(info => isKnown(info)))
+			.sort(parentsFirst(processes, leader));
+		if (left.length === 0) return;
+
+		const elapsed = Date.now() - begun;
+		if (elapsed >= 2 * KILL_GRACE_MS) {
+			log.warn(`Could not end ${left.join(', ')}, started by ${leader}`);
+			return;
+		}
+
+		const isKilling = elapsed >= KILL_GRACE_MS;
+		for (const pid of left) {
+			const {started} = processes.get(pid)!;
+			if (!isKilling && known.get(pid) === started) continue;
+			known.set(pid, started);
+			try {
+				process.kill(pid, isKilling ? 'SIGKILL' : 'SIGTERM');
+			} catch {}
+		}
+
+		await Bun.sleep(TREE_POLL_MS);
+	}
+}
+
+/** A process, its parent, and so on up. */
+function* ancestry(
+	processes: Map<number, ProcessInfo>,
+	pid: number,
+): Generator<ProcessInfo> {
+	const seen = new Set<number>();
+	for (
+		let current = processes.get(pid);
+		current && !seen.has(current.pid);
+		current = processes.get(current.ppid)
+	) {
+		seen.add(current.pid);
+		yield current;
 	}
 }
 
@@ -250,14 +332,10 @@ export function depthBelow(
 	pid: number,
 	root: number,
 ): number | undefined {
-	let depth = 0;
-	for (let current = processes.get(pid); current; depth++) {
-		if (current.pid === root) return depth;
-		if (current.ppid === current.pid || depth > processes.size)
-			return undefined;
-		current = processes.get(current.ppid);
-	}
-	return undefined;
+	const depth = [...ancestry(processes, pid)].findIndex(
+		info => info.pid === root,
+	);
+	return depth === -1 ? undefined : depth;
 }
 
 /**

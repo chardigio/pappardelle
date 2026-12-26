@@ -298,9 +298,12 @@ new_launch_session() {
     fi
     if [[ "$session" == "$AGENT_SESSION" && ${#STATUS_MONITOR[@]} -gt 0 ]]; then
         STATUS_GATE="pappardelle-status-$$"
+        # Waits only while the session names the gate, so respawn-pane, which
+        # runs the same command again, doesn't wait for a signal long sent.
         # shellcheck disable=SC2016 # expanded by the inner sh, not here
         new_inner_session "$session" "$@" \
-            /bin/sh -c 'tmux "$1" "$2" wait-for "$3"; shift 3; exec "$@"' sh "${TMUX_SOCKET_ARGS[@]}" "$STATUS_GATE" \
+            /bin/sh -c 'tmux "$1" "$2" if-shell -F -t "$TMUX_PANE" "$3" "wait-for $4"; shift 4; exec "$@"' sh "${TMUX_SOCKET_ARGS[@]}" \
+            "#{==:#{${STARTUP_GATE_OPTION}},${STATUS_GATE}}" "$STATUS_GATE" \
             "${PANE_ARGV[@]}" \
             ';' set-option -t "=$session:" "$STARTUP_GATE_OPTION" "$STATUS_GATE" ||
             { discard_launch; return 1; }
@@ -359,6 +362,12 @@ prepare_launch() {
     fi
 }
 
+# Sizes a session made detached. Below tmux 3.6 it starts at the size of some
+# attached client, whatever default-size or -x and -y say; see defaultSizeArgs
+# and BEFORE_TMUX_3_6 in source.
+BEFORE_TMUX_3_6='#{m/r:^(3\.[45]|next-3\.[456]),#{version}}'
+RESIZE_TO_DEFAULT='resize-window -t #{window_id} -x #{s/x.*//:default-size} -y #{s/.*x//:default-size} ; set-option -wu -t #{window_id} window-size'
+
 # The command that starts the inner server sets the server's working
 # directory. Started from a worktree that is later removed, tmux next-3.9
 # starts every later session in that deleted directory, even with -c.
@@ -371,11 +380,14 @@ new_inner_session() {
     # which kill agents no client is viewing, and exit-empty (on by default)
     # makes a space started as the last one closes race the server's exit;
     # see INNER_SERVER_KEEP_ALIVE_ARGS in source/tmux.ts.
+    local resize
+    printf -v resize 'run-shell -C -t %q %q' "=$session:" "$RESIZE_TO_DEFAULT"
     (cd "$HOME" && tmux "${TMUX_SOCKET_ARGS[@]}" new-session -d -s "$session" -c "${WORKTREE_PATH//#/##}" "${SESSION_ENV[@]}" "$@" \; \
         set-option -t "=$session:" status off \; \
         set-option -g destroy-unattached off \; \
         set-option -s exit-unattached off \; \
-        set-option -s exit-empty off)
+        set-option -s exit-empty off \; \
+        if-shell -F "$BEFORE_TMUX_3_6" "$resize")
 }
 
 # A live legacy claude-<REPO>-<KEY> session is the same space mid-upgrade:

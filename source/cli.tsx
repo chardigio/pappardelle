@@ -141,6 +141,7 @@ import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
 import {readPipedStdin} from './piped-stdin.ts';
+import {createPopupLayer} from './popup/layer.ts';
 import {buildResumeReport} from './program-resume.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
@@ -1521,6 +1522,7 @@ async function main(): Promise<number> {
 			statusReporter={statusReporter}
 		/>
 	);
+	const popups = createPopupLayer(layout?.popup ?? null);
 	const {renderer, rerender} = await renderTui(app(), {
 		renderer: {exitOnCtrlC: false, exitSignals: rendererExitSignals},
 		services: {
@@ -1531,10 +1533,10 @@ async function main(): Promise<number> {
 			issues,
 			settings,
 			errors: errorLog,
-			popups: {host: layout?.popup ?? null, shown: new Set()},
+			popups,
 		},
 		onFailedViewClose(renderer) {
-			void quitTui(renderer, layout, statusReporter);
+			void quitTui(renderer, {layout, popups, statusReporter});
 		},
 		ready: firstRailPaint.promise,
 	});

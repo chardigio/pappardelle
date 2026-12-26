@@ -797,6 +797,36 @@ for (const linesPerItem of [1, 2] as const) {
 	});
 }
 
+// The In Progress header, then three spaces, with the selection above the list.
+for (const [linesPerItem, listRows, first, visible] of [
+	[1, 0, 0, 0],
+	[1, 1, 1, 1],
+	[1, 2, 0, 2],
+	[2, 1, 1, 1],
+	[2, 2, 1, 1],
+	[2, 3, 0, 2],
+] as const) {
+	test(`a grouped list of ${linesPerItem}-line spaces with ${listRows} rows shows its header only with a space under it`, () => {
+		const window = railWindow({
+			merged: false,
+			rows: [
+				{height: 1, isSpace: false},
+				...Array.from({length: 3}, () => ({
+					height: linesPerItem,
+					isSpace: true,
+				})),
+			],
+			cursorRow: -1,
+			paneRows: 4 + 1 + listRows,
+			bannerHeight: 0,
+			agentRows: 1,
+		});
+		expect(window.listRows).toBe(listRows);
+		expect(window.scrollOffset).toBe(first);
+		expect(window.visibleCount).toBe(visible);
+	});
+}
+
 test('borderless native-frame rail uses full pane height and drops idle status row', () => {
 	const rows = Array.from({length: 20}, () => ({height: 1, isSpace: true}));
 	const idle = railWindow({

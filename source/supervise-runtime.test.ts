@@ -89,7 +89,7 @@ test("a message goes on a Codex space's queue, and is typed to a Codex partner, 
 		NO_TRACKER,
 		await readSettings(process.env),
 	);
-	const {started} = systemProcesses.processes().get(process.pid)!;
+	const {started} = systemProcesses.processes()!.get(process.pid)!;
 	for (const key of ['STA-1', 'bot'])
 		recordAgentSessions(stateDbPath(state.stateDir), state.repo, key, {
 			codex: {sessionId: `thread-${key}`, pid: process.pid, started},

@@ -1,13 +1,27 @@
 import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {writeFileSync} from 'node:fs';
+import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {isAlive, stopPids} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {untilValue} from '../test/helpers/wait.ts';
 import {
 	depthBelow,
+	endProcessTree,
+	endSession,
 	parsePsListing,
 	systemProcesses,
 	parseChildForeground,
 } from './process-tree.ts';
+
+/** A directory with one command, a shell script of `body`. */
+function stubBin(name: string, body: string): string {
+	const dir = tempDir('process-tree-bin-');
+	writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, {mode: 0o755});
+	return dir;
+}
 
 test('a child process is found with its parent, user, start time and directory', async () => {
 	const dir = tempDir('process-tree-');
@@ -16,7 +30,7 @@ test('a child process is found with its parent, user, start time and directory',
 	await new Promise(resolve => {
 		child.once('spawn', resolve);
 	});
-	const info = systemProcesses.processes().get(child.pid!);
+	const info = systemProcesses.processes()!.get(child.pid!);
 	expect(info).toMatchObject({
 		pid: child.pid,
 		ppid: process.pid,
@@ -24,13 +38,83 @@ test('a child process is found with its parent, user, start time and directory',
 	});
 	expect(info!.started).toMatch(/\d{2}:\d{2}:\d{2}/);
 	expect(await systemProcesses.cwd(child.pid!)).toBe(dir);
-	expect(depthBelow(systemProcesses.processes(), child.pid!, process.pid)).toBe(
-		1,
-	);
+	expect(
+		depthBelow(systemProcesses.processes()!, child.pid!, process.pid),
+	).toBe(1);
 });
 
 test('a process that is gone has no directory', async () => {
 	expect(await systemProcesses.cwd(2 ** 22 + 7)).toBeUndefined();
+});
+
+test('a listing that failed is not an empty one', () => {
+	const {PATH} = process.env;
+	teardown(() => {
+		process.env['PATH'] = PATH;
+	});
+	process.env['PATH'] = stubBin('ps', 'exit 1');
+	expect(systemProcesses.processes()).toBeUndefined();
+});
+
+test('ending a session goes on after a listing that failed', async () => {
+	const leader = spawn('sleep', ['30'], {detached: true, stdio: 'ignore'});
+	teardown(() => leader.kill('SIGKILL'));
+	const ended = once(leader, 'exit');
+	await once(leader, 'spawn');
+	let listings = 0;
+	await endSession(leader.pid!, 'SIGHUP', {
+		...systemProcesses,
+		processes: () =>
+			listings++ === 0 ? undefined : systemProcesses.processes(),
+	});
+	const [, signal] = (await ended) as [number | null, NodeJS.Signals | null];
+	expect(signal).toBe('SIGHUP');
+});
+
+test("ending a process tree ends what ignores SIGTERM and what left the leader's session, and nothing else", async () => {
+	const dir = tempDir('process-tree-');
+	// One in the leader's session that ignores the signals, and one started
+	// in a session of its own, as claude's shell commands are.
+	const detached = path.join(dir, 'detached.ts');
+	writeFileSync(
+		detached,
+		`const child = Bun.spawn(['sleep', '60'], {detached: true, stdio: ['ignore', 'ignore', 'ignore']});
+await Bun.write(${JSON.stringify(path.join(dir, 'detached'))}, String(child.pid));
+await child.exited;`,
+	);
+	const leader = spawn(
+		'/bin/sh',
+		[
+			'-c',
+			`(trap '' HUP TERM; sh -c 'echo $$ > "$0"; exec sleep 60' '${dir}/stubborn') & '${process.execPath}' '${detached}'; wait`,
+		],
+		{detached: true, stdio: 'ignore'},
+	);
+	const bystander = spawn('sleep', ['60'], {stdio: 'ignore'});
+	const ended = once(leader, 'exit');
+	const readPid = async (name: string) =>
+		untilValue(
+			async () => {
+				const file = Bun.file(path.join(dir, name));
+				return (await file.exists()) ? Number(await file.text()) : 0;
+			},
+			pid => pid > 0,
+			{what: `the pid of ${name}`},
+		);
+	const pids = await Promise.all(
+		['stubborn', 'detached'].map(async name => readPid(name)),
+	);
+	teardown(async () => {
+		bystander.kill();
+		leader.kill('SIGKILL');
+		await stopPids(pids, 0);
+	});
+	expect(systemProcesses.session(pids[1]!)).not.toBe(leader.pid);
+
+	await endProcessTree(leader.pid!);
+	await ended;
+	expect(pids.map(pid => isAlive(pid))).toStrictEqual([false, false]);
+	expect(isAlive(bystander.pid!)).toBe(true);
 });
 
 test('ps lines parse with the start time kept whole', () => {
