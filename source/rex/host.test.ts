@@ -19,7 +19,6 @@ import {
 	type HostHarness,
 } from '../../test/helpers/host-contract.ts';
 import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
-import {isAlive} from '../../test/helpers/processes.ts';
 import {
 	stubbornCommand,
 	writtenPid,
@@ -52,6 +51,7 @@ import {
 	type RexSessionView,
 } from './layout-tree.ts';
 import {floatingLayerBounds} from './popup.ts';
+import {isPidAlive} from '../file-lock.ts';
 
 const space: SpaceRef = {repo: 'rexrepo', key: 'REX-1'};
 
@@ -2017,7 +2017,7 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 			expect(await popupLayers()).toBe(1);
 			quitting.abort();
 			expect(await running).toBeUndefined();
-			expect(isAlive(pid)).toBe(false);
+			expect(isPidAlive(pid)).toBe(false);
 			expect(await popupLayers()).toBe(0);
 		}
 

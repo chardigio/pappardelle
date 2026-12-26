@@ -3,7 +3,7 @@ import {once} from 'node:events';
 import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {isAlive, stopPids} from '../test/helpers/processes.ts';
+import {stopPids} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {untilValue} from '../test/helpers/wait.ts';
@@ -16,6 +16,7 @@ import {
 	parseChildForeground,
 	terminalFront,
 } from './process-tree.ts';
+import {isPidAlive} from './file-lock.ts';
 
 /** A directory with one command, a shell script of `body`. */
 function stubBin(name: string, body: string): string {
@@ -124,8 +125,8 @@ await child.exited;`,
 
 	await endProcessTree(leader.pid!);
 	await ended;
-	expect(pids.map(pid => isAlive(pid))).toStrictEqual([false, false]);
-	expect(isAlive(bystander.pid!)).toBe(true);
+	expect(pids.map(pid => isPidAlive(pid))).toStrictEqual([false, false]);
+	expect(isPidAlive(bystander.pid!)).toBe(true);
 });
 
 test('ps lines parse with the start time kept whole', () => {

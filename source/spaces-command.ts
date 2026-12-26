@@ -34,6 +34,7 @@ import {
 } from './space-state.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
+import {isRecord} from './is-record.ts';
 import {readJsonFile} from './json-file.ts';
 import {parentOf} from './station.ts';
 import type {IssueReads} from './tracker.ts';
@@ -119,10 +120,6 @@ export interface SpacesDeps {
 		base?: string,
 	) => Promise<GitSummary | null>;
 	titleTimeoutMs?: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function roundTenth(value: number): number {

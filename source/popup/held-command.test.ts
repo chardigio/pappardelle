@@ -1,7 +1,7 @@
 import {existsSync} from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {isAlive, stopPids} from '../../test/helpers/processes.ts';
+import {stopPids} from '../../test/helpers/processes.ts';
 import {
 	stubbornCommand,
 	writtenPid,
@@ -11,6 +11,7 @@ import {teardown} from '../../test/helpers/teardown.ts';
 import {until} from '../../test/helpers/wait.ts';
 import {loadPty, PtyProcess} from '../pty.ts';
 import {heldCommandScript, holdCommand} from './held-command.ts';
+import {isPidAlive} from '../file-lock.ts';
 
 async function runHeld(command: string) {
 	await loadPty();
@@ -73,7 +74,7 @@ test('ending a command ends one that ignores being hung up', async () => {
 
 	await held.end(quit);
 	await program.exited;
-	expect(isAlive(pid)).toBe(false);
+	expect(isPidAlive(pid)).toBe(false);
 });
 
 test('ending a failed command ends the wait for Enter', async () => {
@@ -119,7 +120,7 @@ test('what a command left running when it ended by itself is left alone', async 
 	const pid = await writtenPid(pidPath);
 	teardown(async () => stopPids([pid], 0));
 	await held.end({...quit, signal: new AbortController().signal});
-	expect(isAlive(pid)).toBe(true);
+	expect(isPidAlive(pid)).toBe(true);
 });
 
 test('ending a command whose popup never opened ends at once', async () => {

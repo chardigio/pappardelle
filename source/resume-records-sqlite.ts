@@ -10,8 +10,8 @@ import {
 	type ResumePane,
 	type ResumeRecord,
 	type ResumeState,
-	sha256,
 } from './program-resume.ts';
+import {sha256} from './sha256.ts';
 import {GuardedReads, type StateDb} from './state-db.ts';
 
 const log = createLogger('resume-records');

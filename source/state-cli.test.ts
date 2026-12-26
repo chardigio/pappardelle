@@ -4,12 +4,13 @@ import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import {isAlive, stopPids} from '../test/helpers/processes.ts';
+import {stopPids} from '../test/helpers/processes.ts';
 import {testState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import type {HighlightRequest} from './highlight.ts';
+import {isPidAlive} from './file-lock.ts';
 
 const helper = path.join(import.meta.dir, '../scripts/state-cli.sh');
 const stateCli = path.join(import.meta.dir, 'state-cli.ts');
@@ -718,7 +719,7 @@ wait
 	teardown(async () => stopPids(pids, 0));
 	child.kill('SIGTERM');
 	expect(await exited).toStrictEqual([null, 'SIGTERM']);
-	await until(() => !pids.some(pid => isAlive(pid)), {
+	await until(() => !pids.some(pid => isPidAlive(pid)), {
 		what: 'the hung bd to end',
 	});
 }, 30_000);

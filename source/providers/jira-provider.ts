@@ -1,14 +1,10 @@
 // Jira issue tracker provider — wraps acli (Atlassian CLI)
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
-import {
-	isTimeout,
-	runTiedProcess,
-	stdoutOf,
-	type ProcessOutcome,
-} from '../subprocess.ts';
+import {runTiedProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
 import {pLimit} from './concurrency.ts';
 import {ACLI_TIMEOUT_MS, issueRead} from './issue-read.ts';
+import {MAX_RETRIES, withRetries, type SleepFn} from './retry.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
 import type {
@@ -23,8 +19,6 @@ import type {
 
 const log = createLogger('jira-provider');
 const CACHE_TTL_MS = 60_000;
-export const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 500;
 
 // acli defaults to a limited field set that excludes labels. These are the
 // fields mapJiraIssue reads; asking `view` for '*all' returns ~100KB per issue.
@@ -188,8 +182,6 @@ export type CliExecutor = (
 	options: {timeoutMs: number},
 ) => Promise<ProcessOutcome>;
 
-export type SleepFn = (ms: number) => Promise<void>;
-
 export class JiraProvider implements IssueTrackerProvider {
 	get name(): TrackerProviderName {
 		return 'jira';
@@ -284,8 +276,8 @@ export class JiraProvider implements IssueTrackerProvider {
 		missingWarning: string,
 	): Promise<Record<string, unknown> | undefined> {
 		const {args} = issueRead.jira(issueKey, fields);
-		for (let attempt = 1; ; attempt++) {
-			try {
+		return withRetries(
+			async () => {
 				const outcome = await this.acli(args, missingWarning);
 				if (!outcome) return undefined;
 				return (
@@ -295,15 +287,14 @@ export class JiraProvider implements IssueTrackerProvider {
 						unknown
 					>)
 				);
-			} catch (err) {
-				if (attempt === MAX_RETRIES) throw err;
-				if (onTimeout === 'give-up' && isTimeout(err)) throw err;
-				log.debug(
-					`View Jira issue ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-				);
-				await this.sleepFn(RETRY_DELAY_MS);
-			}
-		}
+			},
+			{
+				what: `View Jira issue ${issueKey}`,
+				log,
+				sleepFn: this.sleepFn,
+				onTimeout,
+			},
+		);
 	}
 
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
@@ -570,38 +561,35 @@ export class JiraProvider implements IssueTrackerProvider {
 			return false;
 		}
 
-		let lastError: unknown;
-		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-			try {
-				const posted = await this.runAcli(
-					[
-						'jira',
-						'workitem',
-						'comment',
-						'create',
-						'--key',
-						issueKey,
-						'--body',
-						body,
-					],
-					'acli binary not found on PATH — Jira comment posting disabled.',
-				);
-				return posted !== undefined;
-			} catch (err) {
-				lastError = err;
-				if (attempt < MAX_RETRIES) {
-					log.debug(
-						`Post comment on Jira ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-					);
-					await this.sleepFn(RETRY_DELAY_MS);
-				}
-			}
+		try {
+			const posted = await withRetries(
+				async () =>
+					this.runAcli(
+						[
+							'jira',
+							'workitem',
+							'comment',
+							'create',
+							'--key',
+							issueKey,
+							'--body',
+							body,
+						],
+						'acli binary not found on PATH — Jira comment posting disabled.',
+					),
+				{
+					what: `Post comment on Jira ${issueKey}`,
+					log,
+					sleepFn: this.sleepFn,
+				},
+			);
+			return posted !== undefined;
+		} catch (err) {
+			log.warn(
+				`Failed to post comment on Jira ${issueKey} after ${MAX_RETRIES} attempts`,
+				sanitizeSubprocessError(err),
+			);
+			return false;
 		}
-
-		log.warn(
-			`Failed to post comment on Jira ${issueKey} after ${MAX_RETRIES} attempts`,
-			sanitizeSubprocessError(lastError),
-		);
-		return false;
 	}
 }

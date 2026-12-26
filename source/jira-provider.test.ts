@@ -4,12 +4,11 @@ import type {ProcessOutcome} from './subprocess.ts';
 import {testState} from '../test/helpers/state.ts';
 import {
 	JiraProvider,
-	MAX_RETRIES,
 	jiraLineage,
 	mapJiraIssue,
 	type CliExecutor,
-	type SleepFn,
 } from './providers/jira-provider.ts';
+import {MAX_RETRIES, type SleepFn} from './providers/retry.ts';
 import {StateColorCache} from './providers/state-color-cache.ts';
 
 const ok = (stdout: string): ProcessOutcome => exited(0, '', stdout);

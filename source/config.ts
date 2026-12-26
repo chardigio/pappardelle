@@ -39,6 +39,7 @@ import {
 	type ConfigError,
 	type KeyPath,
 } from './config-errors.ts';
+import {isRecord} from './is-record.ts';
 import type {Checkout, CheckoutLookup} from './space-target.ts';
 import {
 	initializationCommandConflictErrors,
@@ -58,7 +59,7 @@ import {
 	DEFAULT_STATUS_NOTIFICATIONS,
 	type StatusNotificationsMode,
 } from './status-notifications.ts';
-import {type PartnerAgentConfig} from './partner-agents.ts';
+import type {PartnerAgentConfig} from './partner-agent-config.ts';
 
 // ============================================================================
 // Types
@@ -445,7 +446,7 @@ export interface PappardelleConfig {
 	 * Partner agents: permanent rows under the main agent in the top section
 	 * of the rail, keyed by name. They have no issue and no worktree; each runs
 	 * in the main repo root, or shows an external tmux session (`attach`).
-	 * Absent ⇒ only the main row, identical to master. See partner-agents.ts.
+	 * Absent ⇒ only the main row, identical to master. See partner-agent-config.ts.
 	 */
 	agents?: Record<string, PartnerAgentConfig>;
 	/**
@@ -877,10 +878,7 @@ function withFiles(
 /** Whether `path` holds a value the last file to set it gave whole, not a map merged from several. */
 function isSetWhole(config: unknown, path: KeyPath): boolean {
 	const value = valueAt(config, path);
-	return (
-		value !== undefined &&
-		(value === null || typeof value !== 'object' || Array.isArray(value))
-	);
+	return value !== undefined && !isRecord(value);
 }
 
 /** The start of `path` that `config` holds. */

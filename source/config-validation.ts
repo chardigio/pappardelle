@@ -34,7 +34,7 @@ import {
 } from './config-checks.ts';
 import {isRecord} from './is-record.ts';
 import {isPaneWidth} from './layout-sizing.ts';
-import {validatePartnerAgents} from './partner-agents.ts';
+import {validatePartnerAgents} from './partner-agent-config.ts';
 import {BACKEND_NAMES, parseBackendName} from './backend.ts';
 import {railGroupId, STATUS_CATEGORIES} from './rail-groups.ts';
 import {

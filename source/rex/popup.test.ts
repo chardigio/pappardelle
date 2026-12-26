@@ -1,6 +1,5 @@
 import path from 'node:path';
 import {expect, test} from 'bun:test';
-import {isAlive} from '../../test/helpers/processes.ts';
 import {stubbornCommand} from '../../test/helpers/stubborn-command.ts';
 import {teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
@@ -10,6 +9,7 @@ import {loadPty, PtyProcess} from '../pty.ts';
 import {raceTimeout} from '../sleep.ts';
 import type {RexClient} from './client.ts';
 import {rexPopupHost} from './popup.ts';
+import {isPidAlive} from '../file-lock.ts';
 
 /**
  * A Rex server that has only what a command popup asks for, and runs the
@@ -104,7 +104,7 @@ test('aborting a command popup ends its command and closes the layer', async () 
 
 	quitting.abort();
 	expect(await running).toBeUndefined();
-	expect(isAlive(pid)).toBe(false);
+	expect(isPidAlive(pid)).toBe(false);
 	expect(server.closes()).toBe(1);
 });
 
@@ -163,5 +163,5 @@ test('a layer closed under its command ends the command', async () => {
 
 	server.closeLayer();
 	expect(await running).toBeUndefined();
-	expect(isAlive(pid)).toBe(false);
+	expect(isPidAlive(pid)).toBe(false);
 });

@@ -19,8 +19,8 @@ import {closePopupLayer, createPopupLayer} from '../source/popup/layer.ts';
 import {shellQuote} from '../source/shell-quote.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
 import {until} from '../test/helpers/wait.ts';
-import {isAlive} from '../test/helpers/processes.ts';
 import {stubbornCommand} from '../test/helpers/stubborn-command.ts';
+import {isPidAlive} from '../source/file-lock.ts';
 
 requireTmuxGuard();
 
@@ -235,7 +235,11 @@ try {
 		const isStarted = existsSync(pidPath);
 		assert.equal(isStarted, starts, `${name}: started ${isStarted}`);
 		if (isStarted)
-			assert.equal(isAlive(await stubborn.pid()), false, `a quit left ${name}`);
+			assert.equal(
+				isPidAlive(await stubborn.pid()),
+				false,
+				`a quit left ${name}`,
+			);
 
 		const typed = `typed after ${index}`;
 		client.terminal!.write(`${typed}\r`);

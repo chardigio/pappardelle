@@ -10,6 +10,7 @@ import {SqliteAutomationRecordsDao} from './automation-records-sqlite.ts';
 import {SqliteCompanionWidthDao} from './companion-width-sqlite.ts';
 import {HOLD_STATES, type Hold, type HoldState} from './holds.ts';
 import {SqliteHoldDao} from './holds-sqlite.ts';
+import {isRecord} from './is-record.ts';
 import type {IssueMeta} from './issue-meta.ts';
 import {SqliteIssueMetaDao} from './issue-meta-sqlite.ts';
 import {isPaneWidth, type PaneWidth} from './layout-sizing.ts';
@@ -534,10 +535,6 @@ async function readWithSignature(file: string): Promise<LegacyRead> {
 // What each store's files held. Each parser throws when the content is not
 // what the store wrote.
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 const isString = (value: unknown): value is string => typeof value === 'string';
 
