@@ -1071,30 +1071,33 @@ test('a partner whose agent is back at its shell is not running', async () => {
 test("a partner's automations are listed with their schedule, when a scheduled one last started, whether a long-lived one runs, and why one is failing", async () => {
 	const home = await tempHome();
 	const now = Date.now();
-	const record = (name: string, content: unknown) => {
-		writeJson(
-			path.join(home, '.pappardelle', 'repos', REPO, name),
-			JSON.stringify(content),
-		);
-	};
-
-	record('automations.json', {
-		'reviewer/new-prs': now - 3 * 60_000,
-		'other/digest': now,
-	});
-	record('automation-failures.json', {
-		'reviewer/new-prs': 'exit 2: glab: 401',
-		'reviewer/feed': 'exit 1',
-		'other/digest': 'exit 1',
-	});
-	record('automation-groups.json', {
-		[process.pid]: {
-			key: 'reviewer/inbox',
-			started: await processStarted(process.pid),
-		},
-		// Left by a child that was killed, its pid since given to another process.
-		[process.ppid]: {key: 'reviewer/feed', started: 'before a reboot'},
-	});
+	const records = stores(home).automationRecords;
+	await records.lastRuns.save(
+		new Map([
+			['reviewer/new-prs', now - 3 * 60_000],
+			['other/digest', now],
+		]),
+	);
+	await records.failures.save(
+		new Map([
+			['reviewer/new-prs', 'exit 2: glab: 401'],
+			['reviewer/feed', 'exit 1'],
+			['other/digest', 'exit 1'],
+		]),
+	);
+	await records.scriptGroups.save(
+		new Map([
+			[
+				process.pid,
+				{
+					key: 'reviewer/inbox',
+					started: (await processStarted(process.pid))!,
+				},
+			],
+			// Left by a child that was killed, its pid since given to another process.
+			[process.ppid, {key: 'reviewer/feed', started: 'before a reboot'}],
+		]),
+	);
 	const report = await gatherSpaces({
 		repoName: REPO,
 		...spacesDeps(home),

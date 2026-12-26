@@ -92,11 +92,9 @@ import {
 	runAutomations,
 	type AutomationsChildDeps,
 } from './automations-child.ts';
+import type {AutomationRecordsDao} from './automation-records.ts';
 import type {PappardelleConfig} from './config.ts';
 import {
-	automationFailuresPath,
-	automationGroupsPath,
-	automationLastRunsPath,
 	automationLockPath,
 	DEFAULT_REPO_STATE_ROOT,
 	tryPidLock,
@@ -274,6 +272,8 @@ export type SuperviseDeps = {
 	observeConfig: (listener: () => void) => () => void;
 	/** Calls `listener` once, when stdin closes or the process is signalled to stop. */
 	onStop: (listener: () => void) => void;
+	/** The automations child's records, with what an older build's child left in files brought in. */
+	openAutomationRecords: () => Promise<AutomationRecordsDao>;
 	/** The main checkout's root. */
 	mainRoot: () => string;
 	/** What scripts this process starts inherit, before their own variables. */
@@ -1784,9 +1784,7 @@ function automationDeps(deps: SuperviseDeps): AutomationsChildDeps {
 				);
 			},
 		},
-		lastRunsFile: automationLastRunsPath(DEFAULT_REPO_STATE_ROOT, repo),
-		failuresFile: automationFailuresPath(DEFAULT_REPO_STATE_ROOT, repo),
-		groupsFile: automationGroupsPath(DEFAULT_REPO_STATE_ROOT, repo),
+		openRecords: deps.openAutomationRecords,
 		emit: event => deps.out(encodeAutomationEvent(event)),
 		sleep: deps.sleep,
 		waitForChange: deps.waitForStatusChange,
