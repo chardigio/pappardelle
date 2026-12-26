@@ -12,6 +12,7 @@ const NOW = new Date(2026, 10, 9, 12, 0);
 
 const policy: ApprovalPolicy = {
 	worktree: '/worktree',
+	mainRoot: '/repo',
 	roots: ['/tmp'],
 	reserved: [],
 	shared: [],

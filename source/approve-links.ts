@@ -104,6 +104,11 @@ export class WrittenLinks {
 		if (!this.complete) this.record(unpackedIn(directories, null));
 	}
 
+	/** Records that code may have made a link at any path. */
+	addAnywhere() {
+		if (!this.complete) this.record(null, true);
+	}
+
 	/** Reads what was recorded, once the whole command has been. */
 	async finish() {
 		const {worktree, roots, shared} = this.policy;
@@ -160,14 +165,22 @@ export class WrittenLinks {
 		return passed;
 	}
 
-	/** The last part of `target` that may be a link the command made. */
-	async reach(target: string, followLast: boolean): Promise<string | null> {
+	/**
+	 * The last part of `target` that may be a link the command made. `named`:
+	 * only where the command says it puts files, not where it may put them
+	 * anywhere.
+	 */
+	async reach(
+		target: string,
+		followLast: boolean,
+		{named = false} = {},
+	): Promise<string | null> {
 		const passed = await this.passed(target, followLast);
 		if (passed.length > 0 || !this.complete) return passed.at(-1)?.at ?? null;
 		for (const spelled of await this.spellings(target)) {
 			const way = wayTo(spelled);
 			const at = (followLast ? way : way.slice(0, -1)).findLast(each =>
-				this.mayBeUnpacked(each),
+				this.mayBeUnpacked(each, named),
 			);
 			if (at) return at;
 		}
@@ -198,11 +211,11 @@ export class WrittenLinks {
 		return this.places.get(keyOf(at)) ?? [];
 	}
 
-	private mayBeUnpacked(at: string): boolean {
+	private mayBeUnpacked(at: string, named = false): boolean {
 		const key = keyOf(at);
 		if (this.kept.has(key)) return false;
 		return (
-			this.anywhere ||
+			(this.anywhere && !named) ||
 			wayTo(at)
 				.slice(0, -1)
 				.flatMap(directory => this.madeAt(directory))
@@ -302,7 +315,7 @@ const isOption = ({spelled, values}: ExpandedWord) =>
 	(values ?? [spelled]).some(value => /^-./.test(value));
 
 /** What follows each option: -C dir, -Cdir, -xC dir, --directory=dir. */
-const valuesAfter = (
+export const valuesAfter = (
 	args: readonly ExpandedWord[],
 	option: RegExp,
 ): ExpandedWord[] =>

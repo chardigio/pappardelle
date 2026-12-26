@@ -52,6 +52,8 @@ export type Invocation = {
 	reads: boolean;
 	/** The variables set in front of it, or all it does when it has no words. */
 	assigns: ReadonlyArray<{name: string; value: ExpandedWord}>;
+	/** Words left out of it, since each may be empty and unquoted. */
+	dropped: readonly ExpandedWord[];
 };
 
 type WalkOptions = {
@@ -66,6 +68,8 @@ const MAX_VALUES = 64;
 const MAX_LOOP_PASSES = 4;
 const MAX_CALL_DEPTH = 8;
 const MAX_STEPS = 20_000;
+/** How many words that may be empty are each read as there and as not. */
+const MAX_EMPTY = 4;
 
 type State = {
 	/** What the shell has set, where that is known. */
@@ -81,6 +85,31 @@ type State = {
 type Outcome = {ok: State | null; failed: State | null};
 
 const either = (state: State | null): Outcome => ({ok: state, failed: state});
+
+const joinOutcomes = (left: Outcome, right: Outcome): Outcome => ({
+	ok: join(left.ok, right.ok),
+	failed: join(left.failed, right.failed),
+});
+
+/**
+ * `first`, or what another reading of the same command leaves. Some rules
+ * hold only what they can read, so a value that would be lost is held here.
+ */
+function orElse(first: Outcome, other: Outcome): Outcome {
+	const joined = joinOutcomes(first, other);
+	for (const [before, after] of [
+		[first.ok, joined.ok],
+		[first.failed, joined.failed],
+	])
+		if (
+			before &&
+			after &&
+			((before.cwd && !after.cwd) ||
+				[...before.variables.keys()].some(name => !after.variables.has(name)))
+		)
+			throw new UnreadableShell('a command that may change what is known');
+	return joined;
+}
 
 function union(left: Values, right: Values): Values {
 	if (!left || !right) return null;
@@ -262,7 +291,6 @@ const PLAIN_OPTIONS = new Set([
 	'allexport',
 	'errexit',
 	'errtrace',
-	'functrace',
 	'noclobber',
 	'nounset',
 	'pipefail',
@@ -284,11 +312,26 @@ const textOf = (word: Word): string | null =>
 		: null;
 
 /** Whether a redirect gives a command input that isn't a file. */
-const feeds = ({op, target}: Redirect): boolean =>
-	op.includes('<') &&
-	(!op.endsWith('<') ||
-		op.includes('<<') ||
-		target.parts.some(part => part.kind === 'process'));
+const feeds = ({op, descriptor, target}: Redirect): boolean =>
+	// 0>&3 is 0<&3.
+	(op.startsWith('>') && /^0+$/.test(descriptor)) ||
+	(op.includes('<') &&
+		(!op.endsWith('<') ||
+			op.includes('<<') ||
+			target.parts.some(part => part.kind === 'process')));
+
+/** Whether a command is an exec, past what may come before it. */
+function isExec(words: readonly Word[]): boolean {
+	const texts = words.map(word => textOf(word));
+	const at = texts.indexOf('exec');
+	return (
+		texts
+			.slice(0, Math.max(at, 0))
+			.every(
+				text => text === null || PRECOMMANDS.has(text) || text.startsWith('-'),
+			) && at !== -1
+	);
+}
 
 /** The commands and loops directly inside a node, and the words it expands. */
 function insideOf(node: ShellNode): {nodes: ShellNode[]; words: Word[]} {
@@ -479,6 +522,36 @@ function setByBuiltin(
 	return mayNameAny ? null : known;
 }
 
+/** Whether words that aren't one text may set a variable: printf {-v,D} x. */
+function hidesOption(program: string, args: readonly ExpandedWord[]): boolean {
+	const option = SETS_BY_OPTION.get(program);
+	if (!option) return false;
+	// printf reads options only before its format, and -v D needs one after it.
+	const [first] = args;
+	if (program === 'printf' && first && !first.values && args.length > 2)
+		return true;
+	return (program === 'printf' ? args.slice(0, 1) : args).some(
+		({source, values}) =>
+			values?.length !== 1 &&
+			(values?.some(value => option.test(value)) ||
+				/^[^'"]*\{.*-/s.test(source)),
+	);
+}
+
+/** A word of a command, and what it can be there. */
+type GivenWord = {written: Word; word: ExpandedWord};
+/** One way the shell may read a command's words. */
+type GivenWords = {given: GivenWord[]; dropped: ExpandedWord[]};
+
+/** "$@" and "${a[@]}", which are no word when there is nothing in them. */
+const NO_WORDS = /^(?:"(?:\$@|\$\{[^"}]*@[^"}]*\})")+$/;
+const isGlob = ({parts}: Word): boolean =>
+	parts.some(
+		part => part.kind === 'text' && !part.quoted && /[*?[]/.test(part.text),
+	);
+
+const isRunOption = (value: string): boolean => /^-\w*x/.test(value);
+
 /** How the last $(…) of an assignment ended, where that decides the path. */
 type Ended = 'ok' | 'failed' | 'either';
 
@@ -502,9 +575,13 @@ class Walker {
 	/** Whether a pipe or a heredoc is the input of what runs. */
 	private fed = false;
 	private reads = false;
+	/** Whether an exec gives the shell itself another input: exec < <(x). */
+	private refed = false;
 	/** An IFS other than the shell's own splits a value anywhere. */
 	private readonly splitsAnywhere: boolean;
 	private readonly mentionsCdpath: boolean;
+	/** Whether a glob that matches nothing may be no word. */
+	private readonly dropsGlobs: boolean;
 	private readonly mentionsTmpdir: boolean;
 	/** The states a break or continue leaves the loop with. */
 	private breaks: State[] | null = null;
@@ -520,6 +597,7 @@ class Walker {
 		this.fed = options.fed ?? false;
 		const text = unquoted(command);
 		this.splitsAnywhere = /\bIFS\b/.test(text);
+		this.dropsGlobs = /null_?glob/i.test(text);
 		this.mentionsCdpath = /\bcdpath\b/i.test(text);
 		this.mentionsTmpdir = /\bTMPDIR\b/.test(text);
 	}
@@ -583,6 +661,13 @@ class Walker {
 				: [];
 		for (const {text} of redirects)
 			if (text) this.heredocs.push({text, nested});
+		this.refed ||=
+			node.kind === 'simple' &&
+			isExec(node.words) &&
+			redirects.some(
+				({op, descriptor}) =>
+					/^0+$/.test(descriptor) || (op.startsWith('<') && descriptor === ''),
+			);
 		const bodies = redirects.flatMap(({body}) => body);
 		const scripts = [...words.flatMap(({parts}) => parts), ...bodies].flatMap(
 			part => scriptsOf(part),
@@ -664,11 +749,16 @@ class Walker {
 						this.fed ||= index > 0;
 						return this.node(each, state);
 					});
-					// zsh runs the last command in the shell itself.
 					after = join(after, outcome.ok, outcome.failed);
 				}
 
-				return either(after);
+				// zsh runs the last command in the shell itself, with its traps.
+				const {fed} = this;
+				this.fed = true;
+				const last = this.node(node.nodes.at(-1)!, state);
+				this.fed = fed;
+				const {ok, failed} = orElse(either(after), last);
+				return either(join(ok, failed));
 			}
 
 			case 'and': {
@@ -746,6 +836,11 @@ class Walker {
 
 			case 'case': {
 				this.compares([node.subject], state);
+				if (
+					setByExpanding(node.branches.flatMap(({patterns}) => patterns))
+						.length > 0
+				)
+					throw new UnreadableShell('a case pattern that sets a variable');
 				let after = forget(state, setByExpanding([node.subject]));
 				const before = after;
 				let falls: State | null = null;
@@ -876,6 +971,7 @@ class Walker {
 				fed: false,
 				reads: false,
 				assigns: [],
+				dropped: [],
 			});
 		return after;
 	}
@@ -889,30 +985,78 @@ class Walker {
 			node.redirects,
 			forget(start, setByExpanding([...values, ...node.words])),
 		);
-		const words = node.words.map(word => this.expand(word, state));
-		this.invocations.push({
-			words,
-			assigns: node.assignments.map(({name, value}) => ({
-				name,
-				value: this.expand(value, state, {assigns: true}),
-			})),
-			// redirects() recorded them.
-			redirects: [],
-			cwd: state.cwd,
-			fed: this.fed || node.redirects.some(redirect => feeds(redirect)),
-			reads: this.reads || node.redirects.some(({op}) => op === '<'),
-		});
-		if (words.length === 0) return this.assignments(node, state);
+		const readings = this.readings(node.words, state);
+		for (const {given, dropped} of readings)
+			this.invocations.push({
+				words: given.map(({word}) => word),
+				assigns: node.assignments.map(({name, value}) => ({
+					name,
+					value: this.expand(value, state, {assigns: true}),
+				})),
+				// redirects() recorded them.
+				redirects: [],
+				cwd: state.cwd,
+				fed:
+					this.fed ||
+					this.refed ||
+					node.redirects.some(redirect => feeds(redirect)),
+				reads: this.reads || node.redirects.some(({op}) => op === '<'),
+				dropped,
+			});
+		if (node.words.length === 0) return this.assignments(node, state);
 		// D=x f sets D for f, and in some shells after it.
 		const inner = this.assignAll(node, state);
 		const names = node.assignments.map(({name}) => name);
-		const outcome = this.shellsOwn(node.words, words, inner, names.length > 0);
+		const [written, ...others] = readings.map(({given}) =>
+			this.shellsOwn(given, inner, names.length > 0),
+		);
+		let outcome = written!;
+		for (const other of others) outcome = orElse(outcome, other);
 		return names.length === 0
 			? outcome
 			: {
 					ok: outcome.ok && forget(outcome.ok, names),
 					failed: outcome.failed && forget(outcome.failed, names),
 				};
+	}
+
+	/**
+	 * The words as written, and again without each that may be empty: the shell
+	 * drops an unquoted one, and the words after it move up.
+	 */
+	private readings(words: readonly Word[], state: State): GivenWords[] {
+		let readings: GivenWords[] = [{given: [], dropped: []}];
+		let empty = 0;
+		for (const written of words) {
+			const word = this.expand(written, state);
+			const mayDrop =
+				NO_WORDS.test(written.source) ||
+				(this.dropsGlobs && isGlob(written)) ||
+				(written.parts.every(part => !('quoted' in part && part.quoted)) &&
+					(word.values?.includes('') ??
+						written.parts.every(part =>
+							part.kind === 'text'
+								? /^[{},]*$/.test(part.text)
+								: part.kind !== 'process',
+						)));
+			readings = [
+				...readings.map(({given, dropped}) => ({
+					given: [...given, {written, word}],
+					dropped,
+				})),
+				...(mayDrop
+					? // Past the limit, only the reading without any of them.
+						readings
+							.slice(++empty > MAX_EMPTY ? -1 : 0)
+							.map(({given, dropped}) => ({
+								given,
+								dropped: [...dropped, word],
+							}))
+					: []),
+			];
+		}
+
+		return readings;
 	}
 
 	private assignAll(
@@ -959,15 +1103,15 @@ class Walker {
 
 	/** What a function, or a builtin that changes the shell, leaves behind. */
 	private shellsOwn(
-		written: readonly Word[],
-		words: readonly ExpandedWord[],
+		given: readonly GivenWord[],
 		state: State,
 		prefixed: boolean,
 	): Outcome {
+		const words = given.map(({word}) => word);
 		const at = programAt(words.map(({spelled}) => spelled));
 		const program = words[at]?.spelled ?? '';
 		const args = words.slice(at + 1);
-		const argWords = written.slice(at + 1);
+		const argWords = given.slice(at + 1).map(({written}) => written);
 		const texts = args.map(({values}) =>
 			values?.length === 1 ? values[0]! : null,
 		);
@@ -979,13 +1123,11 @@ class Walker {
 		) {
 			this.called.add(program);
 			let after = either(state);
-			for (const {body} of definitions) {
-				const outcome = this.inCall(() => this.node(body, state));
-				after = {
-					ok: join(after.ok, outcome.ok),
-					failed: join(after.failed, outcome.failed),
-				};
-			}
+			for (const {body} of definitions)
+				after = joinOutcomes(
+					after,
+					this.inCall(() => this.node(body, state)),
+				);
 
 			return after;
 		}
@@ -1034,6 +1176,16 @@ class Walker {
 				return either(loseAll(state));
 			}
 
+			case 'jobs': {
+				if (
+					args.some(
+						({values}) => !values || values.some(value => isRunOption(value)),
+					)
+				)
+					throw new UnreadableShell('a jobs -x, which runs a command');
+				return either(state);
+			}
+
 			case 'trap': {
 				this.trap(args, state);
 				return either(state);
@@ -1068,6 +1220,8 @@ class Walker {
 			case 'shopt':
 			case 'emulate':
 			case 'set': {
+				if (texts.some(text => /^(?:func_?trace|extdebug)$/i.test(text ?? '')))
+					throw new UnreadableShell('traps that subshells run too');
 				if (!keepsMeaning(program, texts)) return either(loseAll(state));
 				break;
 			}
@@ -1077,6 +1231,8 @@ class Walker {
 
 		if (DECLARES.has(program))
 			return either(this.declared(program, argWords, state));
+		if (hidesOption(program, args))
+			throw new UnreadableShell(`a ${program} that may set any variable`);
 		const set = setByBuiltin(program, texts);
 		return either(set ? forget(state, set) : loseAll(state));
 	}
