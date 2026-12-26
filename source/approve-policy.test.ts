@@ -1319,3 +1319,33 @@ test('a link to agent configuration outside the space holds a write', async () =
 	).toBe(false);
 	expect(await approved('ln -sfn dot /tmp/q-a/home/.codex')).toBe(true);
 });
+
+test('syntax that a shell reads another way holds', async () => {
+	for (const command of [
+		'[[ a =~ (#) ]]; {/bin/rm,-rf,/home/u}\n]]',
+		'[[ a =~ (#) ]]; {git,push,origin,main}\n]]',
+		'[[ a =~ (#) ]]; {kubectl,delete,x}\n]]',
+		'[[ a =~ (#) ]]; X=\'rm -rf /home/u\'; eval "$X"\n]]',
+		'a[ #]; {/bin/rm,-rf,/home/u}',
+		'a[ #]; {git,push,origin,main}',
+		'a=(x)#; {/bin/rm,-rf,/home/u}',
+		'a=(x)#; {git,push,origin,main}',
+		'(( ")); echo " )); {git,push,origin,main} #"',
+		'echo $(({git,push,origin,main}; echo "))" ) ) #"',
+		"echo ${x:-$'\\''}; rm -rf /home/u #'}",
+		"echo ${x:-$'\\''}; git push origin main #'}",
+		'echo "$\\\n(rm -rf /home/u)"',
+		'echo "$\\\n(git push origin main)"',
+		'x=\'$(rm -rf /home/u)\'; : "${(s.).e)x}"',
+	]) {
+		expect(await approved(command), command).toBe(false);
+	}
+
+	for (const command of [
+		'a=(x) # a note\nls',
+		'echo $((x + 1))',
+		'[[ a == b ]] # a note',
+	]) {
+		expect(await approved(command), command).toBe(true);
+	}
+});
