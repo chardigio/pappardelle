@@ -2,7 +2,6 @@
 import {Buffer} from 'node:buffer';
 import {createReadStream, existsSync, write, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {expect, test} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
@@ -20,7 +19,7 @@ test('input waits for a program that is not reading, then reaches it whole', asy
 		path.join(dir, name),
 	) as [string, string, string];
 	const input = Buffer.from(
-		Array.from({length: 40_000}, (_, line) => `line ${line}\r`).join(''),
+		Array.from({length: 200_000}, (_, line) => `line ${line}\r`).join(''),
 	);
 	const pty = openPty({rows: 24, cols: 80, xPixels: 0, yPixels: 0});
 	const pid = spawnOnPty(pty, [
@@ -58,8 +57,21 @@ test('input waits for a program that is not reading, then reaches it whole', asy
 			sent += bytesWritten;
 		}
 	})();
-	await delay(1500);
-	expect(sent).toBeLessThan(input.length / 2);
+	// Bun reads ahead of what it hands the frame, so how much is taken before the
+	// rest is left unread varies: 65 to 373 KB when measured, and this input is
+	// several times that. Until nothing more is taken is counted in looks, not
+	// time: a process that gets no turn sends nothing either.
+	let seen = 0;
+	let unchangedLooks = 0;
+	await until(
+		() => {
+			unchangedLooks = sent === seen ? unchangedLooks + 1 : 0;
+			seen = sent;
+			return unchangedLooks === 100 || sent === input.length;
+		},
+		{what: 'the input to stop being taken', timeoutMs: 20_000},
+	);
+	expect(sent).toBeLessThan(input.length);
 
 	writeFileSync(go, '');
 	await sending;

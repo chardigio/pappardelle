@@ -789,6 +789,10 @@ function agentTitleAndFocusArgs(
 	return args;
 }
 
+/** On an inner session: the pid of the TUI that last showed it in its viewers. */
+const SHOWN_BY_OPTION = '@pappardelle_shown_by';
+const SHOWN_BY_THIS_TUI = String(process.pid);
+
 // The frame host titles a viewer pane's frame with the nested session's window
 // title, which tmux sends only while set-titles is on.
 // The inner server loads the user's tmux config, and `detach-on-destroy off`
@@ -798,6 +802,12 @@ function agentTitleAndFocusArgs(
 function viewerSessionArgs(sessionName: string, title: string): string[] {
 	const target = exactSessionTarget(sessionName);
 	return [
+		'set-option',
+		'-t',
+		target,
+		SHOWN_BY_OPTION,
+		SHOWN_BY_THIS_TUI,
+		';',
 		'set-option',
 		'-t',
 		target,
@@ -1213,6 +1223,46 @@ async function agentViewerLost(
 		() => new Set<string>(),
 	);
 	return !ttys.has(viewer.agentViewerTty);
+}
+
+/**
+ * Whether the agent session listed as `sessionId` runs without this TUI ever
+ * having shown it, while the agent viewer's client has ended. tmux is asked
+ * for all of it in one call, as the listing can be a second old: the session
+ * may have ended since, or be one whose client is still on its way.
+ */
+async function agentViewerLeftBehind(
+	viewer: TmuxViewer,
+	sessionId: string,
+	run: AsyncTmuxRunner,
+): Promise<boolean> {
+	const {agentViewerTty} = viewer;
+	if (!viewer.agentViewerHasClient || !agentViewerTty) return false;
+	const listed = await run(
+		innerTmuxArgs(
+			[
+				'has-session',
+				'-t',
+				sessionId,
+				';',
+				'show-options',
+				'-qv',
+				'-t',
+				sessionId,
+				SHOWN_BY_OPTION,
+				';',
+				'list-clients',
+				'-F',
+				'#{client_tty}',
+			],
+			viewer.spaces.innerSocket,
+		),
+	);
+	if (missedSessionOrClient(listed) || refusedWith(listed, SERVER_GONE))
+		return false;
+	// A listing that failed counts too: the attach that follows reports why.
+	const lines = answeredStdout(listed).split('\n');
+	return !lines.includes(SHOWN_BY_THIS_TUI) && !lines.includes(agentViewerTty);
 }
 
 /**
@@ -1836,7 +1886,7 @@ export function watchAgentReplaced(
 			!watch.signal.aborted &&
 			viewer.currentlyViewingSpace === key &&
 			known.get(agent) === id;
-		while (stillWanted() && (await agentViewerLost(viewer, run))) {
+		while (stillWanted() && (await agentViewerLeftBehind(viewer, id, run))) {
 			const tty = viewer.agentViewerTty;
 			if (!tty || (await ttyLeaderInFront(tty))) {
 				if (stillWanted()) onReplaced();
