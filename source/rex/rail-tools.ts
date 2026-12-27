@@ -307,18 +307,13 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 						spaceKeys.add(meta.key);
 				}
 
-				const identities = deps.identities(repo).list();
 				targets.push({
 					sessionId: session.session_id,
 					label: session.label,
 					repo,
 					railBlockId,
 					spaceBlockIds: spaceBlocks.map(b => b.block_id),
-					spaceKeys: keysToBringBack(
-						spaceKeys,
-						identities.kind === 'identities' ? identities.identities : [],
-						await deps.agents(repo),
-					),
+					spaceKeys: [...spaceKeys],
 				});
 			}
 
@@ -353,8 +348,18 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				);
 			}
 
-			for (const target of targets)
-				await deps.restoredSpaces(target.repo).mark(target.spaceKeys);
+			for (const {repo, spaceKeys} of targets) {
+				const listed = deps.identities(repo).list();
+				await deps
+					.restoredSpaces(repo)
+					.mark(
+						keysToBringBack(
+							spaceKeys,
+							listed.kind === 'identities' ? listed.identities : [],
+							await deps.agents(repo),
+						),
+					);
+			}
 
 			let selfBlock: {sessionId: string; blockId: string} | null = null;
 			for (const target of targets) {

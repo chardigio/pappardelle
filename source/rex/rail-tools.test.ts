@@ -1,4 +1,5 @@
 import {expect, test} from 'bun:test';
+import {RUNNING_AGENT} from '../../test/helpers/agent-facts.ts';
 import {fakeRex} from '../../test/helpers/fake-rex.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
@@ -159,24 +160,27 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 		selfRes.value.block_id,
 		{kind: 'companion', repo: 'demo', key: 'DEMO-2', seeded: true},
 	);
-	// A partner agent whose agent was stopped, with its companion still up.
-	const botRes = await fake.client.call<{block_id: string}>(
-		'session.new_block',
-		{label: 'companion'},
-		{sessionId},
-	);
-	expect(botRes.ok).toBe(true);
-	if (!botRes.ok) return;
-	await setBlockMeta(
-		{server: null, sessionId, blockId: null},
-		fake.client,
-		botRes.value.block_id,
-		{kind: 'companion', repo: 'demo', key: 'bot', seeded: true},
-	);
+	// Two partner agents with their companions up; only the agent of bot runs.
+	for (const key of ['bot', 'stopped']) {
+		const companion = await fake.client.call<{block_id: string}>(
+			'session.new_block',
+			{label: 'companion'},
+			{sessionId},
+		);
+		expect(companion.ok).toBe(true);
+		if (!companion.ok) return;
+		await setBlockMeta(
+			{server: null, sessionId, blockId: null},
+			fake.client,
+			companion.value.block_id,
+			{kind: 'companion', repo: 'demo', key, seeded: true},
+		);
+	}
+
 	const stateDir = tempDir('rex-restart-');
 	await prepareStateDb({stateDir});
 	const daosFor = stateDaosByRepo({stateDir});
-	for (const key of [MAIN_WORKTREE_KEY, 'bot'])
+	for (const key of [MAIN_WORKTREE_KEY, 'bot', 'stopped'])
 		await daosFor('demo').spaceIdentities.record(
 			newSpaceIdentity({
 				repo: 'demo',
@@ -209,7 +213,10 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 		tuiMarker: () => ({read: () => marker}),
 		restoredSpaces: repo => daosFor(repo).restoredSpaces,
 		identities: repo => daosFor(repo).spaceIdentities,
-		agents: async () => ({kind: 'agents', facts: new Map()}),
+		agents: async () => ({
+			kind: 'agents',
+			facts: new Map([['bot', RUNNING_AGENT]]),
+		}),
 		async launchCommand() {
 			const owned = await readBlockMetaMap(place, fake.client);
 			ownedAsRailRestarts = owned.size;
@@ -245,7 +252,7 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 	// With --yes closes agent block and replaces the rail block.
 	expect(await tools.hardRestart!(true)).toEqual({kind: 'restarted'});
 	expect(printed.at(-1)).toBe(
-		'On the Rex server at /run/rex-other.sock, ending 3 agent/companion blocks and restarting 1 TUI',
+		'On the Rex server at /run/rex-other.sock, ending 4 agent/companion blocks and restarting 1 TUI',
 	);
 	// The next TUI takes no space as running, the one this ran in included.
 	expect(ownedAsRailRestarts).toBe(0);
@@ -260,7 +267,7 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 	// The next TUI starts every space whose blocks closed, its own included,
 	// but not the partner that was stopped.
 	const taken = await daosFor('demo').restoredSpaces.take();
-	expect(taken.sort()).toEqual(['DEMO-1', 'DEMO-2']);
+	expect(taken.sort()).toEqual(['DEMO-1', 'DEMO-2', 'bot']);
 });
 
 test('rexRailTools.panes lists placed panes across pappardelle-* sessions', async () => {

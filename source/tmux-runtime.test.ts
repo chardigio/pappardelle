@@ -30,7 +30,7 @@ import {
 	innerTmuxRunner,
 	type AsyncTmuxRunner,
 } from './tmux.ts';
-import {tmuxRuntime} from './tmux-runtime.ts';
+import {reportedAgents, tmuxRuntime} from './tmux-runtime.ts';
 import {tmuxResult, tmuxStdout} from './tmux-result.ts';
 
 /** tmux as it fails when it is not installed. */
@@ -210,10 +210,21 @@ tmuxTest(
 		expect(running?.currentCommand).toBe('cat');
 
 		writeFileSync(quit, '');
-		await untilValue(facts, seen => seen?.reported?.atShell === true, {
-			what: "the agent's exit mark",
-			timeoutMs: REAL_TMUX_TIMEOUT_MS,
+		const ended = await untilValue(
+			facts,
+			seen => seen?.reported?.atShell === true,
+			{what: "the agent's exit mark", timeoutMs: REAL_TMUX_TIMEOUT_MS},
+		);
+		// As `restart --hard` from another repo reads it.
+		const listed = await reportedAgents({
+			identities: state.daos.spaceIdentities,
+			snapshots: state.daos.programStatus,
+			run: runStatusTmux,
+			innerSocket: state.innerSocket,
 		});
+		expect(listed.kind === 'agents' && listed.facts.get(space.key)).toEqual(
+			ended!,
+		);
 		expect(
 			await submitPrompt(rail, space, 'hello', {
 				lock: {dir: path.join(root, 'locks')},

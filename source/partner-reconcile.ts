@@ -112,7 +112,8 @@ export class PartnerReconciler {
 
 	/**
 	 * Starts a launched partner whose agent isn't running, for its automations'
-	 * output or because a restart took it down. Run in turn with the
+	 * output or because a restart took it down. One a restart left up is
+	 * started too, for a companion it may have lost. Run in turn with the
 	 * reconciles, so a partner removed meanwhile is never started again.
 	 */
 	async ensureRunning(

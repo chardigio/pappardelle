@@ -1660,6 +1660,7 @@ export default function App({
 
 			const due = spacesRef.current.filter(
 				space =>
+					!space.isPartnerAgent &&
 					restored.includes(space.name) &&
 					space.name !== selectedSpaceNameRef.current &&
 					!closingSpacesRef.current.has(space.name) &&

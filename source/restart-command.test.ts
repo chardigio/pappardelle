@@ -14,6 +14,7 @@ import {
 	fakeTuiTmux,
 	tuiStateRoot,
 } from '../test/helpers/fake-tui-tmux.ts';
+import {RUNNING_AGENT} from '../test/helpers/agent-facts.ts';
 import {idowIdentities} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {stateDaosByRepo} from './state-daos.ts';
@@ -52,6 +53,8 @@ async function harness(
 		spaces?: Record<string, string[]>;
 		/** Stands for the identities of `spaces`. */
 		identities?: SpaceIdentity[];
+		/** The spaces whose agent runs. */
+		running?: string[];
 	} = {},
 ): Promise<Harness> {
 	const {repoStateRoot, tuiMarker} = await tuiStateRoot(options.repos ?? []);
@@ -106,7 +109,10 @@ async function harness(
 				: idowIdentities(repo, () => options.spaces?.[repo] ?? []),
 		async agents() {
 			h.calls.push('list-agents');
-			return {kind: 'agents', facts: new Map()};
+			return {
+				kind: 'agents',
+				facts: new Map(options.running?.map(key => [key, RUNNING_AGENT])),
+			};
 		},
 		restoredSpaces: repo => ({
 			async mark(keys) {
@@ -327,10 +333,11 @@ test("--hard records the spaces whose sessions it ends, for each repo's next TUI
 	expect(await h.taken('app')).toStrictEqual([]);
 });
 
-test('--hard does not record a partner agent that was stopped, and asks before the kill', async () => {
+test('--hard records a partner agent that runs and not one that was stopped', async () => {
 	const identities = [
 		[MAIN_WORKTREE_KEY, '/app'],
 		['bot', '/app'],
+		['stopped', '/app'],
 		['STA-1', '/w/STA-1'],
 	].map(([key, worktreePath]) =>
 		newSpaceIdentity({
@@ -343,11 +350,14 @@ test('--hard does not record a partner agent that was stopped, and asks before t
 	const h = await harness({
 		repos: ['app'],
 		identities,
+		running: ['bot'],
 		innerSessions: identities.map(({tmux}) => tmux.companionSession),
 	});
 
 	expect(await hardRestart(true, h.deps)).toBe(0);
-	expect(await h.taken('app')).toStrictEqual([MAIN_WORKTREE_KEY, 'STA-1']);
+	const taken = await h.taken('app');
+	expect(taken.sort()).toStrictEqual(['STA-1', 'bot', MAIN_WORKTREE_KEY]);
+	// Afterwards every agent would read as stopped.
 	expect(h.calls.indexOf('list-agents')).toBeLessThan(
 		h.calls.indexOf('inner kill-server'),
 	);
