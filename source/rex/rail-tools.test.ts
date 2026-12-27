@@ -200,6 +200,7 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 	};
 	let ticks = 0;
 	let ownedAsRailRestarts: number | undefined;
+	const blocksAsAgentsListed: Array<number | null> = [];
 	const printed: string[] = [];
 	const place = {
 		server: '/run/rex-other.sock',
@@ -213,10 +214,11 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 		tuiMarker: () => ({read: () => marker}),
 		restoredSpaces: repo => daosFor(repo).restoredSpaces,
 		identities: repo => daosFor(repo).spaceIdentities,
-		agents: async () => ({
-			kind: 'agents',
-			facts: new Map([['bot', RUNNING_AGENT]]),
-		}),
+		async agents() {
+			const blocks = await listBlocks(sessionId, fake.client);
+			blocksAsAgentsListed.push(blocks.ok ? blocks.value.length : null);
+			return {kind: 'agents', facts: new Map([['bot', RUNNING_AGENT]])};
+		},
 		async launchCommand() {
 			const owned = await readBlockMetaMap(place, fake.client);
 			ownedAsRailRestarts = owned.size;
@@ -248,12 +250,15 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 	// Non-TTY without --yes refuses.
 	const refused = await tools.hardRestart!(false);
 	expect(refused.kind).toBe('failed');
+	expect(blocksAsAgentsListed).toEqual([]);
 
 	// With --yes closes agent block and replaces the rail block.
 	expect(await tools.hardRestart!(true)).toEqual({kind: 'restarted'});
 	expect(printed.at(-1)).toBe(
 		'On the Rex server at /run/rex-other.sock, ending 4 agent/companion blocks and restarting 1 TUI',
 	);
+	// Listed once it goes ahead, with the rail and the 4 blocks still up.
+	expect(blocksAsAgentsListed).toEqual([5]);
 	// The next TUI takes no space as running, the one this ran in included.
 	expect(ownedAsRailRestarts).toBe(0);
 	const blocksAfter = await listBlocks(sessionId, fake.client);

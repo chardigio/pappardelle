@@ -273,7 +273,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				repo: string;
 				railBlockId: string | null;
 				spaceBlockIds: string[];
-				/** The spaces whose blocks close, for the repo's next TUI to start. */
+				/** The spaces whose blocks close. */
 				spaceKeys: string[];
 			};
 
