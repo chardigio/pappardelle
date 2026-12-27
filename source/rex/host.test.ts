@@ -2415,3 +2415,35 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 	},
 	30_000,
 );
+
+test('a single-pane viewer is the phone app still attached to the session', async () => {
+	const desktop: FakeRexClientInfo = {
+		client_id: 'client:desk',
+		kind: 'app',
+		name: 'Rex Rune',
+	};
+	const phone: FakeRexClientInfo = {
+		client_id: 'client:phone',
+		kind: 'app',
+		name: 'rexling',
+	};
+	const fake = fakeRex({clients: [desktop]});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = await rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+
+	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
+	fake.setClients([desktop, phone]);
+	expect(await session.singlePaneViewer!()).toEqual({kind: 'attached'});
+	fake.setClients([desktop, {...phone, connectionState: 'lost'}]);
+	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
+	fake.sessions.delete(sessionId);
+	expect(await session.singlePaneViewer!()).toMatchObject({
+		kind: 'unavailable',
+	});
+});

@@ -61,6 +61,19 @@ export type RexSessionSummary = {
 	label: string;
 };
 
+export type RexSessionClient = {
+	client_id?: string;
+	connection_state?: string;
+	info?: {name?: string};
+};
+
+/** The clients still attached to a session, from a `session.list_clients` reply. */
+export function liveSessionClients(clients: unknown): RexSessionClient[] {
+	return rexArray<RexSessionClient>(clients).filter(
+		c => c.connection_state !== 'lost',
+	);
+}
+
 export type RexBlockSummary = {
 	block_id: string;
 	label: string;

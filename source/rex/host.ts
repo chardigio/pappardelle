@@ -29,6 +29,7 @@ import type {
 	SyncOutcome,
 	TerminalRuntime,
 	TuiLaunch,
+	ViewerOutcome,
 } from '../backend-port.ts';
 import {DEFAULT_SPLIT} from '../companion-splits.ts';
 import {
@@ -50,6 +51,7 @@ import {
 	blockOwnsRepo,
 	closeBlock,
 	listBlocks,
+	liveSessionClients,
 	readBlockProcess,
 	placeSessionId,
 	readBlockSize,
@@ -108,6 +110,8 @@ import {bindRexSessionKeys, bindRexSousChefKey} from './sous-chef-key.ts';
 
 const log = createLogger('rex-host');
 
+/** What the phone app calls itself in Rex's client list. It shows one pane at a time. */
+const SINGLE_PANE_APP = 'rexling';
 const RATIO_EPSILON = 0.015;
 const DEDICATED_SESSION_PREFIX = 'pappardelle-';
 const FLOATING_SPACE_BOUNDS: RexRect = [0.2, 0.11, 0.6, 0.78];
@@ -2144,6 +2148,24 @@ function rexLayoutSession(init: {
 				recordRevision(res);
 				return res.ok ? {kind: 'done'} : outcomeOf(res.failure);
 			});
+		},
+
+		async singlePaneViewer(): Promise<ViewerOutcome> {
+			const listed = await client.call<{clients?: unknown}>(
+				'session.list_clients',
+				undefined,
+				{sessionId},
+			);
+			if (!listed.ok) {
+				const reason = describeFailure(listed.failure);
+				log.debug(`Could not list the session's clients: ${reason}`);
+				return {kind: 'unavailable', reason};
+			}
+			return liveSessionClients(listed.value.clients).some(
+				c => c.info?.name === SINGLE_PANE_APP,
+			)
+				? {kind: 'attached'}
+				: {kind: 'absent'};
 		},
 
 		async showMessage(role, message) {

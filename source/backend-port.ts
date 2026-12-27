@@ -67,6 +67,8 @@ export type LiveSpaces =
 	| {kind: 'live'; keys: ReadonlySet<string>}
 	| Unavailable;
 export type MaintenanceOutcome = {kind: 'done'; changed: number} | Unavailable;
+/** `attached`: an app that shows one pane at a time, such as a phone's, is viewing the rail's session. */
+export type ViewerOutcome = {kind: 'attached'} | {kind: 'absent'} | Unavailable;
 
 // ---- Reading and typing ----
 
@@ -490,6 +492,7 @@ export type LayoutSession = {
 	syncSplits(space: SpaceRef, listing: CompanionListing): Promise<SyncOutcome>;
 	closeSplits(): Promise<HostOutcome>;
 	focus(role: PaneRole): Promise<HostOutcome>;
+	singlePaneViewer?(): Promise<ViewerOutcome>;
 	showMessage(
 		role: 'agent' | 'companion',
 		message: string,

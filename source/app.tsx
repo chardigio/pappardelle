@@ -1906,10 +1906,13 @@ export default function App({
 	};
 
 	// While a dialog or prompt is open, the rail owns the keyboard.
-	const railInputBlockedNow = () =>
-		dialogOpenRef.current ||
-		popupOpening.current ||
-		promptDialogOpening.current;
+	const railInputBlockedNow = useCallback(
+		() =>
+			dialogOpenRef.current ||
+			popupOpening.current ||
+			promptDialogOpening.current,
+		[],
+	);
 
 	// Selects a space and focuses its agent, as the sous-chef key and `s` do.
 	const focusSpaceAgent = (issueKey: string) => {
@@ -3882,8 +3885,32 @@ export default function App({
 				);
 				if (index !== -1) setSearch(current => current && {...current, index});
 			});
+			if (isSearching) return;
+			// On a phone the rail hides the agent, so a tap goes on to it. Only the
+			// focus moves: showing a partner back at its shell never starts it.
+			void layout?.singlePaneViewer?.().then(async viewer => {
+				if (viewer.kind !== 'attached') return;
+				await attachmentTask.exclusive(async () => {
+					if (
+						selectedSpaceNow()?.name === name &&
+						shownSpaceRef.current === name &&
+						!isSearchingRef.current &&
+						!railInputBlockedNow()
+					)
+						await layout.focus('agent');
+				});
+			});
 		},
-		[railInputBlocked, isSearching, filteredDisplaySpaces, selectSpace],
+		[
+			railInputBlocked,
+			isSearching,
+			filteredDisplaySpaces,
+			selectSpace,
+			layout,
+			attachmentTask,
+			selectedSpaceNow,
+			railInputBlockedNow,
+		],
 	);
 
 	const renderRow = (row: RailRow, isSelected: boolean) =>

@@ -100,6 +100,9 @@ type FakeSession = {
 export type FakeRexClientInfo = {
 	client_id: string;
 	kind: 'app' | 'cli';
+	/** What the client calls itself, such as `rexling` for the phone app. */
+	name?: string;
+	connectionState?: 'connected' | 'lost';
 	allowPerform?: boolean;
 };
 
@@ -895,7 +898,8 @@ export function fakeRex(options: FakeRexOptions = {}) {
 					return succeeded({
 						clients: clients.map(c => ({
 							client_id: c.client_id,
-							connection_state: 'connected',
+							info: {kind: c.kind, name: c.name},
+							connection_state: c.connectionState ?? 'connected',
 						})),
 					} as T);
 				}
