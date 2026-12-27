@@ -32,6 +32,14 @@ bun run test:integration rail-boxes
 
 Mounts the real `App` with fixture issues and checks the rail's two boxes: the workspace name in the top border with the status row above the agents, the space count or range in the rail box's border (left out with no spaces), agent rows staying put while the list scrolls, and search merging both boxes into one flat list. Runs in CI.
 
+## Rail taps
+
+```bash
+bun run test:integration rail-tap
+```
+
+Mounts the real `App` with the Rex layout over an in-memory Rex server, clicks rail rows and checks which pane has the focus: the rail with only a desktop app attached, the tapped space's agent with a phone attached, and the rail when a newer tap, a dialog, a search or a space that can't be shown came between. Runs in CI.
+
 ## Unreadable state database
 
 ```bash

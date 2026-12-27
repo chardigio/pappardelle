@@ -11,7 +11,12 @@ import {
 	holdLockInParent,
 	shortLockWaits,
 } from '../../test/helpers/held-lock.ts';
-import {fakeRex, type FakeRexClientInfo} from '../../test/helpers/fake-rex.ts';
+import {
+	DESKTOP_APP,
+	PHONE_APP,
+	fakeRex,
+	type FakeRexClientInfo,
+} from '../../test/helpers/fake-rex.ts';
 import {
 	hostContract,
 	INPUTS,
@@ -2415,3 +2420,25 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 	},
 	30_000,
 );
+
+test('a single-pane viewer is the phone app still attached to the session', async () => {
+	const fake = fakeRex({clients: [DESKTOP_APP]});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = await rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+
+	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
+	fake.setClients([DESKTOP_APP, PHONE_APP]);
+	expect(await session.singlePaneViewer!()).toEqual({kind: 'attached'});
+	fake.setClients([DESKTOP_APP, {...PHONE_APP, connectionState: 'lost'}]);
+	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
+	fake.sessions.delete(sessionId);
+	expect(await session.singlePaneViewer!()).toMatchObject({
+		kind: 'unavailable',
+	});
+});

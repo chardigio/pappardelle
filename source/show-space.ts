@@ -1,12 +1,19 @@
 import type {
+	Failed,
 	LayoutSession,
 	ShowOutcome,
 	ShowRequest,
 	SpaceRef,
+	Unavailable,
 } from './backend-port.ts';
 import {createLogger} from './logger.ts';
 
 const log = createLogger('show-space');
+
+/** `explained`: the agent viewer says why. If not, it may still be on the space shown before. */
+export type ShowSpaceOutcome =
+	| Exclude<ShowOutcome, Failed | Unavailable>
+	| ((Failed | Unavailable) & {explained: boolean});
 
 /** How long a space's programs may take to start before the viewers leave the space shown before. */
 export const STARTING_AFTER_MS = 1000;
@@ -30,10 +37,11 @@ async function showMessages(
 	layout: Viewers,
 	agent: string,
 	companion: string,
-): Promise<void> {
+): Promise<{agentShown: boolean}> {
 	await layout.closeSplits();
-	await layout.showMessage('agent', agent);
+	const shown = await layout.showMessage('agent', agent);
 	await layout.showMessage('companion', companion);
+	return {agentShown: shown.kind === 'done'};
 }
 
 /**
@@ -48,9 +56,9 @@ export async function showSpace(
 	space: SpaceRef,
 	request: ShowRequest,
 	startingAfterMs = STARTING_AFTER_MS,
-): Promise<ShowOutcome> {
+): Promise<ShowSpaceOutcome> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	let starting: Promise<void> | undefined;
+	let starting: Promise<unknown> | undefined;
 	const started = async () => {
 		clearTimeout(timer);
 		await starting;
@@ -69,13 +77,13 @@ export async function showSpace(
 		started,
 	});
 	await started();
-	if (
-		(shown.kind === 'failed' || shown.kind === 'unavailable') &&
-		!request.signal?.aborted
-	) {
-		log.warn(notShownLine(space.key, shown.reason));
-		await showMessages(layout, notShownMessage(space.key, shown.reason), '');
-	}
-
-	return shown;
+	if (shown.kind !== 'failed' && shown.kind !== 'unavailable') return shown;
+	if (request.signal?.aborted) return {...shown, explained: false};
+	log.warn(notShownLine(space.key, shown.reason));
+	const {agentShown} = await showMessages(
+		layout,
+		notShownMessage(space.key, shown.reason),
+		'',
+	);
+	return {...shown, explained: agentShown};
 }
