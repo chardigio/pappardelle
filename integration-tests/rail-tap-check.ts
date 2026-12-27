@@ -4,7 +4,7 @@ import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
-import {fakeRex, type FakeRexClientInfo} from '../test/helpers/fake-rex.ts';
+import {DESKTOP_APP, PHONE_APP, fakeRex} from '../test/helpers/fake-rex.ts';
 import {readySession} from '../test/helpers/host-contract.ts';
 import {snapshotOf} from '../test/helpers/program-status.ts';
 import {fileTuiServices} from '../test/helpers/tui-services.ts';
@@ -18,6 +18,7 @@ import {planConfigMigrations} from '../source/config-migration.ts';
 import {dedicatedSessionLabel} from '../source/rex/blocks.ts';
 import type {LayoutSession} from '../source/backend-port.ts';
 import type {RexClient} from '../source/rex/client.ts';
+import type {TrackerIssue} from '../source/providers/types.ts';
 import {getRecentErrors} from '../source/logger.ts';
 import {newSpaceIdentity} from '../source/space-identity.ts';
 import {readCheckout, requireCheckout} from '../source/space-target.ts';
@@ -34,17 +35,6 @@ import {StatusHarness, untilSeen} from './program-status-harness.ts';
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
 let view: Awaited<ReturnType<typeof render>> | undefined;
-
-const DESKTOP: FakeRexClientInfo = {
-	client_id: 'client:desk',
-	kind: 'app',
-	name: 'Rex Rune',
-};
-const PHONE: FakeRexClientInfo = {
-	client_id: 'client:phone',
-	kind: 'app',
-	name: 'rexling',
-};
 
 /** Holds what waits on it while closed. */
 function gate() {
@@ -92,18 +82,32 @@ try {
 
 	const services = await fileTuiServices(daos.spaceState, checkout);
 	const {tracker, vcs} = services.providers;
-	tracker.getIssue = async () => null;
-	tracker.getIssueCached = () => null;
-	tracker.getIssues = async keys => new Map(keys.map(key => [key, null]));
+	const titles = new Map<string, string>();
+	const issueOf = (identifier: string): TrackerIssue | null => {
+		const title = titles.get(identifier);
+		return title === undefined
+			? null
+			: {
+					identifier,
+					title,
+					state: {name: 'Open', type: 'unstarted', color: 'gray'},
+				};
+	};
+	tracker.getIssue = async key => issueOf(key);
+	tracker.getIssueCached = issueOf;
+	tracker.getIssues = async keys =>
+		new Map(keys.map(key => [key, issueOf(key)]));
 	vcs.getBulkRailStatus = async () => new Map();
 
-	const clients = [DESKTOP];
+	const clients = [DESKTOP_APP];
 	const fake = fakeRex({clients});
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(repo),
 	);
 	/** Whether Rex answers who is viewing the session. */
 	const viewers = gate();
+	/** Whether a show begins. */
+	const starts = gate();
 	/** Whether a show that has placed its panes returns. */
 	const shows = gate();
 	const rex: RexClient = {
@@ -134,10 +138,13 @@ try {
 					: null,
 		},
 	});
+	let unshowable: string | null = null;
 	const session = await readySession(backend.layout);
 	const layout: LayoutSession = {
 		...session,
 		async show(space, request) {
+			await starts.opened();
+			if (space.key === unshowable) return {kind: 'failed', reason: 'fixture'};
 			const outcome = await session.show(space, request);
 			await shows.opened();
 			return outcome;
@@ -223,7 +230,7 @@ try {
 	await untilShown('tap-1');
 	await staysOnRail('with only a desktop app on the session a click selects');
 
-	fake.setClients([DESKTOP, PHONE]);
+	fake.setClients([DESKTOP_APP, PHONE_APP]);
 	await tap('tap-2');
 	await untilFocused('tap-2');
 	assert.ok(shown('tap-2'));
@@ -261,6 +268,27 @@ try {
 		[{block_id: target!.block_id}],
 	);
 	console.log('PASS rail tap: a tap the next one replaced takes no focus');
+
+	await focusRail();
+	starts.close();
+	await tap('tap-1');
+	titles.set('tap-1', 'Name the thing');
+	await daos.registry.add('tap-4');
+	await untilSeen(
+		lastFrame,
+		frame => frame.includes('Name the thing'),
+		"tap-1's title",
+	);
+	starts.open();
+	await untilFocused('tap-1');
+	console.log('PASS rail tap: a show begun again still ends on the agent');
+
+	await focusRail();
+	unshowable = 'tap-2';
+	await tap('tap-2');
+	await untilFocused('agent');
+	unshowable = null;
+	console.log('PASS rail tap: a tap goes to the reason a space is not shown');
 
 	await focusRail();
 	await tap('ops');
@@ -307,7 +335,7 @@ try {
 	// Closed by another process, its row stays until the next refresh.
 	await daos.registry.remove('tap-3');
 	await tap('tap-3');
-	await staysOnRail("a space that can't be shown leaves the last one's agent");
+	await staysOnRail('a space closed elsewhere leaves the focus on the rail');
 } catch (error) {
 	console.error(view?.lastFrame());
 	console.error(getRecentErrors());

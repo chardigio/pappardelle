@@ -31,14 +31,30 @@ test('a space that cannot be shown puts the reason the viewer points to in the e
 		reason: lockHeld,
 	});
 
-	await showSpace(layout, {repo: 'repo', key: 'SS-1'}, {start});
+	const shown = await showSpace(layout, {repo: 'repo', key: 'SS-1'}, {start});
 
+	expect(shown).toMatchObject({kind: 'failed', explained: true});
 	expect(messages[0]).toContain('e in the rail shows why');
 	expect(
 		getRecentErrors().filter(
 			entry => entry.message === `SS-1 could not be shown: ${lockHeld}`,
 		),
 	).toHaveLength(1);
+});
+
+test('a space is not explained when its reason could not be put in the viewer', async () => {
+	const {layout} = layoutThatShows({kind: 'failed', reason: lockHeld});
+	const shown = await showSpace(
+		{
+			...layout,
+			async showMessage() {
+				return {kind: 'failed', reason: 'no message pane'};
+			},
+		},
+		{repo: 'repo', key: 'SS-5'},
+		{start},
+	);
+	expect(shown).toMatchObject({kind: 'failed', explained: false});
 });
 
 test('a show the TUI cancelled reports nothing', async () => {

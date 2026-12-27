@@ -11,7 +11,12 @@ import {
 	holdLockInParent,
 	shortLockWaits,
 } from '../../test/helpers/held-lock.ts';
-import {fakeRex, type FakeRexClientInfo} from '../../test/helpers/fake-rex.ts';
+import {
+	DESKTOP_APP,
+	PHONE_APP,
+	fakeRex,
+	type FakeRexClientInfo,
+} from '../../test/helpers/fake-rex.ts';
 import {
 	hostContract,
 	INPUTS,
@@ -2417,17 +2422,7 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 );
 
 test('a single-pane viewer is the phone app still attached to the session', async () => {
-	const desktop: FakeRexClientInfo = {
-		client_id: 'client:desk',
-		kind: 'app',
-		name: 'Rex Rune',
-	};
-	const phone: FakeRexClientInfo = {
-		client_id: 'client:phone',
-		kind: 'app',
-		name: 'rexling',
-	};
-	const fake = fakeRex({clients: [desktop]});
+	const fake = fakeRex({clients: [DESKTOP_APP]});
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
@@ -2438,9 +2433,9 @@ test('a single-pane viewer is the phone app still attached to the session', asyn
 	const session = await readySession(backend.layout);
 
 	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
-	fake.setClients([desktop, phone]);
+	fake.setClients([DESKTOP_APP, PHONE_APP]);
 	expect(await session.singlePaneViewer!()).toEqual({kind: 'attached'});
-	fake.setClients([desktop, {...phone, connectionState: 'lost'}]);
+	fake.setClients([DESKTOP_APP, {...PHONE_APP, connectionState: 'lost'}]);
 	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
 	fake.sessions.delete(sessionId);
 	expect(await session.singlePaneViewer!()).toMatchObject({

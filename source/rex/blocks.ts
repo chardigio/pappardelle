@@ -62,17 +62,9 @@ export type RexSessionSummary = {
 };
 
 export type RexSessionClient = {
-	client_id?: string;
 	connection_state?: string;
 	info?: {name?: string};
 };
-
-/** The clients still attached to a session, from a `session.list_clients` reply. */
-export function liveSessionClients(clients: unknown): RexSessionClient[] {
-	return rexArray<RexSessionClient>(clients).filter(
-		c => c.connection_state !== 'lost',
-	);
-}
 
 export type RexBlockSummary = {
 	block_id: string;
@@ -326,6 +318,24 @@ export async function listBlocks(
 	);
 	if (!res.ok) return res;
 	return succeeded(rexArray<RexBlockSummary>(res.value.blocks));
+}
+
+/** The clients attached to a session, without those Rex lost the connection to. */
+export async function listSessionClients(
+	sessionId: string,
+	client: RexClient,
+): Promise<RexResult<RexSessionClient[]>> {
+	const res = await client.call<{clients?: RexSessionClient[] | null}>(
+		'session.list_clients',
+		undefined,
+		{sessionId},
+	);
+	if (!res.ok) return res;
+	return succeeded(
+		rexArray<RexSessionClient>(res.value.clients).filter(
+			c => c.connection_state !== 'lost',
+		),
+	);
 }
 
 /**

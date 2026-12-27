@@ -1015,6 +1015,9 @@ export default function App({
 	// The space whose programs the viewers last showed, which a send may
 	// type into without waiting.
 	const shownSpaceRef = useRef<string | null>(null);
+	// The space the agent viewer is on: its agent, or why it is not shown.
+	const agentViewerSpaceRef = useRef<string | null>(null);
+	const showsQueued = useRef(0);
 
 	useEffect(() => {
 		if (!layout) return;
@@ -1484,6 +1487,7 @@ export default function App({
 		)
 			return;
 		const queued = startupTrace.current?.begin('attachment-queue');
+		showsQueued.current++;
 		void attachmentTask
 			.run(async signal => {
 				queued?.();
@@ -1522,6 +1526,11 @@ export default function App({
 				const shown = await showSpace(layout, space, request);
 				shownSpaceRef.current =
 					shown.kind === 'shown' ? selectedSpaceName : null;
+				agentViewerSpaceRef.current =
+					shown.kind === 'shown' ||
+					(shown.kind !== 'cancelled' && shown.explained)
+						? selectedSpaceName
+						: null;
 				// The companion may be new, or made by idow, and start its
 				// configured splits now.
 				if (shown.kind === 'shown' && !signal.aborted) {
@@ -3867,6 +3876,33 @@ export default function App({
 		return `${matchCount} match${matchCount === 1 ? '' : 'es'}`;
 	};
 
+	/**
+	 * Focuses the agent viewer once it is on the tapped space, unless the user
+	 * has gone on to something else. It waits again when another show was queued
+	 * meanwhile: a title that arrives cancels a show and begins it anew.
+	 */
+	const focusTappedAgent = useCallback(
+		async (name: string) => {
+			let showQueued: boolean;
+			do {
+				const seen = showsQueued.current;
+				showQueued = await attachmentTask.exclusive(async () => {
+					if (
+						selectedSpaceNow()?.name !== name ||
+						isSearchingRef.current ||
+						railInputBlockedNow()
+					)
+						return false;
+					if (agentViewerSpaceRef.current !== name)
+						return showsQueued.current !== seen;
+					await layout?.focus('agent');
+					return false;
+				});
+			} while (showQueued);
+		},
+		[layout, attachmentTask, selectedSpaceNow, railInputBlockedNow],
+	);
+
 	// OpenTUI hit-tests the actual row, including wrapping banners and two-line
 	// layouts. Select by identity so filtering and pending rows cannot shift clicks.
 	const selectRow = useCallback(
@@ -3889,16 +3925,7 @@ export default function App({
 			// On a phone the rail hides the agent, so a tap goes on to it. Only the
 			// focus moves: showing a partner back at its shell never starts it.
 			void layout?.singlePaneViewer?.().then(async viewer => {
-				if (viewer.kind !== 'attached') return;
-				await attachmentTask.exclusive(async () => {
-					if (
-						selectedSpaceNow()?.name === name &&
-						shownSpaceRef.current === name &&
-						!isSearchingRef.current &&
-						!railInputBlockedNow()
-					)
-						await layout.focus('agent');
-				});
+				if (viewer.kind === 'attached') await focusTappedAgent(name);
 			});
 		},
 		[
@@ -3907,9 +3934,7 @@ export default function App({
 			filteredDisplaySpaces,
 			selectSpace,
 			layout,
-			attachmentTask,
-			selectedSpaceNow,
-			railInputBlockedNow,
+			focusTappedAgent,
 		],
 	);
 

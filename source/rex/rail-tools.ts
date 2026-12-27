@@ -23,11 +23,10 @@ import {
 	dedicatedSessionLabel,
 	listBlocks,
 	listSessions,
-	liveSessionClients,
+	listSessionClients,
 	readBlockProcess,
 	resolveRepoSession,
 	type RexPlace,
-	type RexSessionClient,
 } from './blocks.ts';
 import {
 	rexArray,
@@ -61,10 +60,6 @@ const SESSION_REFRESH_EVENTS = new Set([
 	'client_connected',
 	'client_disconnected',
 ]);
-
-type RexSessionClientsResponse = {
-	clients?: RexSessionClient[];
-};
 
 function shouldRefreshOnEvent(event: RexEvent): boolean {
 	if (TOP_LEVEL_REFRESH_EVENTS.has(event.type)) {
@@ -502,11 +497,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 						client.call<RexSessionView>('session.view', undefined, {
 							sessionId: session.session_id,
 						}),
-						client.call<RexSessionClientsResponse>(
-							'session.list_clients',
-							undefined,
-							{sessionId: session.session_id},
-						),
+						listSessionClients(session.session_id, client),
 					]);
 					if (!viewRes.ok) continue;
 
@@ -517,7 +508,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 					}
 
 					const clientCount = clientsRes.ok
-						? liveSessionClients(clientsRes.value.clients).length
+						? clientsRes.value.length
 						: rexArray<unknown>(
 								(viewRes.value as {clients?: unknown[]}).clients,
 							).length;

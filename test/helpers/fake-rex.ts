@@ -106,6 +106,17 @@ export type FakeRexClientInfo = {
 	allowPerform?: boolean;
 };
 
+export const DESKTOP_APP: FakeRexClientInfo = {
+	client_id: 'client:desk',
+	kind: 'app',
+	name: 'Rex Rune',
+};
+export const PHONE_APP: FakeRexClientInfo = {
+	client_id: 'client:phone',
+	kind: 'app',
+	name: 'rexling',
+};
+
 export type FakeRexOptions = {
 	windowCols?: number;
 	windowRows?: number;

@@ -492,6 +492,7 @@ export type LayoutSession = {
 	syncSplits(space: SpaceRef, listing: CompanionListing): Promise<SyncOutcome>;
 	closeSplits(): Promise<HostOutcome>;
 	focus(role: PaneRole): Promise<HostOutcome>;
+	/** Absent where no such app can attach. */
 	singlePaneViewer?(): Promise<ViewerOutcome>;
 	showMessage(
 		role: 'agent' | 'companion',

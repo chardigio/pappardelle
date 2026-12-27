@@ -51,7 +51,7 @@ import {
 	blockOwnsRepo,
 	closeBlock,
 	listBlocks,
-	liveSessionClients,
+	listSessionClients,
 	readBlockProcess,
 	placeSessionId,
 	readBlockSize,
@@ -2151,19 +2151,13 @@ function rexLayoutSession(init: {
 		},
 
 		async singlePaneViewer(): Promise<ViewerOutcome> {
-			const listed = await client.call<{clients?: unknown}>(
-				'session.list_clients',
-				undefined,
-				{sessionId},
-			);
-			if (!listed.ok) {
-				const reason = describeFailure(listed.failure);
-				log.debug(`Could not list the session's clients: ${reason}`);
+			const clients = await listSessionClients(sessionId, client);
+			if (!clients.ok) {
+				const reason = describeFailure(clients.failure);
+				log.warn(`Could not list the session's clients: ${reason}`);
 				return {kind: 'unavailable', reason};
 			}
-			return liveSessionClients(listed.value.clients).some(
-				c => c.info?.name === SINGLE_PANE_APP,
-			)
+			return clients.value.some(c => c.info?.name === SINGLE_PANE_APP)
 				? {kind: 'attached'}
 				: {kind: 'absent'};
 		},
