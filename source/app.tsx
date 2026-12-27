@@ -776,6 +776,7 @@ export default function App({
 	const removeDoneSpaces = useRef(() => {});
 	/** Runs the partner reconciler again when its last run left something to do. */
 	const retryPartners = useRef(() => {});
+	const partnerReconciler = useRef<PartnerReconciler | null>(null);
 	const earlyWorkspaces = useRef(initialWorkspaces);
 	useEffect(() => {
 		const early = earlyWorkspaces.current;
@@ -1638,6 +1639,18 @@ export default function App({
 				...(takeHardRestart ? await restoredSpaces.take() : []),
 			];
 			if (restored.length === 0) return;
+			// By key, as their rows may not be listed yet: the reconciler starts
+			// nothing for a key that isn't a launched partner's.
+			for (const key of restored)
+				if (key !== selectedSpaceNameRef.current)
+					partnerReconciler.current
+						?.ensureRunning(key, 'restarted')
+						.catch((error: unknown) => {
+							log.error(
+								`Could not start partner ${key} again after a restart`,
+								error instanceof Error ? error : undefined,
+							);
+						});
 			let registered: string[] | null;
 			try {
 				registered = registry.openSpaces();
@@ -1668,7 +1681,7 @@ export default function App({
 						? (space.worktreePath ?? undefined)
 						: undefined,
 					label: railLabel(space),
-					partner: space.isPartnerAgent === true,
+					partner: false,
 				});
 			}
 		})().catch((error: unknown) => {
@@ -3093,6 +3106,7 @@ export default function App({
 			},
 			repository.current().config,
 		);
+		partnerReconciler.current = reconciler;
 		let unsettled = false;
 		const reconcile = async () => {
 			unsettled = false;
@@ -3167,6 +3181,7 @@ export default function App({
 			stopRegistry();
 			stopParents();
 			retryPartners.current = () => {};
+			partnerReconciler.current = null;
 			automations?.stop();
 		};
 	}, [

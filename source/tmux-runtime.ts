@@ -27,7 +27,11 @@ import {
 	type StatusTmuxRunner,
 } from './program-status-monitor.ts';
 import {idsInTurn} from './program-status.ts';
-import {legacyAgentSession, type SpaceIdentity} from './space-identity.ts';
+import {
+	legacyAgentSession,
+	type SpaceIdentity,
+	type SpaceIdentityDao,
+} from './space-identity.ts';
 import {listKnownRepos} from './state-db.ts';
 import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {
@@ -311,6 +315,77 @@ export function liveSpaceKeys(
 	);
 }
 
+async function listAgentPanes(
+	run: StatusTmuxRunner,
+	innerSocket: string,
+	session?: string,
+): Promise<Map<string, AgentPane> | Unavailable> {
+	const listed = await run(
+		statusTmuxArgs(
+			[
+				'list-panes',
+				...(session ? ['-s', '-t', exactSessionTarget(session)] : ['-a']),
+				'-F',
+				AGENT_LISTING_FORMAT,
+			],
+			innerSocket,
+		),
+	);
+	if (listed.status === null)
+		return {kind: 'unavailable', reason: tmuxFailure(listed)};
+	// tmux exits with a code when the session or the server is not there.
+	return listed.status === 0
+		? parseAgentPanes(listed.stdout, innerSocket)
+		: new Map();
+}
+
+/** The agents of the spaces `identities` names, each with what `factsFrom` reads of its pane. */
+async function listAgents(
+	place: {
+		identities: Pick<SpaceIdentityDao, 'list'>;
+		run: StatusTmuxRunner;
+		innerSocket: string;
+	},
+	factsFrom: (
+		key: string,
+		session: string,
+		agent: AgentPane,
+	) => Promise<AgentFacts>,
+): Promise<AgentListing> {
+	const listed = place.identities.list();
+	if (listed.kind === 'unreadable') return unreadableNames(listed.error);
+
+	const panes = await listAgentPanes(place.run, place.innerSocket);
+	if (!(panes instanceof Map)) return panes;
+	const facts = new Map<string, AgentFacts>();
+	await Promise.all(
+		listed.identities.map(async identity => {
+			const session = identity.tmux.agentSession;
+			const agent = panes.get(session);
+			if (agent)
+				facts.set(identity.key, await factsFrom(identity.key, session, agent));
+		}),
+	);
+	return {kind: 'agents', facts};
+}
+
+/** A repo's agents as their monitors last reported them, for a process that is not of that repo. */
+export async function reportedAgents(deps: {
+	identities: Pick<SpaceIdentityDao, 'list'>;
+	snapshots: Pick<ProgramStatusDao, 'read'>;
+	run: StatusTmuxRunner;
+	innerSocket: string;
+}): Promise<AgentListing> {
+	return listAgents(deps, async (key, _session, agent) => {
+		const {pane} = agent.located;
+		return factsOf(
+			agent,
+			pane,
+			pane ? await deps.snapshots.read(key, pane) : null,
+		);
+	});
+}
+
 export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	const {spaces, runners, place, status} = deps;
 	const identities = spaces.daos.spaceIdentities;
@@ -345,28 +420,6 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	const typingTarget = async (space: SpaceRef): Promise<string | null> => {
 		const session = await agentSession(space);
 		return session && exactSessionTarget(session);
-	};
-
-	const listAgentPanes = async (
-		session?: string,
-	): Promise<Map<string, AgentPane> | Unavailable> => {
-		const listed = await status.run(
-			statusTmuxArgs(
-				[
-					'list-panes',
-					...(session ? ['-s', '-t', exactSessionTarget(session)] : ['-a']),
-					'-F',
-					AGENT_LISTING_FORMAT,
-				],
-				spaces.innerSocket,
-			),
-		);
-		if (listed.status === null)
-			return {kind: 'unavailable', reason: tmuxFailure(listed)};
-		// tmux exits with a code when the session or the server is not there.
-		return listed.status === 0
-			? parseAgentPanes(listed.stdout, spaces.innerSocket)
-			: new Map();
 	};
 
 	const statusPane = async (
@@ -439,7 +492,11 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 			if (known !== 'stale') return {kind: 'agent', facts: known};
 		}
 
-		const listed = await listAgentPanes(session);
+		const listed = await listAgentPanes(
+			status.run,
+			spaces.innerSocket,
+			session,
+		);
 		if (!(listed instanceof Map)) return listed;
 		const agent = listed.get(session);
 		if (!agent) return {kind: 'no-session'};
@@ -555,26 +612,11 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		agentFacts,
 
 		async agents(): Promise<AgentListing> {
-			const listed = identities.list();
-			if (listed.kind === 'unreadable') {
-				return unreadableNames(listed.error);
-			}
-
-			const panes = await listAgentPanes();
-			if (!(panes instanceof Map)) return panes;
-			const facts = new Map<string, AgentFacts>();
-			await Promise.all(
-				listed.identities.map(async identity => {
-					const session = identity.tmux.agentSession;
-					const agent = panes.get(session);
-					if (!agent) return;
-					facts.set(
-						identity.key,
-						await factsFrom(identity.key, look(identity.key, session, agent)),
-					);
-				}),
+			return listAgents(
+				{identities, run: status.run, innerSocket: spaces.innerSocket},
+				async (key, session, agent) =>
+					factsFrom(key, look(key, session, agent)),
 			);
-			return {kind: 'agents', facts};
 		},
 
 		// The identities and session names are the runtime's own repo's.

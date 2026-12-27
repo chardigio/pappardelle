@@ -130,6 +130,19 @@ export function newSpaceIdentity(input: {
 	};
 }
 
+/** The partner agents among a repo's identities: they run in main's checkout. */
+export function partnerKeys(identities: readonly SpaceIdentity[]): Set<string> {
+	const main = identities.find(({key}) => key === MAIN_WORKTREE_KEY);
+	return new Set(
+		identities
+			.filter(
+				identity =>
+					identity !== main && identity.worktreePath === main?.worktreePath,
+			)
+			.map(({key}) => key),
+	);
+}
+
 /** Where Pappardelle puts a repo's worktrees, one per space. */
 export function worktreesDir(home: string, repoName: string): string {
 	return path.join(home, '.worktrees', repoName);

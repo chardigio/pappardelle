@@ -327,6 +327,8 @@ test('restart --hard keeps the records and stored splits of the spaces it takes 
 		repo: () => space.repo,
 		tuiMarker: () => ({read: () => null}),
 		restoredSpaces: () => ({async mark() {}}),
+		identities: () => ({list: () => ({kind: 'identities', identities: []})}),
+		agents: async repo => t.runtime.agents(repo),
 		launchCommand: async () => 'pappardelle',
 		isTTY: false,
 		confirm: async () => true,

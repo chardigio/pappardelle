@@ -22,6 +22,7 @@ const CHECKS = [
 	'rail-boxes',
 	'auto-remove',
 	'partner-reconcile',
+	'partner-restore',
 ];
 
 const repoRoot = path.resolve(import.meta.dir, '..');

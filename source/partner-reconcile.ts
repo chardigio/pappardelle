@@ -112,10 +112,13 @@ export class PartnerReconciler {
 
 	/**
 	 * Starts a launched partner whose agent isn't running, for its automations'
-	 * output. Run in turn with the reconciles, so a partner removed meanwhile
-	 * is never started again.
+	 * output or because a restart took it down. Run in turn with the
+	 * reconciles, so a partner removed meanwhile is never started again.
 	 */
-	async ensureRunning(name: string, why: StartReason): Promise<void> {
+	async ensureRunning(
+		name: string,
+		why: StartReason | 'restarted',
+	): Promise<void> {
 		const run = this.queue.then(async () => {
 			const agent = this.config?.agents?.[name];
 			if (!agent || agent.attach || this.held.has(name)) return;
@@ -124,7 +127,11 @@ export class PartnerReconciler {
 				partnerRunState(await this.deps.agents(), name).kind === 'up'
 			)
 				return;
-			log.info(`Starting partner ${name} for its automations: ${why}`);
+			log.info(
+				why === 'restarted'
+					? `Starting partner ${name} again after its programs restarted`
+					: `Starting partner ${name} for its automations: ${why}`,
+			);
 			await this.start(name, why === 'exited' ? {relaunch: true} : undefined);
 		});
 		this.queue = run.catch(() => undefined);

@@ -114,7 +114,15 @@ test('a partner whose agent exited is relaunched though its session is still up'
 	expect(k.starts).toEqual(['bot (relaunch)']);
 });
 
-test('an attach, removed or held partner is never started for its automations', async () => {
+test('a partner a restart took down is started again, and one still up is not relaunched', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}, other: {}}), ['other']);
+	await k.reconciler.ensureRunning('bot', 'restarted');
+	await k.reconciler.ensureRunning('other', 'restarted');
+	expect(k.starts).toEqual(['bot', 'other']);
+});
+
+test('an attach, removed or held partner is never started for its automations or after a restart', async () => {
 	const {daos} = await testState({spaces: ['KID-1']});
 	await daos.spaceParents.record({
 		key: 'KID-1',
@@ -133,8 +141,11 @@ test('an attach, removed or held partner is never started for its automations', 
 	await k.reconciler.reconcile(
 		withAgents({viewer: {attach: {socket: 's', session: 's'}}}),
 	);
-	for (const name of ['viewer', 'held', 'gone'])
+	for (const name of ['viewer', 'held', 'gone']) {
 		await k.reconciler.ensureRunning(name, 'no-session');
+		await k.reconciler.ensureRunning(name, 'restarted');
+	}
+
 	expect(k.starts).toEqual([]);
 });
 
