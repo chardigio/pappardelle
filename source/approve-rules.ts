@@ -54,9 +54,9 @@ export const TMUX_RUNS =
 export const TMUX = new Set(['tmux', 'qtmux', 'qenv']);
 export const QKILL =
 	"qkill kills every tmux server its glob finds, which can be the user's through a link";
-export const SHELL = /^(?:ba|da|k|z)?sh$/;
+export const SHELL = /^(?:a|ba|da|k|mk|rba|z)?sh$/;
 export const RUNS_INPUT =
-	/^(?:(?:ba|da|k|z|fi)?sh|python[\d.]*|node|bun|deno|perl|ruby|php|osascript)$/;
+	/^(?:(?:a|ba|da|k|mk|rba|z|fi)?sh|python[\d.]*|node|bun|deno|perl|ruby|php|osascript)$/;
 /** A git directory given by the environment, so a push isn't the space's. */
 export const GIT_ELSEWHERE = /\bGIT_(?:DIR|WORK_TREE)=/;
 export const ASSIGNMENT = /^[A-Za-z_]\w*=/;
@@ -285,6 +285,10 @@ export function programName(word: string): string {
 	);
 }
 
+/** Whether a program is Pappardelle, or its CLI run from source. */
+export const isPappardelle = (program: string): boolean =>
+	program === 'pappardelle' || program === 'cli.tsx';
+
 /** Whether some use of a program is a hard stop. */
 export const namesHardStop = (program: string): boolean =>
 	HARD_STOPS.some(({programs}) => programs.includes(program));
@@ -327,7 +331,7 @@ export function hardStop(args: string[]): string | null {
 
 	const subcommand = words.find(word => !word.startsWith('-')) ?? '';
 	if (
-		program === 'pappardelle' &&
+		isPappardelle(program) &&
 		(['holds', 'answer'].includes(subcommand) ||
 			(subcommand === 'send' &&
 				words.some(word => word === '--keys' || word.startsWith('--keys='))))
