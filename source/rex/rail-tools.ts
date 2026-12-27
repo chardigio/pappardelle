@@ -3,6 +3,7 @@
 // logging focus changes.
 
 import type {
+	AgentListing,
 	Failed,
 	HostOutcome,
 	RailTools,
@@ -10,7 +11,8 @@ import type {
 } from '../backend-port.ts';
 import {plural} from '../tui-sessions.ts';
 import type {TuiMarkerDao} from '../tui-marker.ts';
-import type {RestoredSpacesDao} from '../restored-spaces.ts';
+import {keysToBringBack, type RestoredSpacesDao} from '../restored-spaces.ts';
+import type {SpaceIdentityDao} from '../space-identity.ts';
 import {
 	deleteBlockMeta,
 	readBlockMetaMap,
@@ -88,6 +90,9 @@ export type RexRailToolsDeps = {
 	repo: () => string;
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
 	restoredSpaces: (repo: string) => Pick<RestoredSpacesDao, 'mark'>;
+	identities: (repo: string) => Pick<SpaceIdentityDao, 'list'>;
+	/** The repo's agents, listed before their blocks close. */
+	agents: (repo: string) => Promise<AgentListing>;
 	launchCommand: () => Promise<string>;
 	isTTY: boolean;
 	confirm: (question: string) => Promise<boolean>;
@@ -268,7 +273,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				repo: string;
 				railBlockId: string | null;
 				spaceBlockIds: string[];
-				/** The spaces whose blocks close, for the repo's next TUI to start. */
+				/** The spaces whose blocks close. */
 				spaceKeys: string[];
 			};
 
@@ -343,21 +348,33 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				);
 			}
 
-			for (const target of targets)
-				await deps.restoredSpaces(target.repo).mark(target.spaceKeys);
+			for (const {repo, spaceKeys} of targets) {
+				const listed = deps.identities(repo).list();
+				await deps
+					.restoredSpaces(repo)
+					.mark(
+						keysToBringBack(
+							spaceKeys,
+							listed.kind === 'identities' ? listed.identities : [],
+							await deps.agents(repo),
+						),
+					);
+			}
 
 			let selfBlock: {sessionId: string; blockId: string} | null = null;
 			for (const target of targets) {
 				for (const blockId of target.spaceBlockIds) {
+					// The old rail's resume mirror is still running: a block that
+					// closes with its metadata left reads as a shell that exited,
+					// and its records and stored split would go with it. The block
+					// this runs in closes last, and with its metadata left the next
+					// TUI would take its space as running.
+					await deleteBlockMeta(place, client, blockId);
 					if (place.blockId === blockId) {
 						selfBlock = {sessionId: target.sessionId, blockId};
 						continue;
 					}
 
-					// The old rail's resume mirror is still running: a block that
-					// closes with its metadata left reads as a shell that exited,
-					// and its records and stored split would go with it.
-					await deleteBlockMeta(place, client, blockId);
 					await closeBlock(target.sessionId, blockId, client);
 				}
 			}
@@ -375,10 +392,8 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				}
 			}
 
-			if (selfBlock) {
-				await deleteBlockMeta(place, client, selfBlock.blockId);
+			if (selfBlock)
 				await closeBlock(selfBlock.sessionId, selfBlock.blockId, client);
-			}
 
 			return failures.length > 0
 				? {kind: 'failed', reason: failures.join('; ')}

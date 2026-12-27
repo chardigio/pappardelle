@@ -211,12 +211,23 @@ export function railToolsFor(
 		case 'rex': {
 			const daosFor = stateDaosByRepo({settings: settings.state});
 			const cliPath = cliFilePath();
+			const client = reach.client ?? realRexClient(settings);
+			const place = settings.backend.rex;
 			return rexRailTools({
-				client: reach.client ?? realRexClient(settings),
-				place: settings.backend.rex,
+				client,
+				place,
 				repo,
 				tuiMarker: repo => daosFor(repo).tuiMarker,
 				restoredSpaces: repo => daosFor(repo).restoredSpaces,
+				identities: repo => daosFor(repo).spaceIdentities,
+				agents: async repo =>
+					rexRuntime({
+						client,
+						place,
+						launch: {backend: name, mainRepoRoot: () => undefined},
+						programStatus: daosFor(repo).programStatus,
+						statusFilter: true,
+					}).agents(repo),
 				launchCommand: async () =>
 					tuiLaunchCommand({
 						execPath: process.execPath,

@@ -1,4 +1,8 @@
-import type {RestartOutcome, TerminalBackend} from './backend-port.ts';
+import type {
+	AgentListing,
+	RestartOutcome,
+	TerminalBackend,
+} from './backend-port.ts';
 import type {TerminalBackendName} from './backend.ts';
 import {listKnownRepos} from './state-db.ts';
 import {cliFilePath} from './runtime.ts';
@@ -27,14 +31,15 @@ import {
 	tuiLaunchCommand,
 	tuiListPane,
 } from './tui-sessions.ts';
-import type {RestoredSpacesDao} from './restored-spaces.ts';
+import {keysToBringBack, type RestoredSpacesDao} from './restored-spaces.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
 import {stateDaosByRepo} from './state-daos.ts';
 import type {StateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
-import {liveSpaceKeys} from './tmux-runtime.ts';
+import {liveSpaceKeys, reportedAgents} from './tmux-runtime.ts';
 import {DEFAULT_REPO_STATE_ROOT, type TuiMarkerDao} from './tui-marker.ts';
 import {confirm} from './confirm.ts';
+import {runStatusTmux} from './program-status-monitor.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 // `pappardelle restart` reruns this repo's TUI in its pane, on the build that
@@ -52,6 +57,8 @@ export type RestartCommandDeps = {
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
 	identities: (repo: string) => Pick<SpaceIdentityDao, 'list'>;
 	restoredSpaces: (repo: string) => Pick<RestoredSpacesDao, 'mark'>;
+	/** The repo's agents, listed before the kill. */
+	agents: (repo: string) => Promise<AgentListing>;
 	launchCommand: string;
 	cliPath: string;
 	timing?: Partial<RestartTiming>;
@@ -200,7 +207,7 @@ async function markTakenDown(
 	live: ReadonlySet<string>,
 	deps: Pick<
 		RestartCommandDeps,
-		'knownRepos' | 'identities' | 'restoredSpaces' | 'print'
+		'knownRepos' | 'identities' | 'restoredSpaces' | 'agents' | 'print'
 	>,
 ): Promise<void> {
 	for (const repo of await deps.knownRepos()) {
@@ -214,7 +221,13 @@ async function markTakenDown(
 
 		await deps
 			.restoredSpaces(repo)
-			.mark([...liveSpaceKeys(listed.identities, live)]);
+			.mark(
+				keysToBringBack(
+					liveSpaceKeys(listed.identities, live),
+					listed.identities,
+					await deps.agents(repo),
+				),
+			);
 	}
 }
 
@@ -234,6 +247,13 @@ export async function defaultRestartCommandDeps(
 		tuiMarker: repo => daosFor(repo).tuiMarker,
 		identities: repo => daosFor(repo).spaceIdentities,
 		restoredSpaces: repo => daosFor(repo).restoredSpaces,
+		agents: async repo =>
+			reportedAgents({
+				identities: daosFor(repo).spaceIdentities,
+				snapshots: daosFor(repo).programStatus,
+				run: runStatusTmux,
+				innerSocket: settings.innerSocket,
+			}),
 		launchCommand: await tuiLaunchCommand({
 			execPath: process.execPath,
 			cliPath,

@@ -14,10 +14,13 @@ import {
 	fakeTuiTmux,
 	tuiStateRoot,
 } from '../test/helpers/fake-tui-tmux.ts';
+import {RUNNING_AGENT} from '../test/helpers/agent-facts.ts';
 import {idowIdentities} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {stateDaosByRepo} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
+import {newSpaceIdentity, type SpaceIdentity} from './space-identity.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 import {tmuxRailTools} from './tmux-rail-tools.ts';
 
@@ -48,6 +51,10 @@ async function harness(
 		attachStatus?: number;
 		/** Each repo's open spaces, by repo. */
 		spaces?: Record<string, string[]>;
+		/** Stands for the identities of `spaces`. */
+		identities?: SpaceIdentity[];
+		/** The spaces whose agent runs. */
+		running?: string[];
 	} = {},
 ): Promise<Harness> {
 	const {repoStateRoot, tuiMarker} = await tuiStateRoot(options.repos ?? []);
@@ -97,7 +104,16 @@ async function harness(
 		knownRepos: async () => options.repos ?? [],
 		tuiMarker,
 		identities: repo =>
-			idowIdentities(repo, () => options.spaces?.[repo] ?? []),
+			options.identities
+				? {list: () => ({kind: 'identities', identities: options.identities!})}
+				: idowIdentities(repo, () => options.spaces?.[repo] ?? []),
+		async agents() {
+			h.calls.push('list-agents');
+			return {
+				kind: 'agents',
+				facts: new Map(options.running?.map(key => [key, RUNNING_AGENT])),
+			};
+		},
 		restoredSpaces: repo => ({
 			async mark(keys) {
 				if (keys.length > 0) h.calls.push(`mark ${repo} ${keys.join(' ')}`);
@@ -147,7 +163,7 @@ async function restart(h: Harness): Promise<number> {
 
 // Calls that change a tmux server, as opposed to reading from one.
 function mutations(h: Harness): string[] {
-	return h.calls.filter(call => !/ (list-|display-message)/.test(call));
+	return h.calls.filter(call => !/(^| )(list-|display-message)/.test(call));
 }
 
 // ============================================================================
@@ -315,6 +331,36 @@ test("--hard records the spaces whose sessions it ends, for each repo's next TUI
 	expect(await h.taken('app')).toStrictEqual(['STA-1']);
 	expect(await h.taken('web')).toStrictEqual(['WEB-1']);
 	expect(await h.taken('app')).toStrictEqual([]);
+});
+
+test('--hard records a partner agent that runs and not one that was stopped', async () => {
+	const identities = [
+		[MAIN_WORKTREE_KEY, '/app'],
+		['bot', '/app'],
+		['stopped', '/app'],
+		['STA-1', '/w/STA-1'],
+	].map(([key, worktreePath]) =>
+		newSpaceIdentity({
+			repo: 'app',
+			key: key!,
+			worktreePath: worktreePath!,
+			socket: 'inner',
+		}),
+	);
+	const h = await harness({
+		repos: ['app'],
+		identities,
+		running: ['bot'],
+		innerSessions: identities.map(({tmux}) => tmux.companionSession),
+	});
+
+	expect(await hardRestart(true, h.deps)).toBe(0);
+	const taken = await h.taken('app');
+	expect(taken.sort()).toStrictEqual(['STA-1', 'bot', MAIN_WORKTREE_KEY]);
+	// Afterwards every agent would read as stopped.
+	expect(h.calls.indexOf('list-agents')).toBeLessThan(
+		h.calls.indexOf('inner kill-server'),
+	);
 });
 
 test('--hard fails when a TUI is not confirmed running afterwards', async () => {
