@@ -7,6 +7,7 @@ import {processLines} from '../test/helpers/processes.ts';
 import {TEST_REAL_REX} from '../test/helpers/test-run-env.ts';
 import {stubRex} from '../test/helpers/stub-rex.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {untilValue} from '../test/helpers/wait.ts';
 import {KIND_LABEL} from './herdr/terminals.ts';
 import {createStateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
@@ -319,7 +320,16 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 				env,
 			);
 			expect(asked.status, asked.stderr).toBe(0);
-			expect(processTree(Number(asked.stdout))).toContain('sleep 3127');
+			// start-space returns once the block is made, before the agent in it runs.
+			await untilValue(
+				() => processTree(Number(asked.stdout)),
+				tree => tree.includes('sleep 3127'),
+				{
+					what: 'the agent to run under the pid',
+					timeoutMs: 10_000,
+					intervalMs: 50,
+				},
+			);
 		}, 30_000);
 	},
 );

@@ -11,6 +11,7 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxStdoutOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {unreadOutput} from '../test/helpers/unread-output.ts';
 import {until, untilValue} from '../test/helpers/wait.ts';
+import {isPidAlive} from './file-lock.ts';
 import {internalEntryCommand} from './runtime.ts';
 
 const cleanup = fileTeardown();
@@ -26,13 +27,16 @@ const PROXY_TEST_TIMEOUT_MS = 30_000;
 const PROXY_WAIT = {timeoutMs: 20_000, intervalMs: 50};
 const pixels = Buffer.from('abcd').toString('base64');
 // An upload in two chunks, wrapped for tmux the way timg wraps it.
-const program = String.raw`printf '\033Ptmux;\033\033_Ga=T,i=9,f=100,m=1;${pixels.slice(0, 4)}\033\033\\\033\\'
-printf '\033Ptmux;\033\033_Gm=0;${pixels.slice(4)}\033\033\\\033\\'
-sleep 2; exit 7`;
+const upload = String.raw`printf '\033Ptmux;\033\033_Ga=T,i=9,f=100,m=1;${pixels.slice(0, 4)}\033\033\\\033\\'
+printf '\033Ptmux;\033\033_Gm=0;${pixels.slice(4)}\033\033\\\033\\'`;
 
-async function runProxied(session: string, filesFlag: boolean) {
+async function runProxied(
+	session: string,
+	filesFlag: boolean,
+	ending = 'sleep 2; exit 7',
+) {
 	const script = path.join(dir, `${session}.sh`);
-	writeFileSync(script, program);
+	writeFileSync(script, `${upload}\n${ending}`);
 	const output = path.join(dir, `${session}.out`);
 	const done = path.join(dir, `${session}.status`);
 	const proxy = internalEntryCommand(
@@ -94,9 +98,11 @@ tmuxTest(
 tmuxTest(
 	'respawning the pane ends the program and removes the frame files',
 	async () => {
-		const {text} = await runProxied('respawned', true);
+		// Outlasts the wait below, so only the hangup can end it in time.
+		const {text} = await runProxied('respawned', true, 'sleep 60');
 		const command = /\u001B_G[^;\u001B]*;([^\u001B]*)\u001B\\/.exec(text);
 		const frames = path.dirname(Buffer.from(command![1]!, 'base64').toString());
+		const proxyPid = Number(/-(\d+)-/.exec(path.basename(frames))![1]);
 		const pane = tmux(
 			'display-message',
 			'-p',
@@ -104,16 +110,24 @@ tmuxTest(
 			'=respawned:',
 			'#{pane_id}',
 		);
-		const sleeper = spawnSync('pgrep', ['-f', `/bin/sh ${dir}/respawned.sh`], {
-			encoding: 'utf8',
-		}).stdout.trim();
-		expect(sleeper).not.toBe('');
+		// Anchored, since the command lines of the proxy, its shell and the tmux
+		// server this test may have started hold the program's too.
+		const isRunning = () =>
+			spawnSync('pgrep', ['-f', `^/bin/sh ${dir}/respawned.sh`]).status === 0;
+		expect(isRunning()).toBe(true);
+		expect(existsSync(frames)).toBe(true);
 		tmux('respawn-pane', '-k', '-t', pane, 'sleep 30');
-		await delay(500);
+		await until(() => !isRunning(), {
+			what: 'the program to be hung up',
+			...PROXY_WAIT,
+		});
+		// The proxy's last act is to remove them. Any later, another process's
+		// sweep of dead proxies' files could have.
+		await until(() => !isPidAlive(proxyPid), {
+			what: 'the proxy to exit',
+			...PROXY_WAIT,
+		});
 		expect(existsSync(frames)).toBe(false);
-		expect(
-			spawnSync('pgrep', ['-f', `/bin/sh ${dir}/respawned.sh`]).status,
-		).not.toBe(0);
 	},
 	PROXY_TEST_TIMEOUT_MS,
 );
