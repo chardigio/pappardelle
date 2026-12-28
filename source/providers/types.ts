@@ -230,6 +230,13 @@ export interface VcsHostProvider {
 	buildPRUrl(prNumber: number): Promise<string>;
 
 	/**
+	 * The repo's home page, or null when the launch folder is not a repo on
+	 * this host. Rejects when the lookup fails. Asked for on a key press, so
+	 * it does not wait out a polling backoff.
+	 */
+	getRepoWebUrl(): Promise<string | null>;
+
+	/**
 	 * Fetch the rail-status snapshot for an issue's branch:
 	 * pipeline state + unresolved PR/MR comment count. Implementations
 	 * should be resilient to "no PR", "no checks", or transient CLI

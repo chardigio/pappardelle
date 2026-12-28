@@ -116,3 +116,35 @@ test('a failed diff lookup preserves the MR link', async () => {
 		prUrl: 'https://gitlab.com/team/project/-/merge_requests/42',
 	});
 });
+
+test('the repo web URL comes from glab, so a web host that differs from the API host is right', async () => {
+	const calls: string[][] = [];
+	const provider = new GitLabProvider('gitlab-api.example.com', async args => {
+		calls.push(args);
+		return JSON.stringify({
+			path_with_namespace: 'team/project',
+			web_url: 'https://code.example.com/team/project',
+		});
+	});
+	expect(await provider.getRepoWebUrl()).toBe(
+		'https://code.example.com/team/project',
+	);
+	expect(calls).toStrictEqual([['repo', 'view', '-F', 'json']]);
+});
+
+for (const body of [{}, {web_url: null}, {web_url: 42}, {web_url: ''}]) {
+	test(`a glab repo answer of ${JSON.stringify(body)} has no web URL`, async () => {
+		const provider = new GitLabProvider(undefined, async () =>
+			JSON.stringify(body),
+		);
+		expect(await provider.getRepoWebUrl()).toBeNull();
+	});
+}
+
+test('a glab failure rejects the repo web URL lookup', async () => {
+	const provider = new GitLabProvider(undefined, async () => {
+		throw new Error('glab: not a git repository');
+	});
+	const error = await rejectionOf(provider.getRepoWebUrl());
+	expect(error.message).toBe('glab: not a git repository');
+});
