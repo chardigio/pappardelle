@@ -1140,6 +1140,10 @@ export default function App({
 		() =>
 			new PaneLayoutTask({
 				queue: attachmentTask,
+				terminalSize: () => ({
+					rows: stdout?.rows ?? 40,
+					cols: stdout?.columns ?? 80,
+				}),
 				async apply(zoomed) {
 					if (!layout)
 						return {rows: stdout?.rows ?? 40, cols: stdout?.columns ?? 80};
@@ -1221,10 +1225,7 @@ export default function App({
 				rows: stdout.rows,
 			});
 			void layoutTasks
-				.request(dialogOpenRef.current, dialogRequest.current.revision, () => ({
-					cols: stdout.columns ?? 80,
-					rows: stdout.rows ?? 40,
-				}))
+				.request(dialogOpenRef.current, dialogRequest.current.revision, true)
 				.finally(() => done?.());
 		};
 

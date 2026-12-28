@@ -32,6 +32,8 @@ export type RexEventStream = {
 	close(): void;
 };
 
+export type RexCall = {method: string; args?: Record<string, unknown>};
+
 export type RexClient = {
 	/** Call a Rex server or block API method and return its parsed JSON response. */
 	call<T = Record<string, unknown>>(
@@ -39,6 +41,17 @@ export type RexClient = {
 		args?: Record<string, unknown>,
 		options?: {sessionId?: string; timeoutMs?: number},
 	): Promise<RexResult<T>>;
+
+	/**
+	 * Make `calls` one after the other with no round trip to this process in
+	 * between, so an app watching the session seldom draws a state between two
+	 * of them. Stops at the first that fails. Resolves the results of the calls
+	 * made, never none of them for a non-empty list.
+	 */
+	callInOrder(
+		calls: readonly RexCall[],
+		options?: {sessionId?: string; timeoutMs?: number},
+	): Promise<Array<RexResult<Record<string, unknown>>>>;
 
 	/** Press one or more Rex key specs in a terminal block via `rex send-key`. */
 	sendKeys(
@@ -215,6 +228,14 @@ async function runRex(
 // queue up until the worker ends.
 const LUA_RPC_WORKER = [
 	'assert(rex.call("session.attach_all", {event_scope = "session"}))',
+	'local function run(method, args, session_id)',
+	'  if type(args) ~= "table" then args = {} end',
+	'  if session_id then args.session_id = session_id end',
+	'  local ok, res, err = pcall(rex.call, method, args)',
+	'  if not ok then return {ok = false, error = tostring(res)} end',
+	'  if err ~= nil then return {ok = false, error = tostring(err)} end',
+	'  return {ok = true, result = res}',
+	'end',
 	'while true do',
 	'  local header = io.read("*l")',
 	'  if not header then break end',
@@ -224,19 +245,19 @@ const LUA_RPC_WORKER = [
 	'    if not line then break end',
 	'    local ok_dec, req = pcall(rex.json.decode, line)',
 	'    if ok_dec and type(req) == "table" then',
-	'      local args = req.args',
-	'      if type(args) ~= "table" then args = {} end',
-	'      if req.session_id then args.session_id = req.session_id end',
-	'      local ok, res, err = pcall(rex.call, req.method, args)',
-	'      if not ok then',
-	'        err = tostring(res)',
-	'        res = nil',
-	'      end',
-	'      if err ~= nil then',
-	'        io.write(rex.json.encode({id = req.id, ok = false, error = tostring(err)}), "\\n")',
+	'      local reply',
+	'      if type(req.calls) == "table" then',
+	'        local results = {}',
+	'        for i, call in ipairs(req.calls) do',
+	'          results[i] = run(call.method, call.args, req.session_id)',
+	'          if not results[i].ok then break end',
+	'        end',
+	'        reply = {ok = true, result = results}',
 	'      else',
-	'        io.write(rex.json.encode({id = req.id, ok = true, result = res}), "\\n")',
+	'        reply = run(req.method, req.args, req.session_id)',
 	'      end',
+	'      reply.id = req.id',
+	'      io.write(rex.json.encode(reply), "\\n")',
 	'      io.flush()',
 	'    end',
 	'  end',
@@ -269,6 +290,9 @@ export function unknownServerRexClient(reason: string): RexClient {
 	return {
 		async call(method) {
 			return failure(method);
+		},
+		async callInOrder(calls) {
+			return calls.slice(0, 1).map(({method}) => failure(method));
 		},
 		async sendKeys() {
 			return failure('send-key');
@@ -439,63 +463,93 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 		return started;
 	};
 
+	/** Send the worker one request, named `method` in its failures. */
+	const request = async <T>(
+		method: string,
+		body: Record<string, unknown>,
+		callOptions?: {sessionId?: string; timeoutMs?: number},
+	): Promise<RexResult<T>> => {
+		const timeoutMs = callOptions?.timeoutMs ?? REX_CALL_TIMEOUT_MS;
+		const ensured = ensureWorker();
+		if (ensured.kind !== 'started') {
+			return failed(classifyRexCliError(method, workerArgs, ensured));
+		}
+
+		const child = ensured.process;
+		const id = ++nextId;
+
+		return new Promise<RexResult<T>>(resolve => {
+			const timer = setTimeout(() => {
+				const entry = pending.get(id);
+				if (!entry) return;
+				pending.delete(id);
+				entry.resolve(
+					failed(
+						transportFailure(
+							method,
+							'timeout',
+							`rex ${method} timed out after ${timeoutMs}ms`,
+						),
+					),
+				);
+				// Drop a wedged worker so the next request gets a clean connection.
+				if (worker === child) shutdownWorker();
+			}, timeoutMs);
+
+			pending.set(id, {
+				method,
+				resolve: resolve as (result: RexResult<unknown>) => void,
+				timer,
+			});
+			updateIdleState();
+
+			const payload = JSON.stringify({
+				id,
+				...body,
+				session_id: callOptions?.sessionId ?? null,
+			});
+			const bytes = Buffer.byteLength(payload, 'utf8');
+			void writeStdin(child.stdin, `${bytes}\n${payload}`).then(written => {
+				if (written.kind === 'written' || worker !== child) return;
+				const stderr = workerStderr.trim();
+				shutdownWorker();
+				// The pipe to the worker refused the request: the worker is gone,
+				// which is no failure to reach the server.
+				failAllPending(
+					stderr || `rex worker exited (${written.error.message})`,
+				);
+			});
+		});
+	};
+
 	const client: RexClient = {
 		async call<T = Record<string, unknown>>(
 			method: string,
 			args?: Record<string, unknown>,
 			callOptions?: {sessionId?: string; timeoutMs?: number},
 		): Promise<RexResult<T>> {
-			const timeoutMs = callOptions?.timeoutMs ?? REX_CALL_TIMEOUT_MS;
-			const ensured = ensureWorker();
-			if (ensured.kind !== 'started') {
-				return failed(classifyRexCliError(method, workerArgs, ensured));
-			}
+			return request<T>(method, {method, args: args ?? null}, callOptions);
+		},
 
-			const child = ensured.process;
-			const id = ++nextId;
-
-			return new Promise<RexResult<T>>(resolve => {
-				const timer = setTimeout(() => {
-					const entry = pending.get(id);
-					if (!entry) return;
-					pending.delete(id);
-					entry.resolve(
-						failed(
-							transportFailure(
-								method,
-								'timeout',
-								`rex ${method} timed out after ${timeoutMs}ms`,
-							),
-						),
-					);
-					// Drop a wedged worker so the next request gets a clean connection.
-					if (worker === child) shutdownWorker();
-				}, timeoutMs);
-
-				pending.set(id, {
-					method,
-					resolve: resolve as (result: RexResult<unknown>) => void,
-					timer,
-				});
-				updateIdleState();
-
-				const payload = JSON.stringify({
-					id,
-					method,
-					args: args ?? null,
-					session_id: callOptions?.sessionId ?? null,
-				});
-				const bytes = Buffer.byteLength(payload, 'utf8');
-				void writeStdin(child.stdin, `${bytes}\n${payload}`).then(written => {
-					if (written.kind === 'written' || worker !== child) return;
-					const stderr = workerStderr.trim();
-					shutdownWorker();
-					// The pipe to the worker refused the request: the worker is gone,
-					// which is no failure to reach the server.
-					failAllPending(
-						stderr || `rex worker exited (${written.error.message})`,
-					);
-				});
+		async callInOrder(calls, callOptions) {
+			const [first] = calls;
+			if (!first) return [];
+			const replied = await request<
+				Array<
+					| {ok: true; result?: Record<string, unknown>}
+					| {ok: false; error?: string}
+				>
+			>(first.method, {calls}, callOptions);
+			if (!replied.ok) return [replied];
+			return replied.value.map((reply, index) => {
+				if (reply.ok) return succeeded(reply.result ?? {});
+				const failure = classifyRexErrorMessage(
+					calls[index]!.method,
+					reply.error ?? 'rex rpc failed',
+				);
+				// Only a new worker reaches a restarted server.
+				if (failure.kind === 'transport') shutdownWorker();
+				return failed(failure);
 			});
 		},
 

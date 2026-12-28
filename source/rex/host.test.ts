@@ -46,6 +46,7 @@ import {
 	REX_TERMINAL_FLAVOR,
 } from './blocks.ts';
 import {rexArray, type RexClient} from './client.ts';
+import {failed, reportedFailure} from './failure.ts';
 import {rexLayoutHost} from './host.ts';
 import {
 	blockRectIn,
@@ -77,6 +78,18 @@ function startingRequest(label = 'agent · REX-1'): ShowRequest {
 			title: () => label,
 		}),
 	};
+}
+
+async function railWindow(
+	client: RexClient,
+	sessionId: string,
+	railBlockId: string,
+) {
+	const view = await client.call<RexSessionView>('session.view', undefined, {
+		sessionId,
+	});
+	if (!view.ok) throw new Error(view.failure.message);
+	return findWindowOfBlock(view.value, railBlockId)!;
 }
 
 function failingRequest(): ShowRequest {
@@ -392,6 +405,149 @@ test('in-place space swap preserves rail width, skips request.start() for warm s
 		'REX-1',
 		'REX-2',
 	]);
+});
+
+test('a switch between running spaces is one batch, and no arriving pane gets a width but its final one', async () => {
+	const fake = fakeRex({windowCols: 200, windowRows: 50});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = await rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+	const other: SpaceRef = {repo: space.repo, key: 'REX-2'};
+	for (const [shown, split] of [
+		[space, 'down'],
+		[other, 'right'],
+	] as const) {
+		await session.show(shown, startingRequest(`agent · ${shown.key}`));
+		await backend.runtime.companionPanes.run(shown, `logs-${shown.key}`, {
+			command: 'cat',
+			split,
+			size: '25%',
+			origin: 'request',
+		});
+		await session.syncSplits(
+			shown,
+			await backend.runtime.companionPanes.list(shown),
+		);
+	}
+
+	const state = fake.sessions.get(sessionId)!;
+	const leaving = new Set(
+		blocksInWindow(await railWindow(fake.client, sessionId, railBlockId)).map(
+			block => block.block_id,
+		),
+	);
+	const widths = new Map<string, Set<number>>();
+	const stream = fake.client.streamEvents(
+		{sessionId},
+		{
+			onEvent() {
+				// Reading the view gives the panes their sizes, as the app does.
+				void fake.client.call('session.view', undefined, {sessionId});
+				for (const block of state.blocks.values()) {
+					if (block.placement !== 'placed' || leaving.has(block.block_id))
+						continue;
+					widths.set(
+						block.block_id,
+						(widths.get(block.block_id) ?? new Set()).add(block.cols),
+					);
+				}
+			},
+			onEnd() {},
+		},
+	);
+
+	const callsBefore = fake.calls.length;
+	const batchesBefore = fake.batches.length;
+	expect(await session.show(space, startingRequest('agent · REX-1'))).toEqual({
+		kind: 'shown',
+	});
+	stream.close();
+
+	const layoutCall =
+		/^session\.(move_block|detach_block|swap_blocks|resize_pane)$/;
+	const batches = fake.batches.slice(batchesBefore);
+	expect(batches).toEqual([
+		[
+			// The agent takes the old one's place.
+			'session.move_block',
+			'session.detach_block',
+			// The old split goes, and the new one is placed.
+			'session.detach_block',
+			'session.move_block',
+			// The companion's main pane takes the old one's place.
+			'session.move_block',
+			'session.detach_block',
+		],
+	]);
+	expect(
+		fake.calls
+			.slice(callsBefore)
+			.map(call => call.method)
+			.filter(method => layoutCall.test(method)),
+	).toEqual(batches[0]!);
+
+	expect(widths.size).toBe(3);
+	for (const [blockId, seen] of widths)
+		expect([...seen]).toEqual([state.blocks.get(blockId)!.cols]);
+	const shown = await railWindow(fake.client, sessionId, railBlockId);
+	expect(new Set(blocksInWindow(shown).map(block => block.label))).toEqual(
+		new Set(['🍝 rexrepo', 'agent · REX-1', 'companion', 'logs-REX-1']),
+	);
+});
+
+test('a split that cannot be placed leaves the rest of the switch as it is', async () => {
+	const fake = fakeRex({windowCols: 200, windowRows: 50});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = await rexBackendOn(
+		{
+			...fake.client,
+			async callInOrder(calls, options) {
+				const broken = calls.findIndex(
+					call =>
+						call.method === 'session.move_block' &&
+						fake.sessions
+							.get(sessionId)!
+							.blocks.get(String(call.args?.['block_id']))?.label === 'logs',
+				);
+				if (broken === -1) return fake.client.callInOrder(calls, options);
+				return [
+					...(await fake.client.callInOrder(calls.slice(0, broken), options)),
+					failed(
+						reportedFailure({
+							call: 'session.move_block',
+							code: 'conflict',
+							message: 'too many blocks',
+						}),
+					),
+				];
+			},
+		},
+		{REX_SESSION: sessionId, REX_BLOCK: railBlockId},
+	);
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+	await backend.runtime.companionPanes.run(space, 'logs', {
+		command: 'cat',
+		split: 'down',
+		origin: 'request',
+	});
+	await session.show(
+		{repo: space.repo, key: 'REX-2'},
+		startingRequest('agent · REX-2'),
+	);
+
+	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+	const shown = await railWindow(fake.client, sessionId, railBlockId);
+	expect(new Set(blocksInWindow(shown).map(block => block.label))).toEqual(
+		new Set(['🍝 rexrepo', 'agent · REX-1', 'companion']),
+	);
 });
 
 test('a space started as it is shown is titled from the config its start read', async () => {
@@ -1235,6 +1391,7 @@ async function draggedRailSession(ratio: number) {
 	return {
 		fake,
 		sessionId,
+		railBlockId,
 		agentId: agent.block_id,
 		session,
 		railRatio,
@@ -1332,6 +1489,49 @@ test('a dragged rail border stays where the user put it', async () => {
 	expect(await railRatio()).toBeCloseTo(0.3, 2);
 	// The rail border is not the agent/companion border.
 	expect(drags).toEqual([]);
+});
+
+test('a rail drag is not followed by a write that puts the companion back at its old width', async () => {
+	const {fake, sessionId, session} = await draggedRailSession(0.3);
+	const companion = [...fake.sessions.get(sessionId)!.blocks.values()].find(
+		block => block.label === 'companion',
+	)!;
+	const dropped = companion.cols;
+	const batchesBefore = fake.batches.length;
+	const callsBefore = fake.calls.length;
+	const writes = () =>
+		fake.calls
+			.slice(callsBefore)
+			.filter(call => call.method === 'session.resize_pane').length +
+		(fake.batches.length - batchesBefore);
+
+	await session.reconcile(false, INPUTS);
+	// Rounding to whole cells changes what the panes add up to.
+	fake.resizeWindow(202, 50);
+	await session.reconcile(false, INPUTS);
+	expect(writes()).toBe(0);
+	expect(Math.abs(companion.cols - dropped)).toBeLessThanOrEqual(1);
+
+	// A real resize lays the companion out at its planned width again.
+	fake.resizeWindow(260, 50);
+	await session.reconcile(false, INPUTS);
+	expect(writes()).toBe(1);
+});
+
+test('a slow rail drag, a column at a time, leaves the companion alone too', async () => {
+	const {fake, sessionId, agentId, railBlockId, session} =
+		await draggedRailSession(0.21);
+	const callsBefore = fake.calls.length;
+	for (let share = 0.215; share < 0.31; share += 0.005) {
+		fake.dragBorder(sessionId, 'horizontal', railBlockId, agentId, share);
+		await session.reconcile(false, INPUTS);
+	}
+
+	expect(
+		fake.calls
+			.slice(callsBefore)
+			.filter(call => call.method === 'session.resize_pane'),
+	).toEqual([]);
 });
 
 test('a rail placed again after the companion drops out keeps the dragged width', async () => {

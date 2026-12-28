@@ -61,6 +61,7 @@ async function commandServer({
 				}
 			}
 		},
+		callInOrder: async () => unreachable('no batch is sent'),
 		sendKeys: async () => unreachable('no keys are sent'),
 		streamEvents: () => unreachable('no events are read'),
 	};

@@ -154,3 +154,38 @@ test('a worker that closed its stdin fails what it was sent and what it cannot t
 		expect(joined.ok && rexArray(joined.value.clients)).toEqual([]);
 	},
 );
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server: calls in order stop at the first that fails',
+	async () => {
+		const {client} = await startIsolatedRex();
+		const created = await client.call<{session_id: string}>('session.create', {
+			label: 'before',
+		});
+		if (!created.ok) throw new Error(created.failure.message);
+		const options = {sessionId: created.value.session_id};
+
+		const results = await client.callInOrder(
+			[
+				{method: 'session.set_label', args: {label: 'first'}},
+				{
+					method: 'session.detach_block',
+					args: {
+						block_id: 'block:00000000-0000-7000-8000-000000000000',
+					},
+				},
+				{method: 'session.set_label', args: {label: 'never'}},
+			],
+			options,
+		);
+		expect(
+			results.map(result => (result.ok ? 'ok' : result.failure.kind)),
+		).toEqual(['ok', 'not_found']);
+
+		const view = await client.call<{label: string}>(
+			'session.view',
+			undefined,
+			options,
+		);
+		expect(view.ok && view.value.label).toBe('first');
+	},
+);

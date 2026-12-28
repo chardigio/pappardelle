@@ -273,6 +273,8 @@ export function fakeRex(options: FakeRexOptions = {}) {
 
 	const sessions = new Map<string, FakeSession>();
 	const calls: Array<{method: string; sessionId?: string; args?: unknown}> = [];
+	/** The methods of each `callInOrder`, which are in `calls` too. */
+	const batches: string[][] = [];
 	const sentKeys: Array<{sessionId: string; blockId: string; keys: string[]}> =
 		[];
 	const subscribers: Array<{
@@ -1280,6 +1282,18 @@ export function fakeRex(options: FakeRexOptions = {}) {
 			}
 		},
 
+		async callInOrder(ordered, callOptions) {
+			batches.push(ordered.map(({method}) => method));
+			const results: Array<RexResult<Record<string, unknown>>> = [];
+			for (const {method, args} of ordered) {
+				const result = await client.call(method, args, callOptions);
+				results.push(result);
+				if (!result.ok) break;
+			}
+
+			return results;
+		},
+
 		async sendKeys(sessionId, blockId, keys) {
 			const s = sessions.get(sessionId);
 			const blk = s?.blocks.get(blockId);
@@ -1321,6 +1335,7 @@ export function fakeRex(options: FakeRexOptions = {}) {
 		client,
 		sessions,
 		calls,
+		batches,
 		sentKeys,
 		/** Create a session with one window holding a rail block, returning its IDs. */
 		createRailSession(label = 'work'): {

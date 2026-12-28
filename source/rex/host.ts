@@ -62,6 +62,7 @@ import {
 import {
 	isRealRexClient,
 	rexArray,
+	type RexCall,
 	type RexClient,
 	type RexEvent,
 	type RexEventStream,
@@ -71,6 +72,7 @@ import {
 	isAbsent,
 	outcomeOf,
 	succeeded,
+	type RexFailure,
 	type RexResult,
 } from './failure.ts';
 import {
@@ -91,6 +93,7 @@ import {
 	type RexLayoutNode,
 	type RexRect,
 	type RexSessionView,
+	type RexSplitMove,
 	type RexViewBlock,
 	type RexViewLayer,
 	type RexViewWindow,
@@ -113,6 +116,13 @@ const log = createLogger('rex-host');
 /** What the phone app calls itself in Rex's client list. It shows one pane at a time. */
 const SINGLE_PANE_APP = 'rexling';
 const RATIO_EPSILON = 0.015;
+/** Rex reports back the ratio it was given, so any more than this is a drag. */
+const RAIL_DRAG_EPSILON = 0.001;
+/**
+ * How many columns the measured window may differ by with no real resize: Rex
+ * rounds each pane to whole cells, so moving a border changes their sum.
+ */
+const WINDOW_ROUNDING_COLUMNS = 4;
 const DEDICATED_SESSION_PREFIX = 'pappardelle-';
 const FLOATING_SPACE_BOUNDS: RexRect = [0.2, 0.11, 0.6, 0.78];
 const FLOATING_HIDE_HINT = ' · ⇧⌥S to hide';
@@ -632,6 +642,89 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 
 type PlacedSplit = {name: string; blockId: string};
 
+/** One layout call of a batch. */
+type LayoutWrite = {
+	call: RexCall;
+	/** Whether to go on with the batch after this failure. */
+	tolerates?: (failure: RexFailure) => boolean;
+	/** Runs once Rex took the call. */
+	applied?: () => void;
+};
+
+/** A space's companion splits and where they go around its main pane. */
+type SplitPlacement = {
+	wanted: WantedCompanionSplit[];
+	shape: string;
+	ops: ReturnType<typeof companionSplitOperations>;
+};
+
+/** The placed splits `listing` names, with their blocks from `entries`. */
+function wantedSplits(
+	space: SpaceRef,
+	listing: Extract<CompanionListing, {kind: 'panes'}>,
+	entries: readonly SpaceBlockEntry[],
+): WantedCompanionSplit[] {
+	const blocksBySplitName = new Map<string, string>();
+	for (const entry of entries) {
+		if (entry.parsed.kind === 'split' && entry.parsed.key === space.key) {
+			blocksBySplitName.set(entry.parsed.name, entry.block.block_id);
+		}
+	}
+
+	const wanted: WantedCompanionSplit[] = [];
+	for (const pane of listing.panes) {
+		if (pane.split === null) continue;
+		const blockId = blocksBySplitName.get(pane.name);
+		if (!blockId) continue;
+		wanted.push({
+			name: pane.name,
+			blockId,
+			split: pane.split ?? DEFAULT_SPLIT,
+			size: pane.size,
+		});
+	}
+
+	return wanted;
+}
+
+function splitShape(wanted: readonly WantedCompanionSplit[]): string {
+	return JSON.stringify(
+		wanted.map(item => [item.name, item.split, item.size, item.blockId]),
+	);
+}
+
+function moveWrite(move: RexSplitMove): LayoutWrite {
+	return {
+		call: {
+			method: 'session.move_block',
+			args: {
+				block_id: move.blockId,
+				anchor_block_id: move.anchorBlockId,
+				direction: move.direction,
+				side: 'after',
+				ratio: move.ratio,
+			},
+		},
+	};
+}
+
+function detachWrite(blockId: string): LayoutWrite {
+	return {
+		call: {method: 'session.detach_block', args: {block_id: blockId}},
+		tolerates: isAbsent,
+	};
+}
+
+/**
+ * Put `blockId` where `anchorBlockId` is, until the caller detaches the
+ * anchor. Rex can only split the anchor's place, so for one revision both show.
+ * One above the other keeps their width, so a program whose app draws that
+ * revision does not rewrap its text.
+ */
+function swapInWrite(blockId: string, anchorBlockId: string): LayoutWrite {
+	return moveWrite({blockId, anchorBlockId, direction: 'vertical', ratio: 0.5});
+}
+
 type LayerWatcher = {
 	layerId: string;
 	blockId: string | null;
@@ -761,8 +854,7 @@ function railShareOf(
 
 /**
  * `inputs` with the rail at `share` of the window, so the agent and companion
- * split what the user left them, and a stored companion width keeps its
- * columns beside a dragged rail.
+ * split what the user left them.
  */
 function withRailShare(
 	inputs: LayoutInputs,
@@ -842,6 +934,13 @@ function rexLayoutSession(init: {
 	 * only the user does.
 	 */
 	let settlingRailShare: number | null = null;
+	/**
+	 * Set once the user dragged the rail border, which leaves the agent and
+	 * companion the share Rex gave them. Putting the companion back on its
+	 * planned columns would resize both again after the drag, so that waits
+	 * until the window's or the wanted widths change from these.
+	 */
+	let draggedBeside: {cols: number; wanted: string} | null = null;
 
 	const messages = new Map<'agent' | 'companion', string>();
 	let messageSeq = 0;
@@ -916,37 +1015,34 @@ function rexLayoutSession(init: {
 		});
 	};
 
-	const detachBlock = async (blockId: string): Promise<RexResult<void>> => {
-		const res = await client.call<{revision?: number}>(
-			'session.detach_block',
-			{block_id: blockId},
-			{sessionId},
-		);
-		recordRevision(res);
-		if (res.ok || isAbsent(res.failure)) return succeeded(undefined);
-		return res;
+	/** Make `writes` in one go, up to the first that fails. */
+	const writeLayout = async (
+		writes: readonly LayoutWrite[],
+	): Promise<RexResult<void>> => {
+		let rest = writes;
+		while (rest.length > 0) {
+			const results = await client.callInOrder(
+				rest.map(write => write.call),
+				{sessionId},
+			);
+			for (const [index, result] of results.entries()) {
+				recordRevision(result);
+				const write = rest[index]!;
+				if (result.ok) write.applied?.();
+				else if (!write.tolerates?.(result.failure)) return result;
+			}
+
+			rest = rest.slice(results.length);
+		}
+
+		return succeeded(undefined);
 	};
 
-	const moveBlock = async (args: {
-		blockId: string;
-		anchorBlockId: string;
-		direction: 'horizontal' | 'vertical';
-		ratio: number;
-	}): Promise<RexResult<void>> => {
-		const res = await client.call<{revision?: number}>(
-			'session.move_block',
-			{
-				block_id: args.blockId,
-				anchor_block_id: args.anchorBlockId,
-				direction: args.direction,
-				side: 'after',
-				ratio: args.ratio,
-			},
-			{sessionId},
-		);
-		recordRevision(res);
-		return res.ok ? succeeded(undefined) : res;
-	};
+	const detachBlock = async (blockId: string): Promise<RexResult<void>> =>
+		writeLayout([detachWrite(blockId)]);
+
+	const moveBlock = async (move: RexSplitMove): Promise<RexResult<void>> =>
+		writeLayout([moveWrite(move)]);
 
 	const resizeBorder = async (args: {
 		beforeBlockId: string;
@@ -974,10 +1070,21 @@ function rexLayoutSession(init: {
 		for (const role of roles) {
 			const id = messages.get(role);
 			if (!id) continue;
-			messages.delete(role);
 			// Detach before closing so Rex never flashes an exiting process pane
 			// inside the visible window.
 			await detachBlock(id);
+			await closeMessages([role]);
+		}
+	};
+
+	/** Close message blocks that are out of the window already. */
+	const closeMessages = async (
+		roles: ReadonlyArray<'agent' | 'companion'>,
+	): Promise<void> => {
+		for (const role of roles) {
+			const id = messages.get(role);
+			if (!id) continue;
+			messages.delete(role);
 			const closed = await closeBlock(sessionId, id, client);
 			await deleteBlockMeta(place, client, id);
 			if (closed.kind !== 'killed') {
@@ -986,19 +1093,18 @@ function rexLayoutSession(init: {
 		}
 	};
 
-	const detachSplits = async (): Promise<RexResult<void>> => {
-		const toDetach = [...shownSplits];
+	/** The calls that take the shown splits out, which count as gone from here on. */
+	const takeOutSplits = (): LayoutWrite[] => {
+		const writes = shownSplits.map(split => detachWrite(split.blockId));
 		shownSplits = [];
 		shownSplitShape = null;
 		shownGridColumns = undefined;
 		lastWantedSplits = [];
-		for (const split of toDetach) {
-			const detached = await detachBlock(split.blockId);
-			if (!detached.ok) return detached;
-		}
-
-		return succeeded(undefined);
+		return writes;
 	};
+
+	const detachSplits = async (): Promise<RexResult<void>> =>
+		writeLayout(takeOutSplits());
 
 	const focusBlock = async (blockId: string): Promise<RexResult<void>> => {
 		const res = await client.call<{revision?: number}>(
@@ -1261,8 +1367,13 @@ function rexLayoutSession(init: {
 		return succeeded(true);
 	};
 
-	/** Measure the companion column's cell area from `session.view`, falling back to `plan`. */
-	const measureCompanionArea = async (): Promise<{
+	/**
+	 * Measure the companion column's cell area from `session.view`, falling back
+	 * to `plan`. `mainId` is the block in the companion's main pane.
+	 */
+	const measureCompanionArea = async (
+		mainId: string | null = shownCompanion,
+	): Promise<{
 		width: number;
 		height: number;
 	}> => {
@@ -1273,7 +1384,7 @@ function rexLayoutSession(init: {
 			geometry = measured.geometry;
 			if (measured.hasMeasuredLeaf) geometryMeasured = true;
 			const groupIds = [
-				...(shownCompanion ? [shownCompanion] : []),
+				...(mainId ? [mainId] : []),
 				...shownSplits.map(split => split.blockId),
 			];
 			const area = boundingCells(layout, groupIds, geometry);
@@ -1289,27 +1400,28 @@ function rexLayoutSession(init: {
 		};
 	};
 
-	const replaceSplits = async (
-		ops: ReturnType<typeof companionSplitOperations>,
-		wanted: WantedCompanionSplit[],
-		shape: string | null,
-	): Promise<RexResult<void>> => {
-		const detached = await detachSplits();
-		if (!detached.ok) return detached;
-		for (const move of ops.moves) {
-			const moved = await moveBlock(move);
-			if (!moved.ok) return moved;
-		}
-
-		const movedIds = new Set(ops.moves.map(move => move.blockId));
-		shownSplits = wanted
-			.filter(item => movedIds.has(item.blockId))
-			.map(item => ({name: item.name, blockId: item.blockId}));
-		shownSplitShape = shape;
-		shownGridColumns = ops.plan.grid[0]?.widths.length;
-		lastWantedSplits = wanted;
-		return succeeded(undefined);
+	/** The calls that place `splits`, after `takeOutSplits`. */
+	const splitWrites = ({wanted, shape, ops}: SplitPlacement): LayoutWrite[] => {
+		const names = new Map(wanted.map(item => [item.blockId, item.name]));
+		return ops.moves.map(move => ({
+			...moveWrite(move),
+			applied() {
+				shownSplits.push({
+					name: names.get(move.blockId)!,
+					blockId: move.blockId,
+				});
+				if (shownSplits.length < ops.moves.length) return;
+				shownSplitShape = shape;
+				shownGridColumns = ops.plan.grid[0]?.widths.length;
+				lastWantedSplits = wanted;
+			},
+		}));
 	};
+
+	const replaceSplits = async (
+		splits: SplitPlacement,
+	): Promise<RexResult<void>> =>
+		writeLayout([...takeOutSplits(), ...splitWrites(splits)]);
 
 	/** Place or resize `space`'s companion splits beside `shownCompanion`. */
 	const placeSplits = async (
@@ -1341,29 +1453,8 @@ function rexLayoutSession(init: {
 				entries = repoBlocks.value;
 			}
 
-			const blocksBySplitName = new Map<string, string>();
-			for (const entry of entries) {
-				if (entry.parsed.kind === 'split' && entry.parsed.key === space.key) {
-					blocksBySplitName.set(entry.parsed.name, entry.block.block_id);
-				}
-			}
-
-			const wanted: WantedCompanionSplit[] = [];
-			for (const pane of listing.panes) {
-				if (pane.split === null) continue;
-				const blockId = blocksBySplitName.get(pane.name);
-				if (!blockId) continue;
-				wanted.push({
-					name: pane.name,
-					blockId,
-					split: pane.split ?? DEFAULT_SPLIT,
-					size: pane.size,
-				});
-			}
-
-			const shape = JSON.stringify(
-				wanted.map(item => [item.name, item.split, item.size, item.blockId]),
-			);
+			const wanted = wantedSplits(space, listing, entries);
+			const shape = splitShape(wanted);
 			if (wanted.length === 0 && shownSplits.length === 0) {
 				shownSplitShape = shape;
 				return succeeded('applied');
@@ -1409,20 +1500,20 @@ function rexLayoutSession(init: {
 					return succeeded('applied');
 				}
 
-				const replaced = await replaceSplits(ops, wanted, shape);
+				const replaced = await replaceSplits({wanted, shape, ops});
 				return replaced.ok ? succeeded('applied') : replaced;
 			}
 
-			const detached = await detachSplits();
-			if (!detached.ok) return detached;
 			if (wanted.length === 0) {
+				const detached = await detachSplits();
+				if (!detached.ok) return detached;
 				shownSplitShape = shape;
 				return succeeded('applied');
 			}
 
 			const area = await measureCompanionArea();
 			const ops = companionSplitOperations(shownCompanion, wanted, area);
-			const replaced = await replaceSplits(ops, wanted, shape);
+			const replaced = await replaceSplits({wanted, shape, ops});
 			if (!replaced.ok) return replaced;
 
 			// Companion splits divide leaves inside the companion subtree only, so
@@ -1532,23 +1623,28 @@ function rexLayoutSession(init: {
 	 * Place `agentId` and optional `companionId` beside `railBlockId`.
 	 *
 	 * When an existing space's blocks are already placed in the window, swaps
-	 * each slot in place (`move_block` beside the old block, then `detach_block`
-	 * the old block) so the rail pane never collapses to 100% width or triggers
-	 * SIGWINCH/relayout storms, and top-level ratios stay intact automatically.
+	 * each slot in place, so the rail pane never collapses to 100% width or
+	 * triggers SIGWINCH/relayout storms, and top-level ratios stay intact.
+	 *
+	 * Everything is read before the first write, and the writes go out as one
+	 * batch with `splits` in it, so the window goes from one space to the next
+	 * without stopping in between. `splits` are placed only beside a companion
+	 * swapped in place; the result says whether they were.
 	 */
 	const placePrimaryPanes = async (
 		agentId: string,
 		companionId: string | null,
 		space: SpaceRef,
-		placedIds?: Set<string>,
-	): Promise<RexResult<void>> =>
+		known: {
+			/** The blocks in the window, read from it when left out. */
+			placed?: Set<string>;
+			/** The space's companion splits. */
+			wanted?: WantedCompanionSplit[];
+		} = {},
+	): Promise<RexResult<{splitsPlaced: boolean}>> =>
 		withMutation(async () => {
-			if (shownSplits.length > 0) {
-				const detachedSplits = await detachSplits();
-				if (!detachedSplits.ok) return detachedSplits;
-			}
-
-			let placed = placedIds;
+			const {wanted = []} = known;
+			let {placed} = known;
 			if (!placed) {
 				const viewRes = await fetchView();
 				if (!viewRes.ok) return viewRes;
@@ -1565,122 +1661,169 @@ function rexLayoutSession(init: {
 			// show() takes effect. The rail keeps the width it has.
 			let needsCompanionRatio = shownAgent === null;
 			let splitRail = false;
-			let focusAfter = false;
 
-			// 1. Place or swap the agent slot.
-			const prevAgent =
-				shownAgent && shownAgent !== agentId && placed.has(shownAgent)
-					? shownAgent
-					: null;
-			const prevAgentMsg = messages.get('agent') ?? null;
-			const agentAnchor =
-				prevAgent ??
-				(prevAgentMsg && placed.has(prevAgentMsg) ? prevAgentMsg : null);
+			const slotOf = (role: 'agent' | 'companion', id: string | null) => {
+				const shown = role === 'agent' ? shownAgent : shownCompanion;
+				const previous =
+					shown && shown !== id && placed.has(shown) ? shown : null;
+				const message = messages.get(role) ?? null;
+				return {
+					previous,
+					message,
+					anchor: previous ?? (message && placed.has(message) ? message : null),
+				};
+			};
 
-			if (!placed.has(agentId)) {
-				if (agentAnchor) {
-					// In-place swap: rail keeps its exact width and ratio.
-					const movedAgent = await moveBlock({
-						blockId: agentId,
-						anchorBlockId: agentAnchor,
-						direction: 'horizontal',
-						ratio: 0.5,
-					});
-					if (!movedAgent.ok) return movedAgent;
-					if (prevAgent) {
-						const d = await detachBlock(prevAgent);
-						if (!d.ok) return d;
-					}
+			const agentSlot = slotOf('agent', agentId);
+			const companionSlot = slotOf('companion', companionId);
 
-					if (prevAgentMsg) await dropMessages(['agent']);
-				} else {
-					await dropMessages(['agent']);
-					const movedAgent = await moveBlock({
-						blockId: agentId,
-						anchorBlockId: railBlockId,
-						direction: ratios.direction,
-						ratio: heldRailShare ?? ratios.railRatio,
-					});
-					if (!movedAgent.ok) return movedAgent;
-					needsCompanionRatio = true;
-					splitRail = true;
-					focusAfter = true;
-				}
-			} else if (prevAgent) {
-				const d = await detachBlock(prevAgent);
-				if (!d.ok) return d;
-				if (prevAgentMsg) await dropMessages(['agent']);
+			let splits: SplitPlacement | null = null;
+			if (
+				wanted.length > 0 &&
+				plan.hasCompanion &&
+				companionId &&
+				!placed.has(companionId) &&
+				companionSlot.anchor
+			) {
+				splits = {
+					wanted,
+					shape: splitShape(wanted),
+					// The new main pane takes the old one's place once they stand.
+					ops: companionSplitOperations(
+						companionSlot.anchor,
+						wanted,
+						await measureCompanionArea(companionSlot.anchor),
+					),
+				};
 			}
 
-			shownAgent = agentId;
-			shownSpace = space;
+			// What is in the window now that these writes take out or place.
+			const handledIds = new Set<string | null>([
+				agentSlot.previous,
+				companionSlot.previous,
+				...shownSplits.map(split => split.blockId),
+				...(splits?.wanted.map(item => item.blockId) ?? []),
+			]);
+			const writes: LayoutWrite[] = [];
+			const messagesOut: Array<'agent' | 'companion'> = [];
+			/** Take what `slot` showed out of the window. */
+			const emptySlot = (
+				role: 'agent' | 'companion',
+				slot: ReturnType<typeof slotOf>,
+			) => {
+				if (slot.previous) writes.push(detachWrite(slot.previous));
+				if (slot.message) {
+					writes.push(detachWrite(slot.message));
+					messagesOut.push(role);
+				}
+			};
 
-			// 2. Place or swap the companion slot.
-			const prevCompanion =
-				shownCompanion &&
-				shownCompanion !== companionId &&
-				placed.has(shownCompanion)
-					? shownCompanion
-					: null;
-			const prevCompMsg = messages.get('companion') ?? null;
-			const compAnchor =
-				prevCompanion ??
-				(prevCompMsg && placed.has(prevCompMsg) ? prevCompMsg : null);
+			// Runs once every write so far went through.
+			const thenDo = (applied: () => void) => {
+				const last = writes.at(-1);
+				if (!last) {
+					applied();
+					return;
+				}
 
-			if (plan.hasCompanion) {
-				if (companionId) {
-					if (!placed.has(companionId)) {
-						if (compAnchor) {
-							const movedComp = await moveBlock({
-								blockId: companionId,
-								anchorBlockId: compAnchor,
-								direction: 'horizontal',
-								ratio: 0.5,
-							});
-							if (!movedComp.ok) return movedComp;
-							if (prevCompanion) {
-								const d = await detachBlock(prevCompanion);
-								if (!d.ok) return d;
-							}
+				const earlier = last.applied;
+				last.applied = () => {
+					earlier?.();
+					applied();
+				};
+			};
 
-							if (prevCompMsg) await dropMessages(['companion']);
-						} else {
-							await dropMessages(['companion']);
-							const movedComp = await moveBlock({
+			// 1. Place or swap the agent slot.
+			if (!placed.has(agentId)) {
+				if (agentSlot.anchor) {
+					// In-place swap: rail keeps its exact width and ratio.
+					writes.push(swapInWrite(agentId, agentSlot.anchor));
+					emptySlot('agent', agentSlot);
+				} else {
+					emptySlot('agent', agentSlot);
+					writes.push(
+						moveWrite({
+							blockId: agentId,
+							anchorBlockId: railBlockId,
+							direction: ratios.direction,
+							ratio: heldRailShare ?? ratios.railRatio,
+						}),
+					);
+					needsCompanionRatio = true;
+					splitRail = true;
+				}
+			} else if (agentSlot.previous) {
+				emptySlot('agent', agentSlot);
+			}
+
+			thenDo(() => {
+				shownAgent = agentId;
+				shownSpace = space;
+			});
+
+			// 2. Trade the splits around the old companion, so its resizes are the
+			// leaving program's and the new one starts at its final size.
+			writes.push(...takeOutSplits());
+			if (splits) {
+				writes.push(
+					...splitWrites(splits).map(write => ({
+						...write,
+						tolerates(failure: RexFailure) {
+							log.warn(
+								`Could not place a companion split of ${space.key}: ${describeFailure(failure)}`,
+							);
+							return failure.kind !== 'transport';
+						},
+					})),
+				);
+			}
+
+			// 3. Place or swap the companion slot.
+			if (!plan.hasCompanion) {
+				emptySlot('companion', companionSlot);
+				thenDo(() => {
+					shownCompanion = null;
+				});
+			} else if (companionId) {
+				if (!placed.has(companionId)) {
+					if (companionSlot.anchor) {
+						writes.push(swapInWrite(companionId, companionSlot.anchor));
+						emptySlot('companion', companionSlot);
+					} else {
+						emptySlot('companion', companionSlot);
+						writes.push(
+							moveWrite({
 								blockId: companionId,
 								anchorBlockId: agentId,
 								direction: 'horizontal',
 								ratio: ratios.agentCompanionRatio ?? 0.5,
-							});
-							if (!movedComp.ok) return movedComp;
-							needsCompanionRatio = true;
-						}
-					} else if (prevCompanion) {
-						const d = await detachBlock(prevCompanion);
-						if (!d.ok) return d;
-						if (prevCompMsg) await dropMessages(['companion']);
-					}
-
-					shownCompanion = companionId;
-				} else {
-					const messaged = await showMessageIn(
-						'companion',
-						noCompanionMessage(space.key),
-					);
-					if (messaged.kind !== 'done') {
-						log.warn(
-							`Could not show missing-companion message for ${space.key}: ${messaged.reason}`,
+							}),
 						);
+						needsCompanionRatio = true;
 					}
-				}
-			} else {
-				if (prevCompanion) {
-					const d = await detachBlock(prevCompanion);
-					if (!d.ok) return d;
+				} else if (companionSlot.previous) {
+					emptySlot('companion', companionSlot);
 				}
 
-				if (prevCompMsg) await dropMessages(['companion']);
-				shownCompanion = null;
+				thenDo(() => {
+					shownCompanion = companionId;
+				});
+			}
+
+			const written = await writeLayout(writes);
+			if (!written.ok) return written;
+			await closeMessages(messagesOut);
+
+			if (plan.hasCompanion && !companionId) {
+				const messaged = await showMessageIn(
+					'companion',
+					noCompanionMessage(space.key),
+				);
+				if (messaged.kind !== 'done') {
+					log.warn(
+						`Could not show missing-companion message for ${space.key}: ${messaged.reason}`,
+					);
+				}
 			}
 
 			if (splitRail) {
@@ -1705,7 +1848,7 @@ function rexLayoutSession(init: {
 			const metaMap = await readBlockMetaMap(place, client);
 			for (const blockId of placed) {
 				if (keepIds.has(blockId)) continue;
-				if (blockId === prevAgent || blockId === prevCompanion) continue;
+				if (handledIds.has(blockId)) continue;
 				const parsed = resolveBlockMeta(
 					{block_id: blockId, label: ''},
 					metaMap,
@@ -1715,11 +1858,11 @@ function rexLayoutSession(init: {
 				}
 			}
 
-			if (focusAfter) {
+			if (splitRail) {
 				await ensureRailFocus();
 			}
 
-			return succeeded(undefined);
+			return succeeded({splitsPlaced: splits !== null});
 		});
 
 	const detachAllPanes = async (): Promise<HostOutcome> =>
@@ -2015,28 +2158,13 @@ function rexLayoutSession(init: {
 							? shownCompanion === companionId && placed.has(companionId)
 							: shownCompanion === null && messages.has('companion')));
 
-				if (!alreadyShown) {
-					const placedRes = await placePrimaryPanes(
-						agentId,
-						companionId,
-						space,
-						placed,
-					);
-					if (!placedRes.ok) {
-						return outcomeOf(placedRes.failure);
-					}
-				}
-
-				if (isSuperseded()) {
-					return {kind: 'cancelled'};
-				}
-
 				const hasSpaceSplits = entries.some(
 					entry =>
 						entry.parsed.kind === 'split' && entry.parsed.key === space.key,
 				);
-				if (hasSpaceSplits || shownSplits.length > 0) {
-					const listing = await runtime.companionPanes.list(space);
+				let listing: CompanionListing | null = null;
+				if (hasSpaceSplits || (alreadyShown && shownSplits.length > 0)) {
+					listing = await runtime.companionPanes.list(space);
 					if (isSuperseded()) {
 						return {kind: 'cancelled'};
 					}
@@ -2045,13 +2173,41 @@ function rexLayoutSession(init: {
 						log.warn(
 							`Could not list companion splits of ${space.key}: ${listing.reason}`,
 						);
-					} else {
-						const synced = await placeSplits(space, listing, entries);
-						if (!synced.ok) {
-							log.warn(
-								`Could not place companion splits of ${space.key}: ${describeFailure(synced.failure)}`,
-							);
-						}
+						listing = null;
+					}
+				}
+
+				let splitsPlaced = false;
+				if (!alreadyShown) {
+					const placedRes = await placePrimaryPanes(
+						agentId,
+						companionId,
+						space,
+						{
+							placed,
+							wanted:
+								listing?.kind === 'panes'
+									? wantedSplits(space, listing, entries)
+									: [],
+						},
+					);
+					if (!placedRes.ok) {
+						return outcomeOf(placedRes.failure);
+					}
+
+					({splitsPlaced} = placedRes.value);
+				}
+
+				if (isSuperseded()) {
+					return {kind: 'cancelled'};
+				}
+
+				if (listing && !splitsPlaced) {
+					const synced = await placeSplits(space, listing, entries);
+					if (!synced.ok) {
+						log.warn(
+							`Could not place companion splits of ${space.key}: ${describeFailure(synced.failure)}`,
+						);
 					}
 				}
 
@@ -2180,6 +2336,9 @@ function rexLayoutSession(init: {
 
 				const layout = tiledLayer(window)?.layout;
 				const measuredWindow = await measureWindowGeometry(layout);
+				const colsBefore = geometryMeasured
+					? geometry.cols
+					: measuredWindow.geometry.cols;
 				geometry = measuredWindow.geometry;
 				if (measuredWindow.hasMeasuredLeaf) geometryMeasured = true;
 				const {railSize} = measuredWindow;
@@ -2192,6 +2351,7 @@ function rexLayoutSession(init: {
 							railBlockId,
 							planRatios(plan).direction,
 						);
+				let railDragged = false;
 				// A border that left the share Pappardelle wrote was moved by the user.
 				if (
 					settlingRailShare !== null &&
@@ -2199,10 +2359,30 @@ function rexLayoutSession(init: {
 					Math.abs(railShare - settlingRailShare) > RATIO_EPSILON
 				) {
 					settlingRailShare = null;
+					railDragged = true;
 				}
 
 				if (railShare !== null && settlingRailShare === null) {
+					railDragged ||=
+						heldRailShare !== null &&
+						Math.abs(railShare - heldRailShare) > RAIL_DRAG_EPSILON;
 					heldRailShare = railShare;
+				}
+
+				const wantedWidths = JSON.stringify([
+					inputs.paneWidths,
+					inputs.spaceCompanionWidth,
+				]);
+				if (railDragged) {
+					draggedBeside ??= {cols: colsBefore, wanted: wantedWidths};
+					lastAppliedLayoutKey = null;
+				} else if (
+					draggedBeside !== null &&
+					(draggedBeside.wanted !== wantedWidths ||
+						Math.abs(geometry.cols - draggedBeside.cols) >
+							WINDOW_ROUNDING_COLUMNS)
+				) {
+					draggedBeside = null;
 				}
 
 				const next = planRexLayout(
@@ -2234,6 +2414,7 @@ function rexLayoutSession(init: {
 					if (orientationChanged || companionToggled || agentVanished) {
 						rebuilt = true;
 						mutated = true;
+						draggedBeside = null;
 						const keepAgent = shownAgent;
 						let keepCompanion = next.hasCompanion ? shownCompanion : null;
 						const keepSpace = shownSpace;
@@ -2283,7 +2464,8 @@ function rexLayoutSession(init: {
 							compSlot,
 							compReversed,
 						});
-						const alreadyApplied = layoutKey === lastAppliedLayoutKey;
+						const alreadyApplied =
+							draggedBeside !== null || layoutKey === lastAppliedLayoutKey;
 						if (
 							settlingRailShare !== null &&
 							agentSlot !== null &&
@@ -2354,9 +2536,8 @@ function rexLayoutSession(init: {
 							) {
 								mutated = true;
 								const wanted = lastWantedSplits;
-								const shape = shownSplitShape;
 								const replaced = await withMutation(async () =>
-									replaceSplits(ops, wanted, shape),
+									replaceSplits({wanted, shape: splitShape(wanted), ops}),
 								);
 								if (!replaced.ok) return outcomeOf(replaced.failure);
 							} else {
@@ -2387,7 +2568,7 @@ function rexLayoutSession(init: {
 							}
 						}
 
-						lastAppliedLayoutKey = layoutKey;
+						if (draggedBeside === null) lastAppliedLayoutKey = layoutKey;
 					}
 				}
 

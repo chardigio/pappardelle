@@ -17,10 +17,14 @@ export function syncTerminalDimensions(
 	stdout.emit('resize');
 }
 
+function sameSize(a: PaneDimensions, b: PaneDimensions): boolean {
+	return a.cols === b.cols && a.rows === b.rows;
+}
+
 /** Layout mutations finish before another attachment can use the pane IDs. */
 export class PaneLayoutTask {
 	private stateGeneration = 0;
-	private readResizeDimensions?: () => PaneDimensions;
+	private resized = false;
 	private zoomed = false;
 	private revision = 0;
 	private pending = false;
@@ -31,6 +35,8 @@ export class PaneLayoutTask {
 		private readonly deps: {
 			queue: Pick<LatestTask, 'exclusive'>;
 			apply: (zoomed: boolean) => Promise<PaneDimensions>;
+			/** The size the terminal last reported to this process. */
+			terminalSize: () => PaneDimensions;
 			onReady: (
 				zoomed: boolean,
 				dimensions: PaneDimensions,
@@ -40,14 +46,10 @@ export class PaneLayoutTask {
 		},
 	) {}
 
-	async request(
-		zoomed: boolean,
-		revision = 0,
-		readResizeDimensions?: () => PaneDimensions,
-	): Promise<void> {
+	async request(zoomed: boolean, revision = 0, resized = false): Promise<void> {
 		if (this.stopped) return;
-		if (!readResizeDimensions) this.stateGeneration++;
-		this.readResizeDimensions = readResizeDimensions;
+		if (!resized) this.stateGeneration++;
+		this.resized = resized;
 		this.zoomed = zoomed;
 		this.revision = revision;
 		this.pending = true;
@@ -67,18 +69,18 @@ export class PaneLayoutTask {
 							revision,
 						});
 						try {
-							const dimensions = await this.deps.apply(zoomed);
-							const observed = this.pending
-								? this.readResizeDimensions?.()
-								: undefined;
+							const before = this.deps.terminalSize();
+							const applied = await this.deps.apply(zoomed);
+							const now = this.deps.terminalSize();
+							// A size that arrived during the layout is newer than the one the
+							// layout read, which would draw the rail at its old width.
+							const dimensions = sameSize(now, before) ? applied : now;
 							if (
 								!this.stopped &&
 								stateGeneration === this.stateGeneration &&
 								zoomed === this.zoomed &&
 								revision === this.revision &&
-								(!this.pending ||
-									(observed?.cols === dimensions.cols &&
-										observed.rows === dimensions.rows))
+								(!this.pending || (this.resized && sameSize(now, applied)))
 							)
 								this.deps.onReady(zoomed, dimensions, revision);
 							done?.(this.stopped ? 'cancelled' : 'ok');
