@@ -361,7 +361,10 @@ export class ResumeRecords {
 
 	checkOwners(): void {
 		if (this.records.size === 0) return;
-		const processes = this.options.inspector.processes();
+		// The first check of stored records needs their parents too.
+		const processes = this.options.inspector.processes(
+			this.storedChecked ? [...this.records.keys()] : undefined,
+		);
 		if (!processes) return;
 		if (!this.storedChecked) this.checkStored(processes);
 		for (const record of this.records.values()) {

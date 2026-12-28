@@ -26,8 +26,12 @@ export type ProcessInfo = {
 };
 
 export interface ProcessInspector {
-	/** Every process, or undefined when they could not be listed. */
-	processes(): Map<number, ProcessInfo> | undefined;
+	/**
+	 * Every process, or only those of `pids` that still run. Undefined when they
+	 * could not be listed. A caller on a timer names what it needs: a full
+	 * listing costs over ten times as much, and each pane has such a caller.
+	 */
+	processes(pids?: readonly number[]): Map<number, ProcessInfo> | undefined;
 	/** A process's working directory, or undefined when the OS won't say. */
 	cwd(pid: number): Promise<string | undefined>;
 	/** The id of a process's session, or undefined once it has exited. */
@@ -111,13 +115,26 @@ async function listProcesses(): Promise<Map<number, ProcessInfo> | undefined> {
 	return undefined;
 }
 
+function noneListed(result: ProcessOutcome): boolean {
+	return (
+		result.kind === 'exited' &&
+		result.code === 1 &&
+		result.stdout.trim() === '' &&
+		result.stderr.trim() === ''
+	);
+}
+
 export const systemProcesses: ProcessInspector = {
-	processes() {
+	processes(pids) {
+		if (pids?.length === 0) return new Map();
+		const args = pids
+			? ['-o', PS_COLUMNS, '-p', pids.join(',')]
+			: PS_EVERY_PROCESS;
 		for (let attempt = 1; attempt <= PS_ATTEMPTS; attempt++) {
-			const listing = listingAfter(
-				runProcessSync('ps', PS_EVERY_PROCESS, {env: psEnv()}),
-				attempt,
-			);
+			const result = runProcessSync('ps', args, {env: psEnv()});
+			// ps exits 1 with nothing to say when none of the pids runs.
+			if (pids && noneListed(result)) return new Map();
+			const listing = listingAfter(result, attempt);
 			if (listing) return listing;
 		}
 		return undefined;
@@ -412,8 +429,41 @@ export function parseChildForeground(
 	return front ? path.basename(front.comm) : undefined;
 }
 
-/** The listing parseChildForeground reads, or undefined when ps failed. */
-export async function foregroundListing(): Promise<string | undefined> {
+/**
+ * Runs `run` for the first caller, and once more for all who call while it
+ * runs. They can't share the run in progress, since what it read may predate
+ * their call.
+ */
+export function shareNextRun<T>(run: () => Promise<T>): () => Promise<T> {
+	let current: Promise<unknown> | undefined;
+	let next: Promise<T> | undefined;
+	const start = async (): Promise<T> => {
+		const started = run();
+		const settled = started
+			.catch(() => {})
+			.then(() => {
+				if (current === settled) current = undefined;
+			});
+		current = settled;
+		return started;
+	};
+	return async () => {
+		if (!current) return start();
+		next ??= current.then(async () => {
+			next = undefined;
+			return start();
+		});
+		return next;
+	};
+}
+
+/**
+ * The listing parseChildForeground reads, or undefined when ps failed. The
+ * watch and the rail ask once for each space, many at a time.
+ */
+export const foregroundListing = shareNextRun(listForeground);
+
+async function listForeground(): Promise<string | undefined> {
 	const result = await runProcess(
 		'ps',
 		['-A', '-o', 'pid=,ppid=,tpgid=,comm='],

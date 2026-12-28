@@ -19,9 +19,16 @@ function fakeTree(
 	const cwds = new Map<number, string>();
 	// Directories are not read until this resolves.
 	let lookups: Promise<void> = Promise.resolve();
+	const asked: Array<readonly number[] | undefined> = [];
 	let isListable = true;
 	const inspector: ProcessInspector = {
-		processes: () => (isListable ? new Map(tree) : undefined),
+		processes(pids) {
+			asked.push(pids);
+			if (!isListable) return undefined;
+			return new Map(
+				[...tree].filter(([pid]) => pids === undefined || pids.includes(pid)),
+			);
+		},
 		async cwd(pid) {
 			await lookups;
 			return cwds.get(pid);
@@ -31,6 +38,7 @@ function fakeTree(
 	return {
 		tree,
 		cwds,
+		asked,
 		inspector,
 		setListable(listable: boolean) {
 			isListable = listable;
@@ -63,7 +71,7 @@ function manualTimers() {
 }
 
 function setup(initial?: ResumeState, isListable = true) {
-	const {tree, cwds, inspector, holdLookups, setListable} = fakeTree([
+	const {tree, cwds, asked, inspector, holdLookups, setListable} = fakeTree([
 		[PANE, 1],
 		[200, PANE],
 		[300, 200],
@@ -79,7 +87,7 @@ function setup(initial?: ResumeState, isListable = true) {
 		save: state => saves.push(structuredClone(state)),
 		initial,
 	});
-	return {tree, cwds, timers, saves, records, holdLookups, setListable};
+	return {asked, tree, cwds, timers, saves, records, holdLookups, setListable};
 }
 
 /** `records.handle`, once what it started has settled. */
@@ -206,6 +214,15 @@ test('an owner that exits is dropped after the grace window, a reused pid counts
 	expect(saves.at(-1)!.records).toStrictEqual([]);
 });
 
+test('the owner check, which runs on a timer in every pane, asks for the owners only', async () => {
+	const {records, asked} = setup();
+	await handled(records, set(300, 10));
+	await handled(records, set(200, 11));
+	asked.length = 0;
+	records.checkOwners();
+	expect(asked).toStrictEqual([[300, 200]]);
+});
+
 test('a listing that failed says nothing about the owners, so no record is dropped', async () => {
 	const {records, tree, timers, saves, setListable} = setup();
 	await handled(records, set(300, 10));
@@ -229,7 +246,7 @@ test('a monitor that could not list the processes keeps the stored records until
 		argv: [String(pid)],
 		cwdSource: 'report',
 	});
-	const {records, tree, saves, setListable} = setup(
+	const {records, tree, saves, asked, setListable} = setup(
 		{records: [stored(200), stored(400), stored(999)], times: {}},
 		false,
 	);
@@ -239,6 +256,10 @@ test('a monitor that could not list the processes keeps the stored records until
 	setListable(true);
 	records.checkOwners();
 	expect(saves.at(-1)!.records.map(record => record.pid)).toStrictEqual([200]);
+	// Whether an owner is under the pane shows only in the full listing.
+	expect(asked.at(-1)).toBeUndefined();
+	records.checkOwners();
+	expect(asked.at(-1)).toStrictEqual([200]);
 });
 
 test('a report whose owner could not be looked up is not kept, nor is the record it replaces', async () => {
