@@ -11,6 +11,7 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxStdoutOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {unreadOutput} from '../test/helpers/unread-output.ts';
 import {until, untilValue} from '../test/helpers/wait.ts';
+import {isPidAlive} from './file-lock.ts';
 import {internalEntryCommand} from './runtime.ts';
 
 const cleanup = fileTeardown();
@@ -101,6 +102,7 @@ tmuxTest(
 		const {text} = await runProxied('respawned', true, 'sleep 60');
 		const command = /\u001B_G[^;\u001B]*;([^\u001B]*)\u001B\\/.exec(text);
 		const frames = path.dirname(Buffer.from(command![1]!, 'base64').toString());
+		const proxyPid = Number(/-(\d+)-/.exec(path.basename(frames))![1]);
 		const pane = tmux(
 			'display-message',
 			'-p',
@@ -119,10 +121,13 @@ tmuxTest(
 			what: 'the program to be hung up',
 			...PROXY_WAIT,
 		});
-		await until(() => !existsSync(frames), {
-			what: 'the frame files to be removed',
+		// The proxy's last act is to remove them. Any later, another process's
+		// sweep of dead proxies' files could have.
+		await until(() => !isPidAlive(proxyPid), {
+			what: 'the proxy to exit',
 			...PROXY_WAIT,
 		});
+		expect(existsSync(frames)).toBe(false);
 	},
 	PROXY_TEST_TIMEOUT_MS,
 );
