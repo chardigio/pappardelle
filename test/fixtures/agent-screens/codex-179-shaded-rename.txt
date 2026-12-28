@@ -1,0 +1,46 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.179.0)
+[0m     [2m/home/me/projects/demo-workspace-for-scree/after/demo
+
+[0m  [1m[38;2;243;139;168mTip:[0m Use [38;2;166;227;161mcodex --worktree[39m to start a thread in a worktree directly from
+  the shell.
+
+
+[1;2m[38;2;255;255;255m[48;2;40;40;40m› [0m[38;2;255;255;255m[48;2;40;40;40mReply with just: ok
+
+
+[2m[39m[49m• [0mok
+
+[2m  Worked for 1s • 22:06
+[0m 
+[48;2;30;30;30m                                                                         
+  [1mRename thread[0m[48;2;30;30;30m                                                          
+  [38;2;99;168;248mGenerating a title suggestion…[39m                                         
+                                                                         
+[38;2;99;168;248m›[39m Reply with just ok                                                     
+                                                                         
+[49m  [1m[38;2;255;255;255menter[0;2m submit · [0;1m[38;2;255;255;255mesc[0;2m back
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

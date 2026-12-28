@@ -300,6 +300,42 @@ test('a Codex space idle after an interrupted turn is typed into, since Codex ho
 	});
 });
 
+test('a message to a Codex showing a new conversation is typed into it, not queued for the one before', async () => {
+	const screenOf = (name: string) =>
+		parseAgentScreen(agentScreenFixture(name), new Date(), {
+			styled: true,
+		}).lines.join('\n');
+	for (const name of [
+		'codex-179-cleared',
+		'codex-179-cleared-command-center',
+	]) {
+		const cleared = runner();
+		const {outcome, typed} = await message({
+			command: 'codex',
+			session: OWNED,
+			run: cleared.run,
+			state: 'idle',
+			screen: screenOf(name),
+		});
+		expect(outcome, name).toMatchObject({kind: 'sent'});
+		expect(typed).toStrictEqual([BODY]);
+		expect(cleared.calls).toStrictEqual([]);
+	}
+
+	const prompted = runner(ok());
+	const after = await message({
+		command: 'codex',
+		session: OWNED,
+		run: prompted.run,
+		state: 'idle',
+		screen: screenOf('codex-179-first-turn'),
+	});
+	expect(after.outcome).toStrictEqual({
+		kind: 'delivered',
+		channel: 'codex-queue',
+	});
+});
+
 test('a codex queue to a thread Codex no longer has is typed instead, since nothing was queued', async () => {
 	const {run} = runner({
 		kind: 'exited',

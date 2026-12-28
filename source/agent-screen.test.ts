@@ -294,6 +294,19 @@ test("Codex's input box is found beside its Command Center, unless that has the 
 	expect(screen('codex-179-sidebar-list').composer).toBeNull();
 });
 
+// Codex shades its box instead of ruling it where the terminal reports its colours.
+test("Codex's shaded input box is found, unless a dialog or panel has the keyboard", () => {
+	expect(screen('codex-179-cleared').composer).toBe('');
+	// GPT-6.3-Astra's empty box has specks over it, one of them after the `›`.
+	expect(screen('codex-179-shaded-specks').composer).toBe('');
+	expect(screen('codex-179-shaded-draft').composer).toBe('first\nthird');
+	expect(screen('codex-179-shaded-panel-draft').composer).toBe(
+		'beside a panel',
+	);
+	for (const name of ['rename', 'hooks', 'side', 'history-search'])
+		expect(screen(`codex-179-shaded-${name}`).composer, name).toBeNull();
+});
+
 // pappardelle-r10m.1: a send to a thread at /rename became the thread's name.
 test('a Codex dialog or panel that has the keyboard is not its input box', () => {
 	for (const name of [

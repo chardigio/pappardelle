@@ -33,15 +33,38 @@ import type {ChannelResult, NativeChannel} from './space-message.ts';
 const CODEX_INTERRUPTED = '■ Conversation interrupted';
 const CODEX_OUTPUT = '• ';
 
-function codexInterrupted(report: AgentStateReport): boolean {
-	if (report.state !== 'idle' && report.state !== 'draft') return false;
-	const lines = stripVTControlCharacters(report.screen).split('\n');
+/** The lines on an agent's screen while its input box is on it, no turn running. */
+function restingScreen(report: AgentStateReport): string[] | null {
+	return report.state === 'idle' || report.state === 'draft'
+		? stripVTControlCharacters(report.screen).split('\n')
+		: null;
+}
+
+function codexInterrupted(lines: readonly string[]): boolean {
 	const interrupted = lines.findLastIndex(line =>
 		line.startsWith(CODEX_INTERRUPTED),
 	);
 	return (
 		interrupted !== -1 &&
 		interrupted > lines.findLastIndex(line => line.startsWith(CODEX_OUTPUT))
+	);
+}
+
+// Each may stand past the Command Center, whose edge is a `│` and a space.
+const CODEX_HEADER = /^(?:[^│]*│ )?\s*>_ OpenAI Codex \(/;
+const CODEX_PROMPT = /^(?:[^│]*│ )?›(?:[ \u2801-\u28FF]|$)/;
+
+/**
+ * Whether Codex shows a conversation with no prompt in it yet, as after /new or
+ * /clear. Its hook hears of that one only at its first prompt, so the recorded
+ * thread is the one before it.
+ */
+function codexUnprompted(lines: readonly string[]): boolean {
+	const header = lines.findLastIndex(line => CODEX_HEADER.test(line));
+	// The input box has the same `›` as the prompts above it.
+	return (
+		header !== -1 &&
+		lines.slice(header).filter(line => CODEX_PROMPT.test(line)).length < 2
 	);
 }
 
@@ -62,10 +85,18 @@ export function codexQueueChannel(
 	return {
 		name: 'codex-queue',
 		async deliver(body, report) {
-			if (codexInterrupted(report)) {
+			const resting = restingScreen(report);
+			if (resting && codexInterrupted(resting)) {
 				return {
 					kind: 'unavailable',
 					reason: 'codex holds its queue after an interrupted turn',
+				};
+			}
+
+			if (resting && codexUnprompted(resting)) {
+				return {
+					kind: 'unavailable',
+					reason: 'codex shows a new conversation',
 				};
 			}
 

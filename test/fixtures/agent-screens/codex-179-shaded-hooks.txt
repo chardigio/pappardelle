@@ -1,0 +1,46 @@
+
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.179.0)
+[0m     [2m/home/me/projects/demo-workspace-for-scree/after/demo
+
+[0m  [1m[38;2;243;139;168mTip:[0m Use [38;2;166;227;161mcodex --worktree[39m to start a thread in a worktree directly from
+  the shell.
+
+
+[1;2m[38;2;255;255;255m[48;2;40;40;40m› [0m[38;2;255;255;255m[48;2;40;40;40mReply with just: ok
+
+
+[2m[39m[49m• [0mok
+
+[2m  Worked for 1s • 22:06
+[0m 
+[48;2;30;30;30m                                                                         
+  [1mHooks[0m[48;2;30;30;30m                                                                  
+  [2mLifecycle hooks from config and enabled plugins.[0m[48;2;30;30;30m                       
+                                                                         
+  [2mEvent               Active/Installed[0m[48;2;30;30;30m                                   
+                                                                         
+[1m[38;2;0;0;46m[48;2;99;168;248m› PreToolUse          0/0                                                
+[0m[48;2;30;30;30m  PermissionRequest   0/0                                                
+  PostToolUse         0/0                                                
+  PreCompact          0/0                                                
+  PostCompact         0/0                                                
+  SessionStart        1/1                                                
+  SessionEnd          0/0                                                
+  UserPromptSubmit    1/1                                                
+[38;2;99;168;248m↓[39m                                                                        
+                                                                         
+[49m  [1m[38;2;255;255;255menter[0;2m details · [0;1m[38;2;255;255;255mesc[0;2m close                                              
+
+
+
+
+
+
+
+
+
+
+
+
+
+

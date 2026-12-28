@@ -2,6 +2,7 @@
 """Tests for agent_session.py: recording a space's agent session id."""
 
 import importlib.util
+import json
 import os
 import shutil
 import sqlite3
@@ -536,26 +537,137 @@ def test_the_codex_daemon_records_into_the_space_holding_its_cwd():
     assert entries("STA-1") == {}
 
 
-def test_the_codex_daemon_keeps_the_first_id_while_the_pane_agent_lives():
-    # codex run by hand in the companion pane shares the daemon and the cwd.
-    launch()
+# codex run by hand in a space's companion pane.
+COMPANION_CODEX = {
+    71: (49, "-zsh"),
+    72: (71, "/opt/homebrew/bin/codex"),
+}
 
-    def run(session_id: str, pane, started):
-        return record(
-            payload(session_id, cwd="/Users/me/.worktrees/repo/STA-1"),
-            False,
-            {},
-            lambda: {**CODEX_DAEMON, **pane},
-            pane_of("STA-1"),
-            started=started,
-        )
 
-    assert run("pane-convo", AGENT_PANE, lambda _pid: STARTED)
-    assert not run("companion-convo", AGENT_PANE, lambda _pid: STARTED)
-    assert recorded() == {"codex": "pane-convo"}
+def daemon_hook(session_id: str, table, cwds=None, event: str = "UserPromptSubmit", **kwargs) -> bool:
+    """A hook the daemon runs for a conversation in STA-1's worktree. `cwds`
+    are the directories that can be read, by pid."""
+    return record(
+        {**payload(session_id, event, cwd="/w/STA-1"), **kwargs.pop("fields", {})},
+        False,
+        {},
+        lambda: {**CODEX_DAEMON, **table},
+        pane_of("STA-1"),
+        process_cwd=(cwds or {}).get,
+        **kwargs,
+    )
 
-    assert run("restarted-convo", AGENT_PANE_RESTARTED, lambda pid: None if pid == 52 else STARTED)
-    assert entries() == {"codex": {"session_id": "restarted-convo", "pid": 54, "started": STARTED}}
+
+@pytest.fixture
+def spaces(state_db: Path) -> None:
+    """STA-1 and STA-2, open, with STA-1's codex on its first conversation."""
+    for key in ("STA-1", "STA-2"):
+        record_space(state_db, "repo", key, f"/w/{key}", agent_session_name(key))
+        launch(key)
+    assert daemon_hook("first", AGENT_PANE)
+
+
+@pytest.mark.usefixtures("spaces")
+def test_the_codex_daemon_records_a_new_conversation_in_the_pane():
+    # STA-2's codex runs too, on the same daemon.
+    others = {82: (49, "/opt/homebrew/bin/codex --yolo")}
+    assert daemon_hook("after-clear", {**AGENT_PANE, **others}, {82: "/w/STA-2"})
+    assert entries() == {"codex": {"session_id": "after-clear", "pid": 52, "started": STARTED}}
+
+
+@pytest.mark.usefixtures("spaces")
+@pytest.mark.parametrize(
+    "cwds",
+    [
+        {72: "/w/STA-1/sub"},
+        # codex can hide its own directory; the shell it was typed into shows it.
+        {71: "/w/STA-1"},
+    ],
+)
+def test_the_codex_daemon_keeps_the_id_while_another_codex_runs_in_the_space(cwds):
+    # Either of the two could have sent the hook.
+    assert not daemon_hook("companion-convo", {**AGENT_PANE, **COMPANION_CODEX}, cwds)
+    assert recorded() == {"codex": "first"}
+
+
+@pytest.mark.usefixtures("spaces")
+def test_a_relaunched_codex_takes_over_beside_another_codex_in_the_space():
+    assert daemon_hook(
+        "restarted",
+        {**AGENT_PANE_RESTARTED, **COMPANION_CODEX},
+        {72: "/w/STA-1"},
+        started=lambda pid: None if pid == 52 else STARTED,
+    )
+    assert entries() == {"codex": {"session_id": "restarted", "pid": 54, "started": STARTED}}
+
+
+@pytest.mark.usefixtures("spaces")
+def test_the_codex_daemons_own_processes_are_not_another_codex():
+    daemon = {
+        90: (1, "/Users/me/.codex/bin/codex app-server daemon pid-update-loop"),
+        91: (90, "/Users/me/.codex/bin/codex app-server --listen unix:// --managed-daemon"),
+    }
+    assert daemon_hook("after-new", {**AGENT_PANE, **daemon}, {90: "/w/STA-1", 91: "/w/STA-1"})
+    assert recorded() == {"codex": "after-new"}
+
+
+@pytest.mark.usefixtures("spaces")
+@pytest.mark.parametrize(
+    ("args", "replaced"),
+    [
+        ('codex -c mcp_servers.pappardelle.env_vars=["PAPPARDELLE_SPACE"]', True),
+        ('codex --remote unix:///s -c mcp_servers.pappardelle.env_vars=["PAPPARDELLE_SPACE"]', False),
+    ],
+)
+def test_a_codex_partner_beside_the_pane_counts_only_on_the_daemon(args: str, replaced: bool):
+    partner = {75: (49, args)}
+    assert daemon_hook("after-clear", {**AGENT_PANE, **partner}, {75: "/w/STA-1"}) is replaced
+
+
+def test_a_process_whose_directory_lsof_cannot_give_has_none(monkeypatch: pytest.MonkeyPatch):
+    def lsof(args, timeout, **_kwargs):
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(agent_session.sys, "platform", "darwin")
+    monkeypatch.setattr(agent_session.subprocess, "run", lsof)
+    assert agent_session.process_cwd(os.getpid()) is None
+
+
+def codex_transcript(tmp_path: Path, **meta) -> str:
+    """A codex transcript, as far as its first line, which describes the conversation."""
+    transcript = tmp_path / "rollout.jsonl"
+    transcript.write_text(json.dumps({"type": "session_meta", "payload": meta}) + "\n{}\n")
+    return str(transcript)
+
+
+@pytest.mark.usefixtures("spaces")
+def test_a_codex_side_chat_does_not_replace_the_conversation_beside_it(tmp_path: Path):
+    side = codex_transcript(tmp_path, thread_source="tui_side_chat")
+    assert not daemon_hook("side", AGENT_PANE, fields={"transcript_path": side})
+    # In-process, the pane's own codex fires the hook.
+    record(payload("main", cwd="/w/STA-2"), False, env_for("STA-2"), lambda: TOP_LEVEL_CODEX)
+    assert not record(
+        {**payload("side"), "transcript_path": side}, False, env_for("STA-2"), lambda: TOP_LEVEL_CODEX
+    )
+    assert (recorded(), recorded("STA-2")) == ({"codex": "first"}, {"codex": "main"})
+
+
+@pytest.mark.usefixtures("spaces")
+@pytest.mark.parametrize("meta", [{"thread_source": "user"}, {}])
+def test_a_codex_conversation_with_a_transcript_is_recorded(tmp_path: Path, meta):
+    transcript = codex_transcript(tmp_path, **meta)
+    assert daemon_hook("forked", AGENT_PANE, fields={"transcript_path": transcript})
+    assert recorded() == {"codex": "forked"}
+
+
+def test_a_process_shows_the_directory_it_runs_in(tmp_path: Path):
+    with subprocess.Popen(["sleep", "30"], cwd=tmp_path) as process:
+        try:
+            cwd = agent_session.process_cwd(process.pid)
+            assert cwd is not None and os.path.samefile(cwd, tmp_path)
+        finally:
+            process.kill()
+    assert agent_session.process_cwd(process.pid) is None
 
 
 def test_the_codex_daemon_records_nothing_while_the_pane_runs_no_agent():
