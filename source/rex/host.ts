@@ -90,6 +90,7 @@ import {
 	measureWindowGeometryFromBlocks,
 	planRatios,
 	planRexLayout,
+	rangesOverlap,
 	tiledLayer,
 	type RexLayoutNode,
 	type RexRect,
@@ -100,6 +101,7 @@ import {
 	type RexViewLayer,
 	type RexViewWindow,
 	type WantedCompanionSplit,
+	type WindowWidthRange,
 } from './layout-tree.ts';
 import {rexPopupHost, type RexLayerEventSubscriber} from './popup.ts';
 import {railBlock, rexWindowTitle} from './rail-block.ts';
@@ -120,11 +122,6 @@ const SINGLE_PANE_APP = 'rexling';
 const RATIO_EPSILON = 0.015;
 /** Rex reports back the ratio it was given, so any more than this is a drag. */
 const RAIL_DRAG_EPSILON = 0.001;
-/**
- * How many columns the measured window may differ by with no real resize: Rex
- * rounds each pane to whole cells, so moving a border changes their sum.
- */
-const WINDOW_ROUNDING_COLUMNS = 4;
 const DEDICATED_SESSION_PREFIX = 'pappardelle-';
 const FLOATING_SPACE_BOUNDS: RexRect = [0.2, 0.11, 0.6, 0.78];
 const FLOATING_HIDE_HINT = ' · ⇧⌥S to hide';
@@ -963,7 +960,12 @@ function rexLayoutSession(init: {
 	 * planned columns would resize both again after the drag, so that waits
 	 * until the window's or the wanted widths change from these.
 	 */
-	let draggedBeside: {cols: number; rows: number; wanted: string} | null = null;
+	let draggedBeside: {
+		/** Null until the panes' sizes settle. */
+		width: WindowWidthRange | null;
+		rows: number;
+		wanted: string;
+	} | null = null;
 
 	const messages = new Map<'agent' | 'companion', string>();
 	let messageSeq = 0;
@@ -1209,6 +1211,7 @@ function rexLayoutSession(init: {
 		geometry: Geometry;
 		railSize: MeasuredBlockSize | null;
 		hasMeasuredLeaf: boolean;
+		widthRange: WindowWidthRange | null;
 	}> => {
 		const leafIds = new Set(layoutLeaves(layout).map(leaf => leaf.blockId));
 		leafIds.add(railBlockId);
@@ -1237,9 +1240,8 @@ function rexLayoutSession(init: {
 			geometryMeasured ? geometry : undefined,
 		);
 		return {
-			geometry: measured.geometry,
+			...measured,
 			railSize: sizes.get(railBlockId) ?? null,
-			hasMeasuredLeaf: measured.hasMeasuredLeaf,
 		};
 	};
 
@@ -2415,10 +2417,12 @@ function rexLayoutSession(init: {
 
 				const layout = tiledLayer(window)?.layout;
 				const measuredWindow = await measureWindowGeometry(layout);
-				const before = geometryMeasured ? geometry : measuredWindow.geometry;
+				const rowsBefore = (
+					geometryMeasured ? geometry : measuredWindow.geometry
+				).rows;
 				geometry = measuredWindow.geometry;
 				if (measuredWindow.hasMeasuredLeaf) geometryMeasured = true;
-				const {railSize} = measuredWindow;
+				const {railSize, widthRange} = measuredWindow;
 				const isZoomed = zoomed || Boolean(window.zoomed_block_id);
 				const railShare = isZoomed
 					? null
@@ -2449,18 +2453,21 @@ function rexLayoutSession(init: {
 				const wanted = wantedWidths(inputs);
 				if (railDragged) {
 					draggedBeside = {
-						cols: draggedBeside?.cols ?? before.cols,
-						rows: draggedBeside?.rows ?? before.rows,
+						width: draggedBeside?.width ?? widthRange,
+						rows: draggedBeside?.rows ?? rowsBefore,
 						wanted,
 					};
 					lastAppliedLayoutKey = null;
 				} else if (
 					draggedBeside !== null &&
 					(draggedBeside.wanted !== wanted ||
-						Math.abs(geometry.cols - draggedBeside.cols) >
-							WINDOW_ROUNDING_COLUMNS)
+						(draggedBeside.width !== null &&
+							widthRange !== null &&
+							!rangesOverlap(draggedBeside.width, widthRange)))
 				) {
 					draggedBeside = null;
+				} else if (draggedBeside !== null) {
+					draggedBeside.width ??= widthRange;
 				}
 
 				const next = planRexLayout(

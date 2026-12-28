@@ -1643,6 +1643,79 @@ test('a rail drag after a companion drag leaves both borders where they were dro
 	expect(writes()).toEqual([]);
 });
 
+test('pane sizes the app gives before or after the shares they belong to are not a window resize', async () => {
+	// Sizes and shares as recorded in the Rex app, whose padding takes about 4
+	// columns of each pane. It sends sizes while a border moves and the share
+	// only at the drop, then gives the rail its old width again for a moment.
+	const fake = fakeRex({windowCols: 172, windowRows: 50});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const early = new Map<string, number>();
+	const backend = await rexBackendOn(
+		{
+			...fake.client,
+			async call<T = Record<string, unknown>>(
+				method: string,
+				args?: Record<string, unknown>,
+				options?: {sessionId?: string; timeoutMs?: number},
+			) {
+				const result = await fake.client.call<T>(method, args, options);
+				if (method !== 'com.superlogical.terminal.size' || !result.ok)
+					return result;
+				const size = result.value as {columns: number};
+				const columns =
+					early.get(String(args?.['block_id'])) ?? size.columns - 4;
+				const given: {columns: number} = {...size, columns};
+				return {...result, value: given as T};
+			},
+		},
+		{REX_SESSION: sessionId, REX_BLOCK: railBlockId},
+	);
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+	const stored = layoutInputs(null, 1, 78);
+	const {blocks} = fake.sessions.get(sessionId)!;
+	const [agentId, companionId] = ['agent · REX-1', 'companion'].map(
+		label =>
+			[...blocks.values()].find(block => block.label === label)!.block_id,
+	) as [string, string];
+	const columnsOf = (id: string) => blocks.get(id)!.cols - 4;
+	await session.reconcile(false, stored);
+	await session.reconcile(false, stored);
+
+	const writes = layoutCallsSince(fake);
+	const railBefore = columnsOf(railBlockId);
+	fake.dragBorder(sessionId, 'horizontal', railBlockId, agentId, 0.27);
+	await fake.client.call('session.view', undefined, {sessionId});
+	early.set(railBlockId, railBefore);
+	await session.reconcile(false, stored);
+	await session.reconcile(false, stored);
+	early.clear();
+	await session.reconcile(false, stored);
+
+	early.set(railBlockId, columnsOf(railBlockId) - 17);
+	early.set(agentId, columnsOf(agentId) + 6);
+	early.set(companionId, columnsOf(companionId) + 11);
+	await session.reconcile(false, stored);
+	early.clear();
+	expect(writes()).toEqual([]);
+
+	// One more pane side by side takes 4 more columns of padding.
+	await backend.runtime.companionPanes.run(space, 'logs', {
+		command: 'cat',
+		split: 'right',
+		origin: 'request',
+	});
+	await session.syncSplits(
+		space,
+		await backend.runtime.companionPanes.list(space),
+	);
+	const settledWrites = layoutCallsSince(fake);
+	await session.reconcile(false, stored);
+	expect(settledWrites()).toEqual([]);
+});
+
 test('beside a dragged rail, a taller window still lays the companion splits out', async () => {
 	const {fake, sessionId, agentId, railBlockId, session, backend} =
 		await draggedRailSession(0.2);
