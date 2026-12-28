@@ -2214,6 +2214,8 @@ const CODEX_SIDEBAR_HINT = /^\s*\S.* focus Command Center\s+│/;
 // The rules over and under Codex's box, as wide as the box: up to the pane's
 // edge, or to a side panel's.
 const CODEX_RULE = /^─{8,}(?=│|\s*$)/;
+// The padding over the box where Codex shades it instead, beside a side panel.
+const CODEX_PADDING = /^ {8,}(?=│)/;
 // Codex's history search (ctrl+r) reads the keys on a line under the box.
 const CODEX_HISTORY_SEARCH = /^\s*reverse-i-search:/;
 // The keys a Codex dialog takes end with the one that leaves it. A narrow pane
@@ -2273,28 +2275,37 @@ function codexBox(lines: string[], raw: string[]): CodexBox | null {
 		(row, index) => index > echoed && /^›(?: |$)/.test(row),
 	);
 	if (at === -1) return null;
-	const {dim, inverse, colored} = styleAt(
-		raw,
-		at,
-		codexBoxStart(lines[at]!, divider),
-	);
+	const styleOf = (row: number) =>
+		styleAt(raw, row, codexBoxStart(lines[row] ?? '', divider));
+	const searchesHistory = (end: number) =>
+		rows.slice(end).some(row => CODEX_HISTORY_SEARCH.test(row));
+	const {bold, dim, inverse, fg, bg} = styleOf(at);
 	if (dim) return null;
 	const above = rows[at - 1] ?? '';
 	const rule = CODEX_RULE.exec(above)?.[0];
 	if (!rule) {
-		// Codex 0.170 and earlier draw no rules, and a blank line under the box.
-		if (inverse || colored) return null;
+		// Codex shades the box where the terminal reports its colours, and 0.170 and
+		// earlier draw no rules at all. The box's `›` has the colour of its text,
+		// which the padding over it is set in too; a dialog's has an accent colour.
+		// A shaded box is bold only while it has the keyboard.
+		if (inverse || fg !== styleOf(at - 1).fg) return null;
+		if (fg !== null && !bold) return null;
 		if (CODEX_DIALOG_HINT.test(rows.join('\n').trimEnd())) return null;
-		const blank = rows.findIndex((row, index) => index > at && !row.trim());
-		const end = blank === -1 ? rows.length : blank;
-		return {at, end, divider, width: null};
+		const under = rows.findIndex(
+			(row, index) =>
+				index > at && (fg === null ? !row.trim() : styleOf(index).bg !== bg),
+		);
+		const end = under === -1 ? rows.length : under;
+		if (searchesHistory(end)) return null;
+		const width = CODEX_PADDING.exec(above)?.[0].length ?? null;
+		return {at, end, divider, width};
 	}
 
 	const bottom = rows.findIndex(
 		(row, index) => index > at && CODEX_RULE.test(row),
 	);
 	const end = bottom === -1 ? rows.length : bottom;
-	if (rows.slice(end).some(row => CODEX_HISTORY_SEARCH.test(row))) return null;
+	if (searchesHistory(end)) return null;
 	const width = above.startsWith('│', rule.length) ? rule.length : null;
 	return {at, end, divider, width};
 }
@@ -2392,18 +2403,23 @@ function isGreyRgb(r: number, g: number, b: number): boolean {
 }
 
 type SgrState = {
+	bold: boolean;
 	dim: boolean;
 	greyFg: boolean;
 	inverse: boolean;
-	/** The text has a colour of its own, not the terminal's default. */
-	colored: boolean;
+	/** The SGR parameters of the text's own colour, null for the terminal's default. */
+	fg: string | null;
+	/** Those of the colour behind the text. */
+	bg: string | null;
 };
 
 const PLAIN: SgrState = {
+	bold: false,
 	dim: false,
 	greyFg: false,
 	inverse: false,
-	colored: false,
+	fg: null,
+	bg: null,
 };
 
 /**
@@ -2412,14 +2428,19 @@ const PLAIN: SgrState = {
  * as well as separate SGR sequences emitted by `tmux capture-pane -e`.
  */
 function applySgr(state: SgrState, rawParams: string): SgrState {
-	let {dim, greyFg, inverse, colored} = state;
+	let {bold, dim, greyFg, inverse, fg, bg} = state;
 	const params =
 		rawParams === '' ? [0] : rawParams.split(';').map(p => Number(p || '0'));
 	for (let i = 0; i < params.length; i++) {
 		const code = params[i]!;
 		switch (code) {
 			case 0: {
-				({dim, greyFg, inverse, colored} = PLAIN);
+				({bold, dim, greyFg, inverse, fg, bg} = PLAIN);
+				break;
+			}
+
+			case 1: {
+				bold = true;
 				break;
 			}
 
@@ -2434,6 +2455,7 @@ function applySgr(state: SgrState, rawParams: string): SgrState {
 			}
 
 			case 22: {
+				bold = false;
 				dim = false;
 				break;
 			}
@@ -2445,12 +2467,12 @@ function applySgr(state: SgrState, rawParams: string): SgrState {
 
 			case 90: {
 				greyFg = true;
-				colored = true;
+				fg = '90';
 				break;
 			}
 
 			case 38: {
-				colored = true;
+				fg = extendedColor(params, i);
 				if (params[i + 1] === 5 && i + 2 < params.length) {
 					const color = params[i + 2]!;
 					greyFg = color === 8 || (color >= 238 && color <= 251);
@@ -2464,6 +2486,7 @@ function applySgr(state: SgrState, rawParams: string): SgrState {
 			}
 
 			case 48: {
+				bg = extendedColor(params, i);
 				if (params[i + 1] === 5 && i + 2 < params.length) {
 					i += 2;
 				} else if (params[i + 1] === 2 && i + 4 < params.length) {
@@ -2480,7 +2503,15 @@ function applySgr(state: SgrState, rawParams: string): SgrState {
 					(code >= 91 && code <= 97)
 				) {
 					greyFg = false;
-					colored = code !== 39;
+					fg = code === 39 ? null : String(code);
+				}
+
+				if (
+					code === 49 ||
+					(code >= 40 && code <= 47) ||
+					(code >= 100 && code <= 107)
+				) {
+					bg = code === 49 ? null : String(code);
 				}
 
 				break;
@@ -2488,7 +2519,12 @@ function applySgr(state: SgrState, rawParams: string): SgrState {
 		}
 	}
 
-	return {dim, greyFg, inverse, colored};
+	return {bold, dim, greyFg, inverse, fg, bg};
+}
+
+/** The 256-colour (`38;5;N`) or truecolor (`38;2;R;G;B`) parameters at `at`. */
+function extendedColor(params: readonly number[], at: number): string {
+	return params.slice(at, at + (params[at + 1] === 5 ? 3 : 5)).join(';');
 }
 
 /** The style the SGR sequences at the start of a cell set. */

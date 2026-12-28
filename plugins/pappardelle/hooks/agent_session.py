@@ -53,11 +53,16 @@ can share the worktree without being the pane's agent. Every codex
 conversation sends its hooks through the same daemon, and the payload names no
 client, so one run by hand in the companion pane looks just like the pane's
 own. The id is recorded under the pid of the agent running in the agent
-session's first pane instead, and is never replaced while that agent lives:
-its first conversation keeps it until the agent exits. Off tmux the binary's
-runtime names the first process of the space's agent terminal
-(`--internal-runtime agent-pid`), and the agent is found below it the same
-way, past Rex's status filter where one holds the terminal.
+session's first pane instead. A `/new`, `/clear`, `/fork` or `/resume` there
+replaces it at the conversation's first prompt, the first a hook hears of it,
+as long as the pane's codex is the only one running in the space; beside
+another, the recorded id stays. Off tmux the binary's runtime names the first
+process of the space's agent terminal (`--internal-runtime agent-pid`), and the
+agent is found below it the same way, past Rex's status filter where one holds
+the terminal.
+
+A codex `/side` chat has an id of its own and sends hooks like any
+conversation, but it is over once closed, so it is never recorded.
 
 agy fires PreInvocation with each conversation id under the same agy pid, so a
 `/clear` updates the recorded id while that process lives (though if an agy
@@ -71,6 +76,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional
 
@@ -163,6 +169,20 @@ def _is_managed_daemon(args: str) -> bool:
     return "app-server" in words and "--managed-daemon" in words
 
 
+def _may_use_daemon(args: str) -> bool:
+    """Whether a process is a codex whose hooks the daemon may run. Settings for
+    an MCP server keep codex in-process, as a partner agent's do
+    (codexPartnerArgs in source/codex-daemon.ts), unless it is given a server."""
+    words = args.split()
+    if _name(args) != "codex" or words[1:2] == ["app-server"]:
+        return False
+    sets_mcp = any(
+        flag in ("-c", "--config") and setting.startswith("mcp_servers.")
+        for flag, setting in zip(words, words[1:])
+    )
+    return "--remote" in words or not sets_mcp
+
+
 def ancestors(hook_pid: int, table: ProcessTable) -> tuple[Chain, bool]:
     """
     The processes above the hook process, nearest first, and whether the walk
@@ -245,6 +265,41 @@ def process_start(pid: int) -> Optional[str]:
     )
     started = result.stdout.strip()
     return started if result.returncode == 0 and started else None
+
+
+def process_cwd(pid: int) -> Optional[str]:
+    """The directory a process runs in, or None when it has exited or hides it."""
+    if sys.platform == "linux":
+        try:
+            return os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            return None
+    try:
+        result = subprocess.run(
+            ["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return next((line[1:] for line in result.stdout.splitlines() if line.startswith("n")), None)
+
+
+def runs_another_codex(
+    space: Space, agent_pid: int, table: ProcessTable, cwd_of: Callable[[int], Optional[str]]
+) -> bool:
+    """Whether a codex other than the pane's agent runs in the space, so a hook
+    from the daemon could be for either."""
+    for pid, (_ppid, args) in table.items():
+        if not _may_use_daemon(args):
+            continue
+        lineage = [pid, *(ancestor for ancestor, _args in ancestors(pid, table)[0])]
+        if agent_pid in lineage:
+            continue
+        # codex can hide its directory; the shell that started it doesn't.
+        cwd = next(filter(None, map(cwd_of, lineage)), None)
+        row = state_db.space_at_path(cwd) if cwd else None
+        if row is not None and Space(row.repo, row.key) == space:
+            return True
+    return False
 
 
 def tmux_socket_args(socket: str) -> list[str]:
@@ -354,6 +409,17 @@ def is_agy_payload(payload: Any) -> bool:
     return isinstance(payload, dict) and "conversationId" in payload
 
 
+def is_codex_side_chat(payload: Mapping[str, Any]) -> bool:
+    """Whether the conversation is one codex opened beside the user's own
+    (`/side`), which the first line of its transcript says."""
+    try:
+        with open(payload["transcript_path"]) as transcript:
+            source = json.loads(transcript.readline())["payload"].get("thread_source")
+    except (KeyError, TypeError, AttributeError, OSError, ValueError):
+        return False
+    return source not in (None, "user")
+
+
 def record_agent_session(
     payload: dict[str, Any],
     is_claude_hook: bool,
@@ -364,6 +430,7 @@ def record_agent_session(
     pane_session: Callable[[Mapping[str, str]], Optional[PaneSession]] = tmux_pane_session,
     started: Optional[Callable[[int], Optional[str]]] = None,
     current_space: Callable[[Mapping[str, str], str], Optional[RuntimeSpace]] = runtime_space,
+    process_cwd: Callable[[int], Optional[str]] = process_cwd,
 ) -> bool:
     """
     Record the id and the agent's pid under the launched agent profile's name
@@ -397,6 +464,8 @@ def record_agent_session(
         entry = state_db.agent_session_entry(*pane_space, launched.profile) if launched else None
         if entry is not None and entry.session_id == session_id and owner_alive(entry, started):
             return False
+    if not is_claude_hook and is_codex_side_chat(payload):
+        return False
 
     table = process_table()
     chain, in_tmux = ancestors(hook_pid or os.getpid(), table)
@@ -433,15 +502,24 @@ def record_agent_session(
     if launched is None or launched.is_claude != is_claude_hook:
         return False
     agent_profile = launched.profile
-    # Forks ps, so it runs before the write lock is taken.
+    # These fork ps and lsof, so they run before the write lock is taken.
     recording = state_db.SessionEntry(session_id, agent_pid, started(agent_pid))
+    recorded = state_db.agent_session_entry(*space, agent_profile)
+    if recorded == recording:
+        return False
+    sender_unsure = (
+        from_daemon
+        and recorded is not None
+        and recorded.pid == agent_pid
+        and runs_another_codex(space, agent_pid, table, process_cwd)
+    )
 
     # The read, the ownership check and the write run in one write
     # transaction, so a profile rename (source/config-migration.ts) cannot
     # land between them.
     def statements(connection: Any) -> list[tuple[str, tuple[Any, ...]]]:
         entry = state_db.agent_session_row(connection, space.repo, space.key, agent_profile)
-        if entry is not None and (entry.pid != agent_pid or from_daemon) and owner_alive(entry, started):
+        if entry is not None and (entry.pid != agent_pid or sender_unsure) and owner_alive(entry, started):
             return []
         if entry == recording:
             return []
