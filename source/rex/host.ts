@@ -37,6 +37,7 @@ import {
 	type Geometry,
 	type LayoutInputs,
 	type PlannedLayout,
+	type SideBySidePlan,
 } from '../layout-plan.ts';
 import {createLogger} from '../logger.ts';
 import {startupTrace} from '../startup-trace.ts';
@@ -94,6 +95,7 @@ import {
 	type RexRect,
 	type RexSessionView,
 	type RexSplitMove,
+	type RexSplitResize,
 	type RexViewBlock,
 	type RexViewLayer,
 	type RexViewWindow,
@@ -649,6 +651,8 @@ type LayoutWrite = {
 	tolerates?: (failure: RexFailure) => boolean;
 	/** Runs once Rex took the call. */
 	applied?: () => void;
+	/** Runs once the batch goes on after the call, tolerated failure or not. */
+	settled?: () => void;
 };
 
 /** A space's companion splits and where they go around its main pane. */
@@ -706,6 +710,25 @@ function moveWrite(move: RexSplitMove): LayoutWrite {
 			},
 		},
 	};
+}
+
+function resizeWrite(resize: RexSplitResize): LayoutWrite {
+	return {
+		call: {
+			method: 'session.resize_pane',
+			args: {
+				direction: resize.direction,
+				before_block_id: resize.beforeBlockId,
+				after_block_id: resize.afterBlockId,
+				ratio: resize.ratio,
+			},
+		},
+	};
+}
+
+/** What `inputs` asks of the widths, to tell a change from a user's drag. */
+function wantedWidths(inputs: LayoutInputs): string {
+	return JSON.stringify([inputs.paneWidths, inputs.spaceCompanionWidth]);
 }
 
 function detachWrite(blockId: string): LayoutWrite {
@@ -940,7 +963,7 @@ function rexLayoutSession(init: {
 	 * planned columns would resize both again after the drag, so that waits
 	 * until the window's or the wanted widths change from these.
 	 */
-	let draggedBeside: {cols: number; wanted: string} | null = null;
+	let draggedBeside: {cols: number; rows: number; wanted: string} | null = null;
 
 	const messages = new Map<'agent' | 'companion', string>();
 	let messageSeq = 0;
@@ -1030,6 +1053,7 @@ function rexLayoutSession(init: {
 				const write = rest[index]!;
 				if (result.ok) write.applied?.();
 				else if (!write.tolerates?.(result.failure)) return result;
+				write.settled?.();
 			}
 
 			rest = rest.slice(results.length);
@@ -1044,25 +1068,9 @@ function rexLayoutSession(init: {
 	const moveBlock = async (move: RexSplitMove): Promise<RexResult<void>> =>
 		writeLayout([moveWrite(move)]);
 
-	const resizeBorder = async (args: {
-		beforeBlockId: string;
-		afterBlockId: string;
-		direction: 'horizontal' | 'vertical';
-		ratio: number;
-	}): Promise<RexResult<void>> => {
-		const res = await client.call<{revision?: number}>(
-			'session.resize_pane',
-			{
-				direction: args.direction,
-				before_block_id: args.beforeBlockId,
-				after_block_id: args.afterBlockId,
-				ratio: args.ratio,
-			},
-			{sessionId},
-		);
-		recordRevision(res);
-		return res.ok ? succeeded(undefined) : res;
-	};
+	const resizeBorder = async (
+		resize: RexSplitResize,
+	): Promise<RexResult<void>> => writeLayout([resizeWrite(resize)]);
 
 	const dropMessages = async (
 		roles: ReadonlyArray<'agent' | 'companion'>,
@@ -1093,10 +1101,14 @@ function rexLayoutSession(init: {
 		}
 	};
 
-	/** The calls that take the shown splits out, which count as gone from here on. */
+	/** The calls that take the shown splits out. */
 	const takeOutSplits = (): LayoutWrite[] => {
-		const writes = shownSplits.map(split => detachWrite(split.blockId));
-		shownSplits = [];
+		const writes = shownSplits.map(split => ({
+			...detachWrite(split.blockId),
+			settled() {
+				shownSplits = shownSplits.filter(shown => shown !== split);
+			},
+		}));
 		shownSplitShape = null;
 		shownGridColumns = undefined;
 		lastWantedSplits = [];
@@ -1275,6 +1287,28 @@ function rexLayoutSession(init: {
 		return resized;
 	};
 
+	/** The resize that gives the agent `agentShare` of what it splits with the companion. */
+	const companionBorder = (
+		layout: RexLayoutNode | null | undefined,
+		agentSlot: string,
+		companionSlot: string,
+		agentShare: number,
+	): RexSplitResize | null => {
+		const found = findSeparatingSplitAnyOrder(
+			layout,
+			'horizontal',
+			agentSlot,
+			companionSlot,
+		);
+		if (!found) return null;
+		return {
+			beforeBlockId: found.reversed ? companionSlot : agentSlot,
+			afterBlockId: found.reversed ? agentSlot : companionSlot,
+			direction: 'horizontal',
+			ratio: found.reversed ? 1 - agentShare : agentShare,
+		};
+	};
+
 	/**
 	 * Apply the agent/companion border ratio for `plan`. The rail border is not
 	 * touched here: see `sizeNewRail`.
@@ -1298,22 +1332,14 @@ function rexLayoutSession(init: {
 		) {
 			const activeLayout =
 				knownLayout === undefined ? await fetchLayout() : knownLayout;
-			const compSplit = findSeparatingSplitAnyOrder(
+			const border = companionBorder(
 				activeLayout,
-				'horizontal',
 				agentSlot,
 				companionSlot,
+				ratios.agentCompanionRatio,
 			);
-			if (compSplit) {
-				const targetRatio = compSplit.reversed
-					? 1 - ratios.agentCompanionRatio
-					: ratios.agentCompanionRatio;
-				const resizedComp = await resizeBorder({
-					beforeBlockId: compSplit.reversed ? companionSlot : agentSlot,
-					afterBlockId: compSplit.reversed ? agentSlot : companionSlot,
-					direction: 'horizontal',
-					ratio: targetRatio,
-				});
+			if (border) {
+				const resizedComp = await resizeBorder(border);
 				if (!resizedComp.ok && !isAbsent(resizedComp.failure)) {
 					return resizedComp;
 				}
@@ -1636,30 +1662,32 @@ function rexLayoutSession(init: {
 		companionId: string | null,
 		space: SpaceRef,
 		known: {
-			/** The blocks in the window, read from it when left out. */
-			placed?: Set<string>;
+			/** The rail's window, read again when left out. */
+			window?: RexViewWindow | null;
 			/** The space's companion splits. */
 			wanted?: WantedCompanionSplit[];
+			/** The widths to show the space at. */
+			inputs?: LayoutInputs;
 		} = {},
 	): Promise<RexResult<{splitsPlaced: boolean}>> =>
 		withMutation(async () => {
-			const {wanted = []} = known;
-			let {placed} = known;
-			if (!placed) {
+			const {wanted = [], inputs} = known;
+			let {window} = known;
+			if (!window) {
 				const viewRes = await fetchView();
 				if (!viewRes.ok) return viewRes;
-				placed = new Set(
-					viewRes.value.window
-						? blocksInWindow(viewRes.value.window).map(b => b.block_id)
-						: [],
-				);
+				({window} = viewRes.value);
 			}
+
+			const placed = new Set(
+				window ? blocksInWindow(window).map(b => b.block_id) : [],
+			);
 
 			const ratios = planRatios(plan);
 			// Adopting panes already in the window on startup/restart still needs
 			// the companion ratio applied so a stored companion width set before
 			// show() takes effect. The rail keeps the width it has.
-			let needsCompanionRatio = shownAgent === null;
+			let needsCompanionRatio = shownAgent === null && draggedBeside === null;
 			let splitRail = false;
 
 			const slotOf = (role: 'agent' | 'companion', id: string | null) => {
@@ -1677,6 +1705,42 @@ function rexLayoutSession(init: {
 			const agentSlot = slotOf('agent', agentId);
 			const companionSlot = slotOf('companion', companionId);
 
+			// A space with a companion width of its own arrives at it: the border
+			// moves first, under the programs that leave.
+			let border: {resize: RexSplitResize; plan: SideBySidePlan} | null = null;
+			if (
+				inputs &&
+				companionId &&
+				agentSlot.anchor &&
+				companionSlot.anchor &&
+				draggedBeside?.wanted !== wantedWidths(inputs)
+			) {
+				const layout = window && tiledLayer(window)?.layout;
+				const next = planRexLayout(
+					geometry,
+					withRailShare(inputs, heldRailShare, geometry),
+				);
+				const agentShare = planRatios(next).agentCompanionRatio;
+				if (
+					!next.stacked &&
+					agentShare !== null &&
+					!companionRatioMatches({
+						layout,
+						agentSlot: agentSlot.anchor,
+						companionSlot: companionSlot.anchor,
+						plan: next,
+					})
+				) {
+					const resize = companionBorder(
+						layout,
+						agentSlot.anchor,
+						companionSlot.anchor,
+						agentShare,
+					);
+					if (resize) border = {resize, plan: next};
+				}
+			}
+
 			let splits: SplitPlacement | null = null;
 			if (
 				wanted.length > 0 &&
@@ -1685,15 +1749,15 @@ function rexLayoutSession(init: {
 				!placed.has(companionId) &&
 				companionSlot.anchor
 			) {
+				const area = await measureCompanionArea(companionSlot.anchor);
 				splits = {
 					wanted,
 					shape: splitShape(wanted),
 					// The new main pane takes the old one's place once they stand.
-					ops: companionSplitOperations(
-						companionSlot.anchor,
-						wanted,
-						await measureCompanionArea(companionSlot.anchor),
-					),
+					ops: companionSplitOperations(companionSlot.anchor, wanted, {
+						...area,
+						width: border?.plan.companionWidth ?? area.width,
+					}),
 				};
 			}
 
@@ -1718,20 +1782,34 @@ function rexLayoutSession(init: {
 				}
 			};
 
-			// Runs once every write so far went through.
-			const thenDo = (applied: () => void) => {
+			// Runs `update` once every write so far is done.
+			const thenDo = (update: () => void) => {
 				const last = writes.at(-1);
 				if (!last) {
-					applied();
+					update();
 					return;
 				}
 
-				const earlier = last.applied;
-				last.applied = () => {
+				const earlier = last.settled;
+				last.settled = () => {
 					earlier?.();
-					applied();
+					update();
 				};
 			};
+
+			if (border) {
+				const moved = border;
+				writes.push({
+					...resizeWrite(moved.resize),
+					// The next reconcile moves it instead.
+					tolerates: failure => failure.kind !== 'transport',
+					applied() {
+						plan = moved.plan;
+						lastAgentCompanionRatio = planRatios(plan).agentCompanionRatio;
+						draggedBeside = null;
+					},
+				});
+			}
 
 			// 1. Place or swap the agent slot.
 			if (!placed.has(agentId)) {
@@ -2143,10 +2221,9 @@ function rexLayoutSession(init: {
 					viewRes = await fetchView();
 				}
 
+				const window = viewRes.ok ? viewRes.value.window : null;
 				const placed = new Set(
-					viewRes.ok && viewRes.value.window
-						? blocksInWindow(viewRes.value.window).map(b => b.block_id)
-						: [],
+					window ? blocksInWindow(window).map(b => b.block_id) : [],
 				);
 				const alreadyShown =
 					shownSpace?.repo === space.repo &&
@@ -2184,7 +2261,8 @@ function rexLayoutSession(init: {
 						companionId,
 						space,
 						{
-							placed,
+							window,
+							inputs: request.layout,
 							wanted:
 								listing?.kind === 'panes'
 									? wantedSplits(space, listing, entries)
@@ -2324,6 +2402,7 @@ function rexLayoutSession(init: {
 
 		async reconcile(zoomed, inputs): Promise<ReconcileOutcome> {
 			return enqueueLayoutOp(async () => {
+				const terminalBefore = railDimensions();
 				const viewRes = await fetchView();
 				if (!viewRes.ok) return outcomeOf(viewRes.failure);
 				const {window} = viewRes.value;
@@ -2336,9 +2415,7 @@ function rexLayoutSession(init: {
 
 				const layout = tiledLayer(window)?.layout;
 				const measuredWindow = await measureWindowGeometry(layout);
-				const colsBefore = geometryMeasured
-					? geometry.cols
-					: measuredWindow.geometry.cols;
+				const before = geometryMeasured ? geometry : measuredWindow.geometry;
 				geometry = measuredWindow.geometry;
 				if (measuredWindow.hasMeasuredLeaf) geometryMeasured = true;
 				const {railSize} = measuredWindow;
@@ -2369,16 +2446,17 @@ function rexLayoutSession(init: {
 					heldRailShare = railShare;
 				}
 
-				const wantedWidths = JSON.stringify([
-					inputs.paneWidths,
-					inputs.spaceCompanionWidth,
-				]);
+				const wanted = wantedWidths(inputs);
 				if (railDragged) {
-					draggedBeside ??= {cols: colsBefore, wanted: wantedWidths};
+					draggedBeside = {
+						cols: draggedBeside?.cols ?? before.cols,
+						rows: draggedBeside?.rows ?? before.rows,
+						wanted,
+					};
 					lastAppliedLayoutKey = null;
 				} else if (
 					draggedBeside !== null &&
-					(draggedBeside.wanted !== wantedWidths ||
+					(draggedBeside.wanted !== wanted ||
 						Math.abs(geometry.cols - draggedBeside.cols) >
 							WINDOW_ROUNDING_COLUMNS)
 				) {
@@ -2513,8 +2591,14 @@ function rexLayoutSession(init: {
 							}
 						}
 
+						// The splits stay as they are beside a dragged rail too, but
+						// not in a window of another height.
+						const splitsApplied =
+							draggedBeside === null
+								? alreadyApplied
+								: draggedBeside.rows === geometry.rows;
 						if (
-							!alreadyApplied &&
+							!splitsApplied &&
 							next.hasCompanion &&
 							shownCompanion &&
 							lastWantedSplits.length > 0
@@ -2569,6 +2653,7 @@ function rexLayoutSession(init: {
 						}
 
 						if (draggedBeside === null) lastAppliedLayoutKey = layoutKey;
+						else draggedBeside.rows = geometry.rows;
 					}
 				}
 
@@ -2596,10 +2681,20 @@ function rexLayoutSession(init: {
 					}
 				}
 
+				// A size that reached this process during the pass is newer than the
+				// one read from Rex, which would draw the rail at its old width.
+				const terminal = railDimensions();
+				const terminalResized =
+					terminal.cols !== terminalBefore.cols ||
+					terminal.rows !== terminalBefore.rows;
 				const dimensions =
-					!mutated && railSize && railSize.columns > 0 && railSize.rows > 0
+					!mutated &&
+					!terminalResized &&
+					railSize &&
+					railSize.columns > 0 &&
+					railSize.rows > 0
 						? {cols: railSize.columns, rows: railSize.rows}
-						: railDimensions();
+						: terminal;
 
 				return {
 					kind: 'reconciled',

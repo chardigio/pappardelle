@@ -349,6 +349,20 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 		}
 	};
 
+	/**
+	 * The worker keeps the connection it made at start, so after the server
+	 * restarts only a new worker reaches it.
+	 */
+	const giveUpWorker = (failure: RexFailure) => {
+		for (const other of pending.values()) {
+			clearTimeout(other.timer);
+			other.resolve(failed({...failure, call: other.method}));
+		}
+
+		pending.clear();
+		shutdownWorker();
+	};
+
 	const updateIdleState = () => {
 		if (!worker) return;
 		clearIdleTimer();
@@ -394,16 +408,8 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 					parsed.error ?? 'rex rpc failed',
 				);
 				entry.resolve(failed(failure));
-				// The worker keeps the connection it made at start, so after the
-				// server restarts only a new worker reaches it.
 				if (failure.kind === 'transport') {
-					for (const other of pending.values()) {
-						clearTimeout(other.timer);
-						other.resolve(failed({...failure, call: other.method}));
-					}
-
-					pending.clear();
-					shutdownWorker();
+					giveUpWorker(failure);
 					return;
 				}
 			}
@@ -547,8 +553,7 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 					calls[index]!.method,
 					reply.error ?? 'rex rpc failed',
 				);
-				// Only a new worker reaches a restarted server.
-				if (failure.kind === 'transport') shutdownWorker();
+				if (failure.kind === 'transport') giveUpWorker(failure);
 				return failed(failure);
 			});
 		},

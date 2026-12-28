@@ -16,7 +16,6 @@ test('resize requests during unzoom do not keep confirmed rail geometry hidden',
 	const ready: number[] = [];
 	const task = new PaneLayoutTask({
 		queue: new LatestTask(),
-		terminalSize: () => ({cols: 30, rows: 50}),
 		async apply() {
 			await new Promise<void>(resolve => {
 				releases.push(resolve);
@@ -32,7 +31,7 @@ test('resize requests during unzoom do not keep confirmed rail geometry hidden',
 	});
 	const closing = task.request(false, 2);
 	await nextTurn();
-	const resize = task.request(false, 2, true);
+	const resize = task.request(false, 2, () => ({cols: 30, rows: 50}));
 	releases[0]!();
 	await nextTurn();
 	expect(ready).toStrictEqual([2]);
@@ -48,7 +47,6 @@ test('a real size change during layout keeps stale geometry from settling the di
 	let columns = 200;
 	const task = new PaneLayoutTask({
 		queue: new LatestTask(),
-		terminalSize: () => ({cols: columns, rows: 50}),
 		async apply() {
 			const cols = columns;
 			await new Promise<void>(resolve => {
@@ -66,7 +64,7 @@ test('a real size change during layout keeps stale geometry from settling the di
 	const first = task.request(true, 1);
 	await nextTurn();
 	columns = 160;
-	const resize = task.request(true, 1, true);
+	const resize = task.request(true, 1, () => ({cols: columns, rows: 50}));
 	releases[0]!();
 	await nextTurn();
 	expect(ready).toStrictEqual([]);
@@ -80,7 +78,6 @@ test('a matching resize does not hide a pending workspace-state change', async (
 	const ready: number[] = [];
 	const task = new PaneLayoutTask({
 		queue: new LatestTask(),
-		terminalSize: () => ({cols: 80, rows: 8}),
 		async apply() {
 			await new Promise<void>(resolve => {
 				releases.push(resolve);
@@ -97,7 +94,7 @@ test('a matching resize does not hide a pending workspace-state change', async (
 	const first = task.request(false, 0);
 	await nextTurn();
 	const changed = task.request(false, 0);
-	const resize = task.request(false, 0, true);
+	const resize = task.request(false, 0, () => ({cols: 80, rows: 8}));
 	releases[0]!();
 	await nextTurn();
 	expect(ready).toStrictEqual([]);
@@ -115,7 +112,6 @@ test('rapid dialog changes coalesce and only the final geometry becomes ready', 
 	const ready: boolean[] = [];
 	const tasks = new PaneLayoutTask({
 		queue,
-		terminalSize: () => ({cols: 200, rows: 50}),
 		async apply(zoomed) {
 			const {promise, resolve} = Promise.withResolvers<PaneDimensions>();
 			applies.push({zoomed, finish: resolve});
@@ -159,7 +155,6 @@ test('reconstruction is serialized with attachment and cannot publish readiness 
 	let paneId = 'old';
 	const tasks = new PaneLayoutTask({
 		queue,
-		terminalSize: () => ({cols: 200, rows: 50}),
 		async apply() {
 			events.push('rebuild');
 			await delay(20);
@@ -218,7 +213,6 @@ test('reopening during an unzoom gets fresh readiness even though the desired bo
 	const revisions: number[] = [];
 	const task = new PaneLayoutTask({
 		queue: new LatestTask(),
-		terminalSize: () => ({cols: 200, rows: 50}),
 		async apply() {
 			await delay(15);
 			return {rows: 50, cols: 200};
@@ -244,7 +238,6 @@ test('a request made while the queued rebuild waits behind an attachment is cove
 	const calls: boolean[] = [];
 	const task = new PaneLayoutTask({
 		queue,
-		terminalSize: () => ({cols: 200, rows: 50}),
 		async apply(zoomed) {
 			calls.push(zoomed);
 			return {rows: 50, cols: 200};
@@ -269,7 +262,6 @@ test('a failed layout apply still reports its revision so the UI can settle', as
 	const failures: Array<{message: string; revision: number}> = [];
 	const tasks = new PaneLayoutTask({
 		queue,
-		terminalSize: () => ({cols: 200, rows: 50}),
 		async apply() {
 			throw new Error('zoom timed out');
 		},
@@ -282,30 +274,4 @@ test('a failed layout apply still reports its revision so the UI can settle', as
 	});
 	await tasks.request(true, 3);
 	expect(failures).toStrictEqual([{message: 'zoom timed out', revision: 3}]);
-});
-test('a size that arrives while a layout runs wins over the older one the layout read', async () => {
-	const layout = Promise.withResolvers<void>();
-	const drawn: number[] = [];
-	let columns = 41;
-	const task = new PaneLayoutTask({
-		queue: new LatestTask(),
-		terminalSize: () => ({cols: columns, rows: 50}),
-		async apply() {
-			const cols = columns;
-			await layout.promise;
-			return {cols, rows: 50};
-		},
-		onReady(_zoomed, dimensions) {
-			drawn.push(dimensions.cols);
-		},
-		onError(error) {
-			throw error;
-		},
-	});
-	const first = task.request(false, 0, true);
-	await nextTurn();
-	columns = 58;
-	layout.resolve();
-	await first;
-	expect(drawn).toStrictEqual([58]);
 });

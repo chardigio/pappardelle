@@ -1136,24 +1136,23 @@ export default function App({
 	const laidOut = useRef<PlannedLayout | null>(null);
 	const companionColumns = useRef<number | null>(null);
 	const spaceWidth = useRef(new SelectedCompanionWidth());
+	const paneInputs = useRef(() => layoutInputs(null, 0));
+	paneInputs.current = () =>
+		layoutInputs(
+			configMemo,
+			listOpenSpaces(registry).length,
+			spaceWidth.current.width,
+		);
 	const layoutTasks = useMemo(
 		() =>
 			new PaneLayoutTask({
 				queue: attachmentTask,
-				terminalSize: () => ({
-					rows: stdout?.rows ?? 40,
-					cols: stdout?.columns ?? 80,
-				}),
 				async apply(zoomed) {
 					if (!layout)
 						return {rows: stdout?.rows ?? 40, cols: stdout?.columns ?? 80};
 					const reconciled = await layout.reconcile(
 						zoomed,
-						layoutInputs(
-							configMemo,
-							listOpenSpaces(registry).length,
-							spaceWidth.current.width,
-						),
+						paneInputs.current(),
 					);
 					if (reconciled.kind !== 'reconciled')
 						throw new Error(reconciled.reason);
@@ -1225,7 +1224,10 @@ export default function App({
 				rows: stdout.rows,
 			});
 			void layoutTasks
-				.request(dialogOpenRef.current, dialogRequest.current.revision, true)
+				.request(dialogOpenRef.current, dialogRequest.current.revision, () => ({
+					cols: stdout.columns ?? 80,
+					rows: stdout.rows ?? 40,
+				}))
 				.finally(() => done?.());
 		};
 
@@ -1524,7 +1526,10 @@ export default function App({
 					partner: selectedSpace?.isPartnerAgent === true,
 					signal,
 				});
-				const shown = await showSpace(layout, space, request);
+				const shown = await showSpace(layout, space, {
+					...request,
+					layout: paneInputs.current(),
+				});
 				shownSpaceRef.current =
 					shown.kind === 'shown' ? selectedSpaceName : null;
 				agentViewerSpaceRef.current =

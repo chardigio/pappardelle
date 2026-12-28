@@ -154,6 +154,34 @@ test('a worker that closed its stdin fails what it was sent and what it cannot t
 		expect(joined.ok && rexArray(joined.value.clients)).toEqual([]);
 	},
 );
+test('a lost connection inside ordered calls fails the calls behind them at once', async () => {
+	const bin = tempDir('pappardelle-rex-lost-');
+	const rex = path.join(bin, 'rex');
+	const reply = JSON.stringify({
+		id: 1,
+		ok: true,
+		result: [{ok: false, error: 'dial unix: connection refused'}],
+	});
+	writeFileSync(rex, `#!/bin/sh\nsleep 0.3\necho '${reply}'\nexec sleep 30\n`);
+	chmodSync(rex, 0o755);
+	const client = rexCliClient({
+		stateDb: '/unused/state.db',
+		server: null,
+		env: {...process.env, PATH: `${bin}:/usr/bin:/bin`},
+	});
+	const started = performance.now();
+	const [ordered, behind] = await Promise.all([
+		client.callInOrder([{method: 'session.detach_block'}]),
+		client.call('session.list'),
+	]);
+	expect(
+		[...ordered, behind].map(result =>
+			result.ok ? undefined : result.failure.transport,
+		),
+	).toEqual(['connect', 'connect']);
+	expect(performance.now() - started).toBeLessThan(5000);
+});
+
 (process.env[TEST_REAL_REX] ? test : test.skip)(
 	'isolated Rex server: calls in order stop at the first that fails',
 	async () => {

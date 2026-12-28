@@ -359,6 +359,8 @@ export type ShowRequest = {
 	start: () => Promise<SpaceStart>;
 	/** The agent viewer's title when the space is shown without starting anything. */
 	label?: string;
+	/** The widths to show the space at, for a host that sets them as it swaps the panes. `reconcile` still applies them. */
+	layout?: LayoutInputs;
 	signal?: AbortSignal;
 	/** Awaited once the space's programs run and before any viewer changes, so what the viewers showed while they started lands first. */
 	started?: () => Promise<void>;
