@@ -3920,7 +3920,7 @@ export default function App({
 			// On a phone the rail hides the agent, so a tap goes on to it. Only the
 			// focus moves: showing a partner back at its shell never starts it.
 			void layout?.singlePaneViewer?.().then(async viewer => {
-				if (viewer.kind === 'attached') await focusTappedAgent(name);
+				if (viewer.kind === 'viewing') await focusTappedAgent(name);
 			});
 		},
 		[

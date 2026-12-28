@@ -4,7 +4,12 @@ import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
-import {DESKTOP_APP, PHONE_APP, fakeRex} from '../test/helpers/fake-rex.ts';
+import {
+	DESKTOP_APP,
+	PHONE_APP,
+	fakeRex,
+	type FakeRexClientInfo,
+} from '../test/helpers/fake-rex.ts';
 import {readySession} from '../test/helpers/host-contract.ts';
 import {snapshotOf} from '../test/helpers/program-status.ts';
 import {fileTuiServices} from '../test/helpers/tui-services.ts';
@@ -192,13 +197,16 @@ try {
 		{width: 60, height: 40},
 	);
 	const {stdin, lastFrame} = view;
-	const tap = async (key: string) => {
+	/** As an app does, `from` takes the rail before its click gets there. */
+	const tap = async (key: string, from: FakeRexClientInfo) => {
 		const rows = await untilSeen(
 			() => lastFrame().split('\n'),
 			lines => lines.some(line => line.includes(key)),
 			`the ${key} row`,
 		);
 		const row = rows.findIndex(line => line.includes(key)) + 1;
+		fake.sessions.get(sessionId)!.blocks.get(railBlockId)!.owner =
+			from.client_id;
 		await stdin.write(`\u001B[<0;6;${row}M\u001B[<0;6;${row}m`);
 	};
 
@@ -226,26 +234,43 @@ try {
 		width => width === railColumns(),
 		"the rail is drawn at its pane's width",
 	);
-	await tap('tap-1');
+	await tap('tap-1', DESKTOP_APP);
 	await untilShown('tap-1');
 	await staysOnRail('with only a desktop app on the session a click selects');
 
-	fake.setClients([DESKTOP_APP, PHONE_APP]);
-	await tap('tap-2');
+	fake.setClients([PHONE_APP]);
+	await tap('tap-2', PHONE_APP);
 	await untilFocused('tap-2');
 	assert.ok(shown('tap-2'));
 	console.log(
-		'PASS rail tap: with a phone on the session a tap goes to the agent',
+		'PASS rail tap: with only a phone on the session a tap goes to the agent',
 	);
 
+	fake.setClients([DESKTOP_APP, PHONE_APP]);
 	await focusRail();
-	await tap('tap-2');
+	await tap('tap-1', DESKTOP_APP);
+	await untilShown('tap-1');
+	await staysOnRail('a desktop click selects while a phone is on the session');
+	await tap('tap-2', PHONE_APP);
+	await untilFocused('tap-2');
+	console.log(
+		'PASS rail tap: a phone tap goes to the agent while a desktop is on the session',
+	);
+	await focusRail();
+	await tap('tap-1', DESKTOP_APP);
+	await untilShown('tap-1');
+	await staysOnRail('a desktop click selects right after a phone tap');
+
+	await tap('tap-2', PHONE_APP);
+	await untilFocused('tap-2');
+	await focusRail();
+	await tap('tap-2', PHONE_APP);
 	await untilFocused('tap-2');
 	console.log('PASS rail tap: a tap on the selected row goes to its agent');
 
 	await focusRail();
 	viewers.close();
-	await tap('tap-1');
+	await tap('tap-1', PHONE_APP);
 	await untilShown('tap-1');
 	console.log('PASS rail tap: a space is shown while Rex has yet to answer');
 	viewers.open();
@@ -254,9 +279,9 @@ try {
 	await focusRail();
 	const earlier = fake.calls.length;
 	shows.close();
-	await tap('tap-2');
+	await tap('tap-2', PHONE_APP);
 	await untilShown('tap-2');
-	await tap('tap-3');
+	await tap('tap-3', PHONE_APP);
 	shows.open();
 	await untilFocused('tap-3');
 	const [target] = agentBlocks('tap-3');
@@ -271,7 +296,7 @@ try {
 
 	await focusRail();
 	starts.close();
-	await tap('tap-1');
+	await tap('tap-1', PHONE_APP);
 	titles.set('tap-1', 'Name the thing');
 	await daos.registry.add('tap-4');
 	await untilSeen(
@@ -285,19 +310,19 @@ try {
 
 	await focusRail();
 	unshowable = 'tap-2';
-	await tap('tap-2');
+	await tap('tap-2', PHONE_APP);
 	await untilFocused('agent');
 	unshowable = null;
 	console.log('PASS rail tap: a tap goes to the reason a space is not shown');
 
 	await focusRail();
-	await tap('ops');
+	await tap('ops', PHONE_APP);
 	await untilFocused('ops');
 	const started = agentBlocks('ops');
 	started[0]!.foreground = 'bash';
 	partnersAtShell.add('ops');
 	await focusRail();
-	await tap('ops');
+	await tap('ops', PHONE_APP);
 	await untilFocused('ops');
 	await Bun.sleep(500);
 	assert.deepEqual(agentBlocks('ops'), started);
@@ -307,7 +332,7 @@ try {
 
 	await focusRail();
 	viewers.close();
-	await tap('tap-1');
+	await tap('tap-1', PHONE_APP);
 	await untilShown('tap-1');
 	await stdin.write('x');
 	await untilSeen(
@@ -325,7 +350,7 @@ try {
 	);
 
 	viewers.close();
-	await tap('tap-2');
+	await tap('tap-2', PHONE_APP);
 	await untilShown('tap-2');
 	await stdin.write('/');
 	viewers.open();
@@ -334,7 +359,7 @@ try {
 
 	// Closed by another process, its row stays until the next refresh.
 	await daos.registry.remove('tap-3');
-	await tap('tap-3');
+	await tap('tap-3', PHONE_APP);
 	await staysOnRail('a space closed elsewhere leaves the focus on the rail');
 } catch (error) {
 	console.error(view?.lastFrame());
