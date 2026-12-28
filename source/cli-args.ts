@@ -241,6 +241,7 @@ export const PARTNER_HELP = `
 
 	remove: takes the partner out of the main checkout's config files. A
 	running TUI closes it, or keeps it until its last child space closes.
+	Added back after it closed, it starts fresh.
 
 	dry-run: runs one of the partner's automations once, from the main
 	checkout, and prints what would be sent to the partner; nothing is sent.

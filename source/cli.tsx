@@ -146,6 +146,7 @@ import {buildResumeReport} from './program-resume.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
 import {railNotSupported, restartRail} from './restart-command.ts';
+import {forgetRemovedPartners} from './space-cleanup.ts';
 import {
 	protectedSessionNames,
 	mainIdentity,
@@ -1359,15 +1360,25 @@ async function main(): Promise<number> {
 
 		// Partner agents are not in the registry; a broken config keeps only the
 		// registered spaces and the partners that still have children.
-		const reaped = await runtime.reap(
-			repoName,
-			keptSessionKeys(
-				owned.keys,
-				partnerLoad.kind === 'valid' ? partnerLoad.config : null,
-				stations.stations,
-				new Set(named.identities.map(identity => identity.key)),
-			),
+		const kept = keptSessionKeys(
+			owned.keys,
+			partnerLoad.kind === 'valid' ? partnerLoad.config : null,
+			stations.stations,
+			new Set(named.identities.map(identity => identity.key)),
 		);
+		const reaped = await runtime.reap(repoName, kept);
+		// A config that can't be read hasn't removed anyone.
+		if (partnerLoad.kind === 'valid') {
+			await forgetRemovedPartners(daos, named.identities, kept).catch(
+				(error: unknown) => {
+					log.warn(
+						'Could not forget the conversations of removed partners',
+						error instanceof Error ? error : undefined,
+					);
+				},
+			);
+		}
+
 		reapingDone?.();
 		if (reaped.kind === 'unavailable') {
 			log.warn(`Skipped the reap: ${reaped.reason}`);

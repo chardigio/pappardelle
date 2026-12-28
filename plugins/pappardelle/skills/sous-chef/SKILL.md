@@ -181,7 +181,7 @@ Changing a partner is the same routine; `partner_add` replaces the whole entry. 
 
 ### Removing a Partner
 
-On the chef's word only. Check `spaces_list` for child spaces it opened: with any open, it stays on the board, marked removed, until the last one closes. Say so, then call `partner_remove`.
+On the chef's word only. Check `spaces_list` for child spaces it opened: with any open, it stays on the board, marked removed, until the last one closes. Once it closes, its conversation is dropped: added back later, even unchanged, it starts fresh and runs its first prompt. Say so, then call `partner_remove`.
 
 ## Relaying a Space's Question
 
