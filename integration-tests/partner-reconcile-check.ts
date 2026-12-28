@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {chmodSync, writeFileSync} from 'node:fs';
+import {chmodSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
@@ -18,17 +18,20 @@ import {newSpaceIdentity} from '../source/space-identity.ts';
 import {readCheckout, requireCheckout} from '../source/space-target.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
+import {stateDbPath} from '../source/state-db.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {requireStarted, startProcess} from '../source/subprocess.ts';
 import {TuiServicesProvider} from '../source/tui-services.tsx';
+import {recordAgentSessions} from '../test/helpers/state.ts';
 import {fileTuiServices} from '../test/helpers/tui-services.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
 // Edits to `agents:` under a running TUI: one made while the partners could
 // not be read is applied once they can, one made while a partner another
 // process started is still at its shell restarts it, a removed partner closes
-// once the start of its last child has failed, and one held for a child runs
-// the entry it is added back with.
+// once the start of its last child has failed, one held for a child runs the
+// entry it is added back with, and one added back after it closed starts a new
+// conversation.
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -45,7 +48,8 @@ try {
 	const checkout = requireCheckout(readCheckout(process.env));
 	const repo = checkout.repoName;
 	const agent = path.join(harness.root, 'stub-agent');
-	writeFileSync(agent, '#!/bin/sh\nexec cat\n');
+	const launches = path.join(harness.root, 'launches');
+	writeFileSync(agent, `#!/bin/sh\necho "$@" >> '${launches}'\nexec cat\n`);
 	chmodSync(agent, 0o755);
 	const writeConfig = (descriptions: Record<string, string>) => {
 		writeFileSync(
@@ -54,12 +58,14 @@ try {
 				version: 1,
 				default_profile: 'fixture',
 				profiles: {fixture: {display_name: 'Fixture', keywords: []}},
-				agent_profiles: {stub: {command: agent}},
+				agent_profiles: {
+					stub: {command: agent, resume_args: '--resume {session_id}'},
+				},
 				agent_profile: 'stub',
 				agents: Object.fromEntries(
 					Object.entries(descriptions).map(([name, description]) => [
 						name,
-						{description},
+						{description, initialization_command: `first prompt of ${name}`},
 					]),
 				),
 			}),
@@ -252,6 +258,32 @@ try {
 	await services.config.refresh();
 	await untilRestarted('ops', stopped, 'the stopped partner is started');
 	console.log('PASS actual App: a held partner that stopped is started');
+
+	const lastLaunch = () =>
+		readFileSync(launches, 'utf8').trimEnd().split('\n').at(-1);
+	writeConfig({ops: 'three', last: 'one'});
+	await services.config.refresh();
+	await untilRestarted('last', null, 'the partner starts');
+	recordAgentSessions(stateDbPath(stateDir), repo, 'last', {stub: 'before'});
+	const lastRun = await run('last');
+	writeConfig({ops: 'three', last: 'two'});
+	await services.config.refresh();
+	await untilRestarted('last', lastRun, 'the edited partner restarts');
+	assert.equal(lastLaunch(), '--resume before');
+	writeConfig({ops: 'three'});
+	await services.config.refresh();
+	await untilSeen(
+		async () => run('last'),
+		seen => seen === null,
+		'the removed partner closes',
+	);
+	writeConfig({ops: 'three', last: 'two'});
+	await services.config.refresh();
+	await untilRestarted('last', null, 'the partner added back starts');
+	assert.equal(lastLaunch(), '/first prompt of last');
+	console.log(
+		'PASS actual App: a removed partner added back starts a new conversation',
+	);
 } catch (error) {
 	console.error(view?.lastFrame());
 	throw error;

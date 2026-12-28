@@ -4,6 +4,7 @@
 import {agentRuns, isShellCommand} from './agent-state.ts';
 import type {AgentListing, KillOutcome, Unavailable} from './backend-port.ts';
 import type {PappardelleConfig} from './config.ts';
+import {errorMessage} from './error-message.ts';
 import {createLogger} from './logger.ts';
 import {heldPartners, partnerLaunchKey} from './partner-agents.ts';
 import type {StationsLookup} from './space-parents-sqlite.ts';
@@ -75,9 +76,9 @@ export class PartnerReconciler {
 	/** The config a partner still runs on, while a later one is not applied to it. */
 	private readonly behind = new Map<string, PappardelleConfig>();
 	/**
-	 * The config a partner taken out of `agents:` still runs on, until it is
-	 * closed or added back. One without its entry when it was already held as
-	 * this process started, so what it runs on isn't known.
+	 * The config a held partner still runs on, until its close is begun or it
+	 * is added back. One without its entry when it was already held as this
+	 * process started, so what it runs on isn't known.
 	 */
 	private readonly ranOn = new Map<string, PappardelleConfig>();
 	/** Why a partner could not be read or closed, so a retry says it once. */
@@ -97,8 +98,10 @@ export class PartnerReconciler {
 	 * start the launched ones added to it, restart the running ones whose
 	 * launch changed, start a running one fresh whose first prompt changed
 	 * (a stopped one starts fresh when next started), and say when one is
-	 * held. One added back while it was held runs its new entry, stopped or
-	 * not. A partner that can't be read or closed is left for the next call.
+	 * held. A closed partner's conversation goes with it, so one added back
+	 * starts fresh. One added back while it was held keeps its conversation and
+	 * runs its new entry, stopped or not. A partner that can't be read or
+	 * closed is left for the next call.
 	 * Calls run one after another, each comparing a partner with the config
 	 * last applied to it.
 	 */
@@ -198,6 +201,20 @@ export class PartnerReconciler {
 		return false;
 	}
 
+	/** False when a closed partner's conversation could not be dropped, so its close isn't finished. */
+	private async forget(name: string): Promise<boolean> {
+		try {
+			await this.deps.forgetConversation(name);
+			return true;
+		} catch (error) {
+			this.failed(
+				name,
+				`Could not drop the conversation of partner ${name}: ${errorMessage(error)}`,
+			);
+			return false;
+		}
+	}
+
 	private async step(
 		next: PappardelleConfig | null,
 	): Promise<PartnerReconcileOutcome> {
@@ -247,11 +264,9 @@ export class PartnerReconciler {
 
 		for (const name of gone) {
 			log.info(`Closing partner ${name}: it is no longer in agents:`);
-			const closed = await this.close(name);
-			if (closed) {
-				this.recovered(name);
-				this.ranOn.delete(name);
-			}
+			this.ranOn.delete(name);
+			const closed = (await this.close(name)) && (await this.forget(name));
+			if (closed) this.recovered(name);
 
 			if (!wasHeld.has(name)) continue;
 			if (closed) {
@@ -287,6 +302,7 @@ export class PartnerReconciler {
 	): Promise<boolean> {
 		const agent = next.agents?.[name];
 		const added = !previous.agents?.[name];
+		// Undefined for a partner that is new, or was removed and not held.
 		const ran = added ? this.ranOn.get(name) : previous;
 		const was = ran?.agents?.[name];
 		const attach = Boolean(was?.attach ?? agent?.attach);
@@ -306,7 +322,7 @@ export class PartnerReconciler {
 				if (ran) {
 					const listing = await this.deps.agents();
 					if (listing.kind === 'unavailable') return this.unread(name, listing);
-				}
+				} else await this.deps.forgetConversation(name);
 
 				log.info(`Starting partner ${name}: it was added to agents:`);
 				// One taken out may still have a session, with its agent back at the shell.
@@ -327,7 +343,7 @@ export class PartnerReconciler {
 
 		// Also when the edit has to wait: only this process knows it does, and
 		// any start before then is to run the new first prompt.
-		if (newFirstPrompt) await this.deps.forgetConversation(name);
+		if (newFirstPrompt || !ran) await this.deps.forgetConversation(name);
 		if (!done || !restarts) return done;
 		if (newFirstPrompt)
 			log.info(`Starting partner ${name} fresh: its first prompt changed`);

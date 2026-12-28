@@ -916,7 +916,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'partner_remove',
 		description:
-			"Take a partner agent out of agents: in the main checkout's config files, on the chef's word: first tell the chef whether it has open child spaces (spaces_list). A running TUI closes it, or keeps it until its last child space closes. One defined only in the home config is refused",
+			"Take a partner agent out of agents: in the main checkout's config files, on the chef's word: first tell the chef whether it has open child spaces (spaces_list). A running TUI closes it, or keeps it until its last child space closes. Its conversation goes with it: added back later, it starts fresh. One defined only in the home config is refused",
 		destructive: true,
 		audience: 'sous-chef',
 		inputSchema: {name: z.string().describe("The partner's name")},

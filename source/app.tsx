@@ -268,7 +268,7 @@ import {
 import {qaSimulatorCleanup} from './qa-simulator.ts';
 import {listOpenSpaces} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
-import {forgetClosedSpace} from './space-cleanup.ts';
+import {forgetClosedSpace, forgetConversation} from './space-cleanup.ts';
 import {partnerStartTarget, type StartTarget} from './start-target.ts';
 import {
 	type RailStatusPatch,
@@ -3101,12 +3101,7 @@ export default function App({
 					if (selectedSpaceNameRef.current === key)
 						partnerSessions.current.reshow();
 				},
-				async forgetConversation(key) {
-					await Promise.all([
-						daos.agentSessions.clear(key),
-						daos.resumeRecords.remove(key, {kind: 'agent'}),
-					]);
-				},
+				forgetConversation: async key => forgetConversation(daos, key),
 				raise: line => partnerLog.notice(line),
 				dismiss(line) {
 					errors.dismiss(entry => entry.message === line);
