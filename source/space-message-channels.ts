@@ -52,7 +52,7 @@ function codexInterrupted(lines: readonly string[]): boolean {
 
 // Each may stand past the Command Center, whose edge is a `│` and a space.
 const CODEX_HEADER = /^(?:[^│]*│ )?\s*>_ OpenAI Codex \(/;
-const CODEX_PROMPT = /^(?:[^│]*│ )?›(?: |$)/;
+const CODEX_PROMPT = /^(?:[^│]*│ )?›(?:[ \u2801-\u28FF]|$)/;
 
 /**
  * Whether Codex shows a conversation with no prompt in it yet, as after /new or

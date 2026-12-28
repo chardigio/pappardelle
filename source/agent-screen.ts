@@ -2214,8 +2214,12 @@ const CODEX_SIDEBAR_HINT = /^\s*\S.* focus Command Center\s+│/;
 // The rules over and under Codex's box, as wide as the box: up to the pane's
 // edge, or to a side panel's.
 const CODEX_RULE = /^─{8,}(?=│|\s*$)/;
+// The mark before the draft. Some models' empty box has braille specks drifting
+// over it, each in a colour of its own, so one may stand where a space would.
+const CODEX_MARK = /^›(?:[ \u2801-\u28FF]|$)/;
+const LEADING_SPECKS = /^[ \u2801-\u28FF]*/;
 // The padding over the box where Codex shades it instead, beside a side panel.
-const CODEX_PADDING = /^ {8,}(?=│)/;
+const CODEX_PADDING = /^[ \u2801-\u28FF]{8,}(?=│)/;
 // Codex's history search (ctrl+r) reads the keys on a line under the box.
 const CODEX_HISTORY_SEARCH = /^\s*reverse-i-search:/;
 // The keys a Codex dialog takes end with the one that leaves it. A narrow pane
@@ -2272,11 +2276,11 @@ function codexBox(lines: string[], raw: string[]): CodexBox | null {
 	const echoed = lastIndex(rows, row => TRANSCRIPT_MARK.test(row));
 	const at = lastIndex(
 		rows,
-		(row, index) => index > echoed && /^›(?: |$)/.test(row),
+		(row, index) => index > echoed && CODEX_MARK.test(row),
 	);
 	if (at === -1) return null;
-	const styleOf = (row: number) =>
-		styleAt(raw, row, codexBoxStart(lines[row] ?? '', divider));
+	const styleOf = (row: number, column = 0) =>
+		styleAt(raw, row, codexBoxStart(lines[row] ?? '', divider) + column);
 	const searchesHistory = (end: number) =>
 		rows.slice(end).some(row => CODEX_HISTORY_SEARCH.test(row));
 	const {bold, dim, inverse, fg, bg} = styleOf(at);
@@ -2288,7 +2292,8 @@ function codexBox(lines: string[], raw: string[]): CodexBox | null {
 		// earlier draw no rules at all. The box's `›` has the colour of its text,
 		// which the padding over it is set in too; a dialog's has an accent colour.
 		// A shaded box is bold only while it has the keyboard.
-		if (inverse || fg !== styleOf(at - 1).fg) return null;
+		const padding = styleOf(at - 1, Math.max(above.indexOf(' '), 0));
+		if (inverse || fg !== padding.fg) return null;
 		if (fg !== null && !bold) return null;
 		if (CODEX_DIALOG_HINT.test(rows.join('\n').trimEnd())) return null;
 		const under = rows.findIndex(
@@ -2677,7 +2682,7 @@ function parseCodexComposer(
 			styleAt(raw, row, start + text.length).dim;
 		scrolled ||= isArrow;
 		const typed = isArrow ? text.slice(0, -1).trimEnd() : text;
-		const lead = typed.length - typed.trimStart().length;
+		const lead = LEADING_SPECKS.exec(typed)![0].length;
 		if (row === at && typed && styleAt(raw, row, start + 1 + lead).dim)
 			return '';
 		draft.push(typed.trim());

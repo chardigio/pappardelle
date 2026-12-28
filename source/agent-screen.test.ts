@@ -297,6 +297,8 @@ test("Codex's input box is found beside its Command Center, unless that has the 
 // Codex shades its box instead of ruling it where the terminal reports its colours.
 test("Codex's shaded input box is found, unless a dialog or panel has the keyboard", () => {
 	expect(screen('codex-179-cleared').composer).toBe('');
+	// GPT-6.3-Astra's empty box has specks over it, one of them after the `›`.
+	expect(screen('codex-179-shaded-specks').composer).toBe('');
 	expect(screen('codex-179-shaded-draft').composer).toBe('first\nthird');
 	expect(screen('codex-179-shaded-panel-draft').composer).toBe(
 		'beside a panel',
