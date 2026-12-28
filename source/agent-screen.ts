@@ -47,13 +47,16 @@ export type PermissionPrompt = {
 	 * only moves the highlight.
 	 */
 	choose: 'digit' | 'shortcut';
-	/** Set for agy prompts, which carry no Claude hook state. */
-	source?: 'agy';
+	/** Set for agy and Codex prompts, which carry no Claude hook state. */
+	source?: 'agy' | 'codex';
 	/** Single absolute file path read directly from an agy file prompt. */
 	filePath?: string;
 	/** Inline agy subagent approval banner drawn above the live composer. */
 	subagentBanner?: {vimInsert: boolean};
-	/** The files a Codex patch would change, as absolute paths. */
+	/**
+	 * The files a Codex patch would change, as absolute paths, a line break kept
+	 * where the pane wraps one.
+	 */
 	files?: string[];
 	/** Set for Claude's ExitPlanMode plan-approval dialog. */
 	kind?: 'plan_approval';
@@ -67,7 +70,7 @@ export type PermissionPrompt = {
 	textField?: PromptTextField;
 	/**
 	 * The prompt is taller than the agent's screen and its top is cut off (or
-	 * agy hid lines inside the command block): the full call cannot be read.
+	 * agy or Codex left out lines of the call): the full call cannot be read.
 	 */
 	cutOff: boolean;
 	/** Set when lines of the command read as the question or as options. */
@@ -321,7 +324,8 @@ const AGY_QUOTA_PANEL_CONTENT =
 // questions `enter Select` and trust `enter Confirm`).
 const AGY_PERMISSION_FOOTER = /^\s*↑\/↓ Navigate(?:\s+·\s+(?!enter\b).*)?\s*$/;
 const COL0_RULE = /^[─━]{8,}\s*$/;
-const AGY_HIDDEN_LINES = /^\s*⋯\s*\(\d+\s+lines?\s+hidden\)\s*$/;
+/** The line agy draws for the lines it leaves out of a tall command. */
+export const AGY_HIDDEN_LINES = /^\s*⋯\s*\(\d+\s+lines?\s+hidden\)\s*$/;
 const AGY_DIFF_LINE = /^\s*(?:\d+\s+[+-]?|@@|[+-]{3}\s|$)/;
 const AGY_TRUNCATED_ARGS = /(?:\.{3}|…)\)?$/;
 const AGY_ARTIFACT_REVIEW_BANNER =
@@ -488,8 +492,38 @@ function lastIndex(
 const CODEX_APPROVAL =
 	/^\s*Would you like to (run the following command|make the following edits)\?\s*$/;
 const CODEX_APPROVAL_FOOTER = /^\s*Press enter to confirm or esc to cancel/;
+// The longest a prompt's question or footer wraps, in the narrowest pane.
+const PROMPT_QUESTION_LINES = 4;
+/** The line Codex draws for the lines it leaves out: `[… 69 lines] ^a view all`. */
+export const CODEX_HIDDEN_LINES = /^\s*\[…\s*\d+\s+lines?\]/;
 // Codex ends each option with the key that picks it: `(y)`, `(esc)`.
 const CODEX_SHORTCUT = /\s*\((\w+)\)$/;
+
+/** A question or footer: the lines it is on, `end` excluded, and its text. */
+type WrappedText = {at: number; end: number; text: string};
+
+/**
+ * The last text that matches `pattern`, joined where a narrow pane wraps it,
+ * with the lines under it that are still part of it.
+ */
+function lastWrapped(
+	lines: readonly string[],
+	pattern: RegExp,
+): WrappedText | null {
+	for (let at = lines.length - 1; at >= 0; at--) {
+		let text = '';
+		let found: WrappedText | null = null;
+		const last = Math.min(lines.length, at + PROMPT_QUESTION_LINES);
+		for (let end = at; end < last && lines[end]!.trim(); end++) {
+			text = `${text} ${lines[end]!.trim()}`.trimStart();
+			if (pattern.test(text)) found = {at, end: end + 1, text};
+		}
+
+		if (found) return found;
+	}
+
+	return null;
+}
 
 /**
  * Codex's approval prompt: a bold question, the command after `$` or the
@@ -497,15 +531,12 @@ const CODEX_SHORTCUT = /\s*\((\w+)\)$/;
  * that can't be found reads as empty, which no policy approves.
  */
 function parseCodexApproval(lines: string[]): PermissionPrompt | null {
-	const footerAt = lastIndex(lines, line => CODEX_APPROVAL_FOOTER.test(line));
+	const footer = lastWrapped(lines, CODEX_APPROVAL_FOOTER);
 	// The live prompt is the bottom of the pane; one higher up is scrollback.
-	if (footerAt === -1 || lines.slice(footerAt + 1).some(line => line.trim()))
-		return null;
-	const questionAt = lastIndex(lines.slice(0, footerAt), line =>
-		CODEX_APPROVAL.test(line),
-	);
-	if (questionAt === -1) return null;
-	const body = lines.slice(questionAt + 1, footerAt);
+	if (!footer || lines.slice(footer.end).some(line => line.trim())) return null;
+	const question = lastWrapped(lines.slice(0, footer.at), CODEX_APPROVAL);
+	if (!question) return null;
+	const body = lines.slice(question.end, footer.at);
 	const firstOption = body.findIndex(line => /^\s*(?:›\s*)?1\.\s/.test(line));
 	if (firstOption === -1) return null;
 	const details = body.slice(0, firstOption);
@@ -541,27 +572,30 @@ function parseCodexApproval(lines: string[]): PermissionPrompt | null {
 		.flatMap(line => /^\s*(?:›\s*)?(\d+)\.\s/.exec(line)?.[1] ?? []);
 	const isAmbiguous =
 		numbers.some((number, index) => Number(number) !== index + 1) ||
-		lines.slice(0, questionAt).some(line => CODEX_APPROVAL.test(line));
+		lastWrapped(lines.slice(0, question.at), CODEX_APPROVAL) !== null;
 
 	// Each field runs on to the next blank line, wrapped in a narrow pane.
-	const field = (name: string) =>
+	const field = (name: string, wrap = ' ') =>
 		details.flatMap((line, index) => {
 			if (!line.trimStart().startsWith(`${name}:`)) return [];
 			const end = details.findIndex(
-				(next, at) => at > index && (!next.trim() || /^\s*\w+:/.test(next)),
+				(next, at) =>
+					at > index &&
+					(!next.trim() ||
+						/^\s*\w+:/.test(next) ||
+						CODEX_HIDDEN_LINES.test(next)),
 			);
 			return [
 				details
 					.slice(index, end === -1 ? undefined : end)
 					.map(part => part.trim())
-					.join(' ')
+					.join(wrap)
 					.slice(name.length + 1)
 					.trim(),
 			];
 		});
-	const isCommand = CODEX_APPROVAL.exec(lines[questionAt]!)![1]!.startsWith(
-		'run',
-	);
+	const cutOff = details.some(line => CODEX_HIDDEN_LINES.test(line));
+	const isCommand = CODEX_APPROVAL.exec(question.text)![1]!.startsWith('run');
 	const commandAt = details.findIndex(line => /^\s*\$ /.test(line));
 	// The command runs to the options, blank lines and all.
 	const drawn =
@@ -571,19 +605,20 @@ function parseCodexApproval(lines: string[]): PermissionPrompt | null {
 	while (drawn.at(-1) === '') drawn.pop();
 	const command = drawn.map(line => line.replace(/^\s*(?:\$ )?/, ''));
 
-	const files = isCommand ? undefined : field('Destination');
+	const files = isCommand ? undefined : field('Destination', '\n');
 	return {
 		tool: isCommand ? 'Bash command' : 'Codex edits',
 		subagent: null,
 		description: (isCommand ? field('Reason') : field('Description')).join(' '),
 		command: isCommand ? command.join('\n') : (files ?? []).join('\n'),
 		...(isCommand ? {drawn} : {}),
-		question: lines[questionAt]!.trim(),
+		question: question.text,
 		options,
 		...(isAmbiguous ? {unclear: true} : {}),
+		source: 'codex',
 		choose: 'shortcut',
 		...(files ? {files} : {}),
-		cutOff: false,
+		cutOff,
 	};
 }
 
@@ -605,15 +640,12 @@ const CODEX_MCP_OPTION_KINDS: Record<string, OptionKind> = {
  * Escape takes.
  */
 function parseCodexMcpApproval(lines: string[]): PermissionPrompt | null {
-	const footerAt = lastIndex(lines, line => CODEX_MCP_FOOTER.test(line));
-	if (footerAt === -1 || lines.slice(footerAt + 1).some(line => line.trim()))
-		return null;
-	const questionAt = lastIndex(lines.slice(0, footerAt), line =>
-		CODEX_MCP_APPROVAL.test(line),
-	);
-	if (questionAt === -1) return null;
-	const [, server, tool] = CODEX_MCP_APPROVAL.exec(lines[questionAt]!)!;
-	const body = lines.slice(questionAt + 1, footerAt);
+	const footer = lastWrapped(lines, CODEX_MCP_FOOTER);
+	if (!footer || lines.slice(footer.end).some(line => line.trim())) return null;
+	const question = lastWrapped(lines.slice(0, footer.at), CODEX_MCP_APPROVAL);
+	if (!question) return null;
+	const [, server, tool] = CODEX_MCP_APPROVAL.exec(question.text)!;
+	const body = lines.slice(question.end, footer.at);
 	const firstOption = body.findIndex(line => /^\s*(?:›\s*)?1\.\s/.test(line));
 	if (firstOption === -1) return null;
 	const options = body
@@ -637,8 +669,9 @@ function parseCodexMcpApproval(lines: string[]): PermissionPrompt | null {
 		command: trimBlankLines(body.slice(0, firstOption))
 			.map(line => line.trim())
 			.join('\n'),
-		question: lines[questionAt]!.trim(),
+		question: question.text,
 		options,
+		source: 'codex',
 		choose: 'shortcut',
 		cutOff: false,
 	};
@@ -1280,9 +1313,6 @@ function wrapGap(
 
 	return '';
 }
-
-// The longest a permission question wraps, in the narrowest pane Claude draws.
-const PROMPT_QUESTION_LINES = 4;
 
 /**
  * Claude's permission question, which a narrow pane wraps before its `?`

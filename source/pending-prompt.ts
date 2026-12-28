@@ -6,6 +6,8 @@
 import path from 'node:path';
 import type {PromptLookup, ShownPrompt} from './agent-prompts.ts';
 import {
+	AGY_HIDDEN_LINES,
+	CODEX_HIDDEN_LINES,
 	FILE_QUESTION,
 	onReviewStep,
 	type PermissionPrompt,
@@ -69,8 +71,6 @@ export const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
 
 const FILE_HEADER =
 	/^(?:Edit|Create|Write|Overwrite|Read) file$|^Edit notebook$|^File access$/;
-// agy's mark for the lines it folds out of a tall command.
-const AGY_HIDDEN_LINES = /^⋯ \(\d+ lines? hidden\)$/;
 
 /** What the screen shows a permission prompt asks to do. */
 export function screenAction(permission: PermissionPrompt): ApprovalAction {
@@ -78,8 +78,9 @@ export function screenAction(permission: PermissionPrompt): ApprovalAction {
 	if (permission.cutOff)
 		return {
 			kind: 'unreadable',
-			reason: isAgy
-				? "part of the command is hidden on screen, so the call can't be read"
+			// agy and Codex leave lines out; Claude's prompt scrolls off the top.
+			reason: permission.source
+				? `part of the ${permission.files ? 'file list' : 'command'} is hidden on screen, so the call can't be read`
 				: "the top of the prompt is off the screen, so the call can't be read",
 		};
 	if (permission.unclear)
@@ -87,10 +88,22 @@ export function screenAction(permission: PermissionPrompt): ApprovalAction {
 			kind: 'unreadable',
 			reason: "the command's own lines look like the prompt's options",
 		};
-	if (permission.files)
-		return permission.files.length === 0
-			? {kind: 'unreadable', reason: "the files this edit writes can't be read"}
-			: {kind: 'files', files: permission.files, reading: false};
+	if (permission.files) {
+		if (permission.files.length === 0)
+			return {
+				kind: 'unreadable',
+				reason: "the files this edit writes can't be read",
+			};
+		// The break may stand for a space or for nothing.
+		if (permission.files.some(file => file.includes('\n')))
+			return {
+				kind: 'unreadable',
+				reason:
+					"a file's path wraps in this pane, so it can't be read for certain",
+			};
+		return {kind: 'files', files: permission.files, reading: false};
+	}
+
 	if (permission.filePath)
 		return {
 			kind: 'files',
@@ -290,9 +303,11 @@ function showsTool(permission: PermissionPrompt, tool: string): boolean {
 function showsCommand(permission: PermissionPrompt, command: string): boolean {
 	const whole = unwrapped(command);
 	if (!permission.cutOff) return unwrapped(permission.command) === whole;
+	const mark =
+		permission.source === 'codex' ? CODEX_HIDDEN_LINES : AGY_HIDDEN_LINES;
 	const lines = permission.command
 		.split('\n')
-		.filter(line => !AGY_HIDDEN_LINES.test(line.trim()))
+		.filter(line => !mark.test(line))
 		.map(line => unwrapped(line))
 		.filter(line => line !== '');
 	return lines.length > 0 && lines.every(line => whole.includes(line));

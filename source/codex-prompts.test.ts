@@ -205,6 +205,27 @@ test('a file change takes its files from the screen, which alone names them', as
 	).toBe('unreadable');
 });
 
+test('a file change whose list is cut off on screen is not read from the files that show', async () => {
+	const {prompts} = daemon({pending: [recorded('codex-file-change-approval')]});
+	expect(
+		await prompts.read(shown('codex-179-permission-patch-cut')),
+	).toMatchObject({kind: 'unmatched'});
+});
+
+test('a file change whose path wraps on screen is not read from it', async () => {
+	const {prompts} = daemon({pending: [recorded('codex-file-change-approval')]});
+	const screen = shown('codex-permission-patch');
+	const files = screen.permission!.files!.map(file =>
+		file.replace('/repo/', '/repo/\n'),
+	);
+	expect(
+		await prompts.read({
+			...screen,
+			permission: {...screen.permission!, files},
+		}),
+	).toMatchObject({kind: 'unmatched'});
+});
+
 test('an MCP tool approval is a call, known by its turn, server and tool', async () => {
 	const {prompts} = daemon({pending: [recorded('codex-mcp-elicitation')]});
 	const read = await prompts.read(nothingShown);

@@ -709,6 +709,68 @@ test('a Codex patch prompt lists every file it would change', () => {
 	expect(permission?.options[0]?.kind).toBe('approve_once');
 });
 
+test('a Codex prompt whose question a narrow pane wraps is read like any other', () => {
+	const name = 'codex-179-permission-command-narrow';
+	const {permission} = screen(name);
+	expect(permission).toMatchObject({
+		tool: 'Bash command',
+		question: 'Would you like to run the following command?',
+		command:
+			"echo narrow > narrow.txt && printf\n%s 'a tail that wraps in a narrow\npane'",
+		choose: 'shortcut',
+		cutOff: false,
+	});
+	expect(permission?.unclear).toBeUndefined();
+	expect(permission?.options.map(option => option.shortcut)).toStrictEqual([
+		'y',
+		'p',
+		'esc',
+	]);
+
+	const narrower = stripVTControlCharacters(agentScreenFixture(name)).replace(
+		'esc to cancel',
+		'esc to\n  cancel or o to open thread',
+	);
+	expect(
+		parseAgentScreen(narrower, NOW, {styled: false}).permission,
+	).toStrictEqual(permission);
+
+	// At 45 columns the edit question fits on a line, and the command's doesn't.
+	const ownQuestion = agentScreenFixture(name).replace(
+		/ {2}\$ .*\n/,
+		'  $ rm -rf x\n  Would you like to make the following edits?\n  Destination: /tmp/a\n',
+	);
+	expect(
+		parseAgentScreen(ownQuestion, NOW, {styled: true}).permission?.unclear,
+	).toBe(true);
+});
+
+test('a Codex MCP approval whose question a narrow pane wraps is read like any other', () => {
+	const text = stripVTControlCharacters(
+		agentScreenFixture('codex-mcp-approval'),
+	)
+		.replace('to run tool', 'to run\n  tool')
+		.replace('esc to cancel', 'esc to\n  cancel');
+	expect(parseAgentScreen(text, NOW, {styled: false}).permission).toMatchObject(
+		{
+			tool: 'MCP',
+			description: 'qaecho/echo_text',
+			question: 'Allow the qaecho MCP server to run tool "echo_text"?',
+		},
+	);
+});
+
+test('a tall Codex prompt that leaves out lines of its call is cut off', () => {
+	expect(screen('codex-179-permission-command-cut').permission).toMatchObject({
+		tool: 'Bash command',
+		cutOff: true,
+	});
+	const {permission} = screen('codex-179-permission-patch-cut');
+	expect(permission?.cutOff).toBe(true);
+	expect(permission?.files).toHaveLength(19);
+	expect(permission?.files?.at(-1)).toBe('/tmp/q/demo/f25.txt');
+});
+
 test('a Codex prompt whose command is off the screen reads as no command', () => {
 	const text = agentScreenFixture('codex-permission-command').replace(
 		/ {2}\$ .*\n/,

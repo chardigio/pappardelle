@@ -320,6 +320,33 @@ test('a recorded command fits the screen however it wraps, and a cut-off one by 
 			shown('agy-permission-shell-truncated'),
 		),
 	).toBe(false);
+
+	const commented = [
+		'true',
+		"echo '",
+		...Array.from({length: 40}, (_, index) => `# line ${index}`),
+		"'; echo ran >> ran.txt",
+	].join('\n');
+	const cut = shown('codex-179-permission-command-cut');
+	expect(fitsScreen(bash(commented), cut)).toBe(true);
+	expect(fitsScreen(bash(commented.replace('# line 9\n', '')), cut)).toBe(
+		false,
+	);
+});
+
+test("a line of an agy command that starts like Codex's mark for hidden lines is still part of it", () => {
+	const text = agentScreenFixture('agy-permission-shell').replace(
+		/^(\s*(?:\u001B\[[\d;]*m)*\s*)printf qa > qa\.txt(?!\))/m,
+		'$1ls\n   [… 1 line]; rm -rf /srv',
+	);
+	const {permission, question} = parseAgentScreen(text, new Date(0), {
+		styled: true,
+	});
+	expect(permission).toMatchObject({
+		command: 'ls\n[… 1 line]; rm -rf /srv',
+		cutOff: false,
+	});
+	expect(fitsScreen(bash('ls'), {permission, question})).toBe(false);
 });
 
 test('a recorded file call fits the prompt that names its file', () => {
