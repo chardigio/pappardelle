@@ -217,6 +217,18 @@ export class GitLabProvider implements VcsHostProvider {
 		return `https://${host}/-/merge_requests/${prNumber}`;
 	}
 
+	/**
+	 * Read from glab and not built from `host`: the web host of a self-hosted
+	 * GitLab can differ from its API or SSH host.
+	 */
+	async getRepoWebUrl(): Promise<string | null> {
+		const data = object(
+			JSON.parse(await this.executor(['repo', 'view', '-F', 'json'])),
+		);
+		const url = data['web_url'];
+		return typeof url === 'string' && url ? url : null;
+	}
+
 	private async getProjectPath(): Promise<string> {
 		if (this.projectPath) return this.projectPath;
 		const data = object(

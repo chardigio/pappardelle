@@ -12,7 +12,7 @@ import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
 
 import TextInput from './components/TextInput.tsx';
 import PaneFrame, {RailDivider} from './components/PaneFrame.tsx';
-import {openPR} from './open-pr.ts';
+import {openPR, openRepo} from './open-pr.ts';
 import {WorkspaceCloseTasks} from './workspace-close.ts';
 import {WorkspaceRefresh} from './workspace-refresh.ts';
 import {PANE_FRAME_SIZE} from './pane-frame-options.ts';
@@ -1734,18 +1734,24 @@ export default function App({
 		const space = selectedSpaceNow();
 		if (!space || space.isPending) return;
 
-		if (space.isMainWorktree) {
-			++openPRRequest.current;
-			const args = ['repo', 'view', '--web'];
-			const launched = startDetached('gh', args);
-			if (launched.kind === 'started') {
-				setHeaderWithTimeout('Opened repo', 3000);
-			} else {
-				const error = new ProcessError('gh', args, launched);
-				log.error(`Failed to launch gh: ${error.message}`, error);
-				setHeaderWithTimeout('Could not launch gh', 3000);
-			}
+		const openUrl = async (url: string) => {
+			const launched = startDetached('open', [url]);
+			if (launched.kind === 'started') return;
+			const error = new ProcessError('open', [url], launched);
+			log.error(`Failed to launch open: ${error.message}`, error);
+			throw error;
+		};
 
+		if (space.isMainWorktree) {
+			const request = ++openPRRequest.current;
+			const generation = showHeaderMessage('Opening repo...');
+			void openRepo({
+				provider: providers.vcs,
+				isLatest: () => openPRRequest.current === request,
+				ownsHeader: () => headerGeneration.current === generation,
+				openUrl,
+				showMessage: message => setHeaderWithTimeout(message, 3000),
+			});
 			return;
 		}
 
@@ -1757,13 +1763,7 @@ export default function App({
 			linked: spaceState.read(space.name)?.prLinks?.at(-1),
 			isLatest: () => openPRRequest.current === request,
 			ownsHeader: () => headerGeneration.current === generation,
-			async openUrl(url) {
-				const launched = startDetached('open', [url]);
-				if (launched.kind === 'started') return;
-				const error = new ProcessError('open', [url], launched);
-				log.error(`Failed to launch open: ${error.message}`, error);
-				throw error;
-			},
+			openUrl,
 			showMessage: message => setHeaderWithTimeout(message, 3000),
 		});
 	};

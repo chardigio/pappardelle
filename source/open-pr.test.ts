@@ -1,6 +1,6 @@
 import {test, expect} from 'bun:test';
 import {unreachable} from '../test/helpers/unreachable.ts';
-import {openPR} from './open-pr.ts';
+import {openPR, openRepo} from './open-pr.ts';
 import type {PRLink} from './providers/types.ts';
 
 function deferred<T>() {
@@ -214,4 +214,113 @@ test('a PR recorded by link-pr opens without the issue-key lookup', async () => 
 	});
 	expect(urls).toStrictEqual(['https://github.com/o/nested/pull/7']);
 	expect(lookedUp).toBe(false);
+});
+
+for (const url of ['', 'org/repo!7', '/tmp/pr', 'file:///tmp/pr']) {
+	test(`a PR link ${JSON.stringify(url)} that is not a web URL reports it instead of reaching the opener`, async () => {
+		const messages: string[] = [];
+		await openPR('STA-1', {
+			provider: {
+				async getPRLink() {
+					return {number: 7, url};
+				},
+			},
+			isLatest: () => true,
+			ownsHeader: () => true,
+			async openUrl() {
+				unreachable('open would treat this value as a file path');
+			},
+			showMessage(message) {
+				messages.push(message);
+			},
+		});
+		expect(messages).toStrictEqual(['No URL for PR #7']);
+	});
+}
+
+function repoOptions(
+	getRepoWebUrl: () => Promise<string | null>,
+	overrides: Partial<Parameters<typeof openRepo>[0]> = {},
+) {
+	const urls: string[] = [];
+	const messages: string[] = [];
+	return {
+		urls,
+		messages,
+		options: {
+			provider: {getRepoWebUrl},
+			isLatest: () => true,
+			ownsHeader: () => true,
+			async openUrl(url: string) {
+				urls.push(url);
+			},
+			showMessage(message: string) {
+				messages.push(message);
+			},
+			...overrides,
+		},
+	};
+}
+
+test('the repo opens at the URL the VCS host gives', async () => {
+	const {urls, messages, options} = repoOptions(
+		async () => 'https://gitlab.example.com/team/project',
+	);
+	await openRepo(options);
+	expect(urls).toStrictEqual(['https://gitlab.example.com/team/project']);
+	expect(messages).toStrictEqual(['Opened repo']);
+});
+
+for (const value of [null, '', 'team/project', '/tmp/project']) {
+	test(`a repo URL of ${JSON.stringify(value)} reports that there is none and opens nothing`, async () => {
+		const {messages, options} = repoOptions(async () => value, {
+			async openUrl() {
+				unreachable('open would treat this value as a file path');
+			},
+		});
+		await openRepo(options);
+		expect(messages).toStrictEqual(['No repo URL found']);
+	});
+}
+
+test('a failed repo lookup is reported, not shown as opened', async () => {
+	const {messages, options} = repoOptions(
+		async () => {
+			throw new Error('glab: not a repository');
+		},
+		{
+			async openUrl() {
+				unreachable('a failed lookup must not launch a browser');
+			},
+		},
+	);
+	await openRepo(options);
+	expect(messages).toStrictEqual(['Failed to look up repo']);
+});
+
+test('a browser that does not launch is not reported as an opened repo', async () => {
+	const {messages, options} = repoOptions(
+		async () => 'https://github.com/org/repo',
+		{
+			async openUrl() {
+				throw new Error('open unavailable');
+			},
+		},
+	);
+	await openRepo(options);
+	expect(messages).toStrictEqual(['Could not launch open']);
+});
+
+test('a repo lookup that a newer request replaced opens nothing', async () => {
+	const lookup = deferred<string | null>();
+	let latest = true;
+	const {urls, messages, options} = repoOptions(async () => lookup.promise, {
+		isLatest: () => latest,
+	});
+	const request = openRepo(options);
+	latest = false;
+	lookup.resolve('https://github.com/org/repo');
+	await request;
+	expect(urls).toStrictEqual([]);
+	expect(messages).toStrictEqual([]);
 });

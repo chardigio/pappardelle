@@ -1,5 +1,6 @@
 import type {IssuePopup, IssueTrackerProvider} from './providers/types.ts';
 import {startDetached} from './subprocess.ts';
+import {isWebUrl} from './web-url.ts';
 
 /** The slice of the provider this needs, so callers can stub it in tests. */
 type OpenableTracker = Pick<IssueTrackerProvider, 'buildIssueUrl'> &
@@ -41,7 +42,9 @@ export async function openIssueForKey(
 			return {ok: true, message: `Showing ${issueKey}`};
 		}
 
-		openUrl(tracker.buildIssueUrl(issueKey));
+		const url = tracker.buildIssueUrl(issueKey);
+		if (!isWebUrl(url)) return {ok: false, message: `No URL for ${issueKey}`};
+		openUrl(url);
 		return {ok: true, message: `Opened ${issueKey}`};
 	} catch {
 		return {ok: false, message: 'Failed to look up issue'};

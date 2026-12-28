@@ -74,3 +74,19 @@ test('a URL that cannot be built fails without throwing', async () => {
 
 	expect(result).toStrictEqual({ok: false, message: 'Failed to look up issue'});
 });
+
+for (const url of ['', 'jira.example.com/browse/STA-123', '/browse/STA-123']) {
+	test(`an issue URL of ${JSON.stringify(url)} is reported instead of reaching the opener`, async () => {
+		const opened: string[] = [];
+
+		const result = await openIssueForKey('STA-123', {
+			popupAvailable: true,
+			tracker: {buildIssueUrl: () => url},
+			showIssue() {},
+			openUrl: (value: string) => opened.push(value),
+		});
+
+		expect(opened).toStrictEqual([]);
+		expect(result).toStrictEqual({ok: false, message: 'No URL for STA-123'});
+	});
+}

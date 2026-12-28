@@ -1,4 +1,5 @@
 import type {VcsHostProvider} from './providers/types.ts';
+import {isWebUrl} from './web-url.ts';
 
 export async function openPR(
 	issueKey: string,
@@ -38,9 +39,55 @@ export async function openPR(
 		return;
 	}
 
+	if (!isWebUrl(pr.url)) {
+		report(`No URL for PR #${pr.number}`);
+		return;
+	}
+
 	try {
 		await options.openUrl(pr.url);
 		report(`Opened PR #${pr.number}`);
+	} catch {
+		report('Could not launch open');
+	}
+}
+
+/**
+ * Open the repo's home page, for the main worktree row, which has no PR.
+ * The URL comes from the VCS provider: `gh repo view --web` did nothing on a
+ * GitLab remote, and the header said "Opened repo" all the same.
+ */
+export async function openRepo(options: {
+	provider: Pick<VcsHostProvider, 'getRepoWebUrl'>;
+	/** False once a newer open request has started. */
+	isLatest: () => boolean;
+	/** False once any newer header message has been shown. */
+	ownsHeader: () => boolean;
+	openUrl: (url: string) => Promise<void>;
+	showMessage: (message: string) => void;
+}): Promise<void> {
+	const report = (message: string) => {
+		if (options.isLatest() && options.ownsHeader())
+			options.showMessage(message);
+	};
+
+	let url: string | null;
+	try {
+		url = await options.provider.getRepoWebUrl();
+	} catch {
+		report('Failed to look up repo');
+		return;
+	}
+
+	if (!options.isLatest()) return;
+	if (!url || !isWebUrl(url)) {
+		report('No repo URL found');
+		return;
+	}
+
+	try {
+		await options.openUrl(url);
+		report('Opened repo');
 	} catch {
 		report('Could not launch open');
 	}

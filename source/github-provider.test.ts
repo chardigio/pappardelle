@@ -799,3 +799,28 @@ test('a repo lookup that keeps failing warns once for the whole run of failures'
 	);
 	expect(warnings.length).toBe(1);
 });
+
+test('the repo web URL is built from the repo slug', async () => {
+	const provider = new GitHubProvider(async () => {
+		unreachable('a known slug needs no gh call');
+	}, 'org/repo');
+	expect(await provider.getRepoWebUrl()).toBe('https://github.com/org/repo');
+});
+
+test('a folder that is not a GitHub repo has no repo web URL', async () => {
+	const provider = new GitHubProvider(async () => {
+		unreachable('a known slug needs no gh call');
+	}, null);
+	expect(await provider.getRepoWebUrl()).toBeNull();
+});
+
+test('the repo web URL lookup runs again while polling backs off', async () => {
+	let fail = true;
+	const provider = new GitHubProvider(async () => {
+		if (fail) throw new Error('gh unavailable');
+		return 'org/repo\n';
+	});
+	await provider.getRailStatus('STA-1');
+	fail = false;
+	expect(await provider.getRepoWebUrl()).toBe('https://github.com/org/repo');
+});

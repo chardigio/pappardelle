@@ -307,6 +307,11 @@ export class GitHubProvider implements VcsHostProvider {
 		return `https://github.com/pull/${prNumber}`;
 	}
 
+	async getRepoWebUrl(): Promise<string | null> {
+		const slug = await this.getRepoSlug(true);
+		return slug ? `https://github.com/${slug}` : null;
+	}
+
 	async getRailStatus(issueKey: string): Promise<RailStatus> {
 		const empty: RailStatus = {pipeline: null, unresolvedCommentCount: 0};
 		try {
