@@ -1,5 +1,6 @@
 // Runs the unit tests: bun test across worker processes, in an environment
 // of the run's own. test/helpers/test-guard.ts refuses any other.
+import {constants} from 'node:fs';
 import {
 	copyFile,
 	mkdir,
@@ -18,10 +19,11 @@ import {
 } from '../test/helpers/env.ts';
 import {
 	HC_GUARDED_BINARIES,
+	STANDIN_AGENTS,
+	TEST_AGENT_STANDINS,
 	TEST_HC_GUARD,
 	TEST_HC_REFUSALS,
 	TEST_HOME,
-	TEST_CODEX_STANDIN,
 	TEST_REAL_CODEX,
 	TEST_REAL_HC,
 	TEST_REAL_REX,
@@ -82,13 +84,13 @@ const throwawayHome = makeThrowawayHome();
 
 const hcGuard = await setUpHcGuard();
 const rexGuard = await setUpRexGuard();
-const codexStandin = await setUpCodexStandin();
+const agentStandins = await setUpAgentStandins();
 
 const env: Record<string, string | undefined> = {
 	...testRunEnv(throwawayHome),
 	...guardExports,
 	PATH: [
-		path.join(codexStandin, 'bin'),
+		path.join(agentStandins, 'bin'),
 		path.join(rexGuard.dir, 'bin'),
 		path.join(hcGuard.dir, 'bin'),
 		guardExports['PATH'] ?? testRunEnv(throwawayHome)['PATH'],
@@ -100,7 +102,7 @@ const env: Record<string, string | undefined> = {
 	[TEST_REX_REFUSALS]: rexGuard.refusals,
 	[TEST_REAL_REX]: rexGuard.realRex,
 	[TEST_REAL_CODEX]: process.env[TEST_REAL_CODEX],
-	[TEST_CODEX_STANDIN]: codexStandin,
+	[TEST_AGENT_STANDINS]: agentStandins,
 	TMPDIR: runTmpdir,
 	TMUX_TMPDIR: runTmuxTmpdir,
 	[TEST_HOME]: throwawayHome,
@@ -289,7 +291,12 @@ async function setUpHcGuard(): Promise<{
 
 /**
  * The test rex guard: a wrapper for `rex`, first on PATH, that runs
- * test/helpers/rex-guard.sh with the real binary found now, or none.
+ * test/helpers/rex-guard.sh with a copy of the real binary found now, or none.
+ *
+ * Rex puts its own binary's directory first on every block's PATH unless PATH
+ * has it already. The copy beside the wrapper keeps /usr/bin, say, and the real
+ * rex, tmux and claude in it from coming ahead of the guards in a block. A
+ * symlink would not: Rex resolves it.
  */
 async function setUpRexGuard(): Promise<{
 	dir: string;
@@ -301,7 +308,10 @@ async function setUpRexGuard(): Promise<{
 	const script = path.join(dir, 'rex-guard.sh');
 	await copyFile(path.join(repoRoot, 'test/helpers/rex-guard.sh'), script);
 	const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-	const realRex = Bun.which('rex') ?? '';
+	const installedRex = Bun.which('rex');
+	const realRex = installedRex ? path.join(dir, 'bin', 'rex-real') : '';
+	if (installedRex)
+		await copyFile(installedRex, realRex, constants.COPYFILE_FICLONE);
 	await writeFile(
 		path.join(dir, 'bin', 'rex'),
 		`#!/bin/sh\nexec /bin/sh ${quote(script)} ${quote(realRex)} "$@"\n`,
@@ -310,14 +320,17 @@ async function setUpRexGuard(): Promise<{
 	return {dir, refusals: path.join(dir, 'refusals.log'), realRex};
 }
 
-async function setUpCodexStandin(): Promise<string> {
-	const dir = path.join(runRoot, 'codex-standin');
+async function setUpAgentStandins(): Promise<string> {
+	const dir = path.join(runRoot, 'agent-standins');
 	await mkdir(path.join(dir, 'bin'), {recursive: true});
-	await writeFile(
-		path.join(dir, 'bin', 'codex'),
-		"#!/bin/sh\necho 'codex stand-in: no codex in unit tests' >&2\nexit 1\n",
-		{mode: 0o755},
-	);
+	for (const name of STANDIN_AGENTS) {
+		await writeFile(
+			path.join(dir, 'bin', name),
+			`#!/bin/sh\necho '${name} stand-in: no ${name} in unit tests' >&2\nexit 1\n`,
+			{mode: 0o755},
+		);
+	}
+
 	return dir;
 }
 

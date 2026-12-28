@@ -5,7 +5,7 @@
 import {realpath, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {pathExists} from './path-exists.ts';
-import {statusSocket} from './program-status-monitor.ts';
+import {sameFile} from './same-file.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import type {Unreadable} from './state-db.ts';
@@ -42,10 +42,12 @@ export interface SpaceIdentityDao {
 	 */
 	record(identity: SpaceIdentity): Promise<void>;
 	/**
-	 * Point main at the checkout and socket a TUI starts with. Unlike a space,
-	 * main's checkout can be moved or cloned again.
+	 * Point main, or a partner agent, which runs in main's checkout, at the
+	 * checkout and socket main is in now. Unlike a space's worktree, that
+	 * checkout can be moved or cloned again. Every identity stored in the
+	 * checkout this one was in follows, such as a partner taken out of the config.
 	 */
-	moveMain(identity: SpaceIdentity): Promise<void>;
+	moveCheckout(identity: SpaceIdentity): Promise<void>;
 	/**
 	 * Give stored identities whose session names hold a `#` the names a new
 	 * space gets. Recorded before `#` was spelled as `_`, those names were
@@ -128,6 +130,19 @@ export function newSpaceIdentity(input: {
 	};
 }
 
+/** The partner agents among a repo's identities: they run in main's checkout. */
+export function partnerKeys(identities: readonly SpaceIdentity[]): Set<string> {
+	const main = identities.find(({key}) => key === MAIN_WORKTREE_KEY);
+	return new Set(
+		identities
+			.filter(
+				identity =>
+					identity !== main && identity.worktreePath === main?.worktreePath,
+			)
+			.map(({key}) => key),
+	);
+}
+
 /** Where Pappardelle puts a repo's worktrees, one per space. */
 export function worktreesDir(home: string, repoName: string): string {
 	return path.join(home, '.worktrees', repoName);
@@ -205,20 +220,42 @@ export async function identityAt(
 	for (const [index, id] of ids.entries())
 		if (id) byFile.set(id, identities[index]!);
 
-	let directory: string;
-	try {
-		directory = await realpath(at);
-	} catch {
-		return undefined;
-	}
-
-	for (;;) {
+	for await (const directory of directoriesUpFrom(at)) {
 		const id = await fileId(directory);
 		const found = id ? byFile.get(id) : undefined;
 		if (found) return found;
 		if (await isCheckoutRoot(directory)) return undefined;
+	}
+
+	return undefined;
+}
+
+/**
+ * Whether `at` is the worktree or below it. Unlike `identityAt`, a checkout
+ * nested in the worktree counts: a child repo cloned into a space.
+ */
+export async function isUnderWorktree(
+	worktreePath: string,
+	at: string,
+): Promise<boolean> {
+	for await (const directory of directoriesUpFrom(at))
+		if (await sameFile(directory, worktreePath)) return true;
+	return false;
+}
+
+/** `at` with its links resolved, then each directory above it; none when it doesn't exist. */
+async function* directoriesUpFrom(at: string): AsyncGenerator<string> {
+	let directory: string;
+	try {
+		directory = await realpath(at);
+	} catch {
+		return;
+	}
+
+	for (;;) {
+		yield directory;
 		const parent = path.dirname(directory);
-		if (parent === directory) return undefined;
+		if (parent === directory) return;
 		directory = parent;
 	}
 }
@@ -293,12 +330,13 @@ export function protectedSessionNames(
 export function mainIdentity(main: {
 	repo: string;
 	mainRoot: string;
-	env: NodeJS.ProcessEnv;
+	/** The inner tmux server's socket. */
+	socket: string;
 }): SpaceIdentity {
 	return newSpaceIdentity({
 		repo: main.repo,
 		key: MAIN_WORKTREE_KEY,
 		worktreePath: main.mainRoot,
-		socket: statusSocket(main.env),
+		socket: main.socket,
 	});
 }

@@ -1,0 +1,10 @@
+                            
+  [1mConfigure Terminal Title[0m      
+  [2mSelect which items to display in[0m  
+  [2mType to search[0m                    
+                                    
+[1;7m› [x] activity  [0;7mSpinner while worki…
+[0m[38;2;99;168;248m↓[39m                                   
+  [ ! ] Action Required | thread …  
+  [1mspace[0;2m toggle · [0;1m←/→[0;2m reorder · [0;1menter
+[0m  [2msave · [0;1mesc[0;2m cancel                 

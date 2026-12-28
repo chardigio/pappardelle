@@ -4,13 +4,19 @@
 // detection, Rex floating-layer popups, and end-to-end tests against a live
 // isolated Rex server.
 
+import {rmSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {
 	holdLockInParent,
 	shortLockWaits,
 } from '../../test/helpers/held-lock.ts';
-import {fakeRex, type FakeRexClientInfo} from '../../test/helpers/fake-rex.ts';
+import {
+	DESKTOP_APP,
+	PHONE_APP,
+	fakeRex,
+	type FakeRexClientInfo,
+} from '../../test/helpers/fake-rex.ts';
 import {
 	hostContract,
 	INPUTS,
@@ -18,14 +24,19 @@ import {
 	type HostHarness,
 } from '../../test/helpers/host-contract.ts';
 import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
+import {
+	stubbornCommand,
+	writtenPid,
+} from '../../test/helpers/stubborn-command.ts';
 import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
 import {readStatus} from '../../test/helpers/tmux-status.ts';
+import {spacesNamedBy} from '../../test/helpers/state.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import {until} from '../../test/helpers/wait.ts';
 import type {ShowRequest, SpaceRef, StartPolicy} from '../backend-port.ts';
-import {createBackend, readBackendEnv} from '../backends.ts';
+import {createBackend, readBackendEnv, readSettings} from '../backends.ts';
 import {layoutInputs} from '../layout-plan.ts';
 import {showSpace} from '../show-space.ts';
 import type {TuiMarker} from '../tui-marker.ts';
@@ -45,6 +56,7 @@ import {
 	type RexSessionView,
 } from './layout-tree.ts';
 import {floatingLayerBounds} from './popup.ts';
+import {isPidAlive} from '../file-lock.ts';
 
 const space: SpaceRef = {repo: 'rexrepo', key: 'REX-1'};
 
@@ -100,11 +112,12 @@ async function rexBackendOn(
 	marker: TuiMarker | null = null,
 ) {
 	return createBackend('rex', {
-		env: await readBackendEnv(envOverrides),
-		identities: {
+		settings: await readSettings(envOverrides),
+		checkout: {repoName: 'repo'},
+		spaces: spacesNamedBy({
 			get: () => unreachable('rex names blocks by label'),
 			list: () => unreachable('rex names blocks by label'),
-		},
+		}),
 		tuiMarker: {read: () => marker},
 		tmux: {
 			inner: () => unreachable('rex runs no tmux'),
@@ -224,6 +237,7 @@ test('dedicated session: creates pappardelle-<repo>, focuses via Remote Control 
 		runtime: lockedRuntime,
 		client: lockedFake.client,
 		tuiMarker: {read: () => null},
+		stateDb: '/state.db',
 		print: line => printed.push(line),
 	});
 	expect(await host.enter(LAUNCH)).toEqual({kind: 'delegated', exitCode: 0});
@@ -260,6 +274,7 @@ test('the rail reports itself to Rex, and a launcher that hands over to it does 
 			runtime,
 			client: fake.client,
 			tuiMarker: {read: () => null},
+			stateDb: '/state.db',
 			print() {},
 			write: sequence => written.push(sequence),
 		});
@@ -670,7 +685,7 @@ test('the Rex host never asks for a status resync, when a client connects or the
 	// The host reads the view again when a client connects, so the focus
 	// change shows that it has handled the event.
 	fake.sessions.get(sessionId)!.windows[0]!.focused_block_id = 'block:other';
-	// Every `rex capture` and pappardelle CLI call against the session raises this.
+	// Every `rex capture` and `rex events` on the session raises this.
 	fake.emitSessionEvent(sessionId, 'client_connected', {
 		client_id: 'client:cli',
 	});
@@ -694,6 +709,7 @@ test('the Rex host follows the session again after its event stream ends, catchi
 		runtime,
 		client: fake.client,
 		tuiMarker: {read: () => null},
+		stateDb: '/state.db',
 		resubscribeMs: 10,
 	});
 	const session = await readySession(host);
@@ -1156,8 +1172,10 @@ test('restarted rail starting unowned after old rail detached panes restores sto
 	await newSession.show(space, startingRequest());
 	const rec = await newSession.reconcile(false, layoutInputs(null, 1, 138));
 	expect(rec.kind).toBe('reconciled');
-	if (rec.kind === 'reconciled' && !rec.plan.stacked) {
-		expect(rec.plan.companionWidth).toBeGreaterThanOrEqual(115);
+	if (rec.kind === 'reconciled') {
+		expect(rec.plan.stacked).toBe(false);
+		if (!rec.plan.stacked)
+			expect(rec.plan.companionWidth).toBeGreaterThanOrEqual(115);
 	}
 
 	await Bun.sleep(25);
@@ -1746,6 +1764,31 @@ test('close() and relaunch() detach floated space blocks without killing them', 
 	).toEqual(['REX-1', 'main']);
 });
 
+test('relaunch() keeps the rail on its Rex server', async () => {
+	const fake = fakeRex();
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const {layout} = await rexBackendOn(fake.client, {
+		REX_SERVER: '/run/rex-other.sock',
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(layout);
+
+	expect(await session.relaunch('pappardelle')).toEqual({kind: 'rerun'});
+
+	expect(
+		fake.calls.findLast(call => call.method === 'session.new_block'),
+	).toMatchObject({
+		args: {
+			options: {
+				env: {REX_SERVER: '/run/rex-other.sock', PAPPARDELLE_BACKEND: 'rex'},
+			},
+		},
+	});
+});
+
 test('toggleFloatingSpace rolls back move_block via detach_block when float_block fails', async () => {
 	const fake = fakeRex({windowCols: 200, windowRows: 50});
 	const {sessionId, railBlockId} = fake.createRailSession(
@@ -1918,36 +1961,70 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 		// Floating popup terminal opens a live PTY layer and restores rail focus on close.
 		expect(session.popup).toBeDefined();
 		const term = await session.popup!.openTerminal({width: 60, height: 16});
-		expect(term).toBeDefined();
-		if (term && !('cancelled' in term)) {
-			const viewPopup = await iso.client.call<RexSessionView>(
+		if (!term || 'cancelled' in term) {
+			expect.unreachable('the popup terminal did not open');
+			return;
+		}
+
+		const viewPopup = await iso.client.call<RexSessionView>(
+			'session.view',
+			undefined,
+			{sessionId},
+		);
+		expect(
+			viewPopup.ok &&
+				findWindowOfBlock(viewPopup.value, railBlockId)!.layers!.length,
+		).toBe(2);
+		term.close();
+		await until(async () => {
+			const v = await iso.client.call<RexSessionView>(
 				'session.view',
 				undefined,
 				{sessionId},
 			);
-			expect(
-				viewPopup.ok &&
-					findWindowOfBlock(viewPopup.value, railBlockId)!.layers!.length,
-			).toBe(2);
-			term.close();
-			await until(async () => {
-				const v = await iso.client.call<RexSessionView>(
-					'session.view',
-					undefined,
-					{sessionId},
-				);
-				return (
-					v.ok && findWindowOfBlock(v.value, railBlockId)!.layers!.length === 1
-				);
-			});
-		}
+			return (
+				v.ok && findWindowOfBlock(v.value, railBlockId)!.layers!.length === 1
+			);
+		});
 
-		// runCommand executes in a floating layer and returns exit code 0.
+		const popupLayers = async () => {
+			const view = await iso.client.call<RexSessionView>(
+				'session.view',
+				undefined,
+				{sessionId},
+			);
+			if (!view.ok) throw new Error('session.view failed');
+			return findWindowOfBlock(view.value, railBlockId)!.layers!.length - 1;
+		};
+
 		const code = await session.popup!.runCommand('true', {
 			cwd: iso.dir,
 			title: 'check',
+			signal: new AbortController().signal,
 		});
 		expect(code).toBe(0);
+
+		// Aborted, it ends what it runs, a failed command's wait for Enter
+		// included, and leaves no layer behind.
+		const pidPath = path.join(iso.dir, 'pid');
+		for (const command of [
+			stubbornCommand(pidPath).command,
+			'echo $$ > pid; exit 3',
+		]) {
+			const quitting = new AbortController();
+			rmSync(pidPath, {force: true});
+			const running = session.popup!.runCommand(command, {
+				cwd: iso.dir,
+				title: 'check',
+				signal: quitting.signal,
+			});
+			const pid = await writtenPid(pidPath);
+			expect(await popupLayers()).toBe(1);
+			quitting.abort();
+			expect(await running).toBeUndefined();
+			expect(isPidAlive(pid)).toBe(false);
+			expect(await popupLayers()).toBe(0);
+		}
 
 		// Reconcile succeeds and close detaches s1 while keeping both spaces alive.
 		const rec = await session.reconcile(false, INPUTS);
@@ -2174,6 +2251,7 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 			runtime,
 			client: iso.client,
 			tuiMarker: {read: () => null},
+			stateDb: '/state.db',
 			print() {},
 		});
 		expect(
@@ -2342,3 +2420,25 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 	},
 	30_000,
 );
+
+test('a single-pane viewer is the phone app still attached to the session', async () => {
+	const fake = fakeRex({clients: [DESKTOP_APP]});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = await rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+
+	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
+	fake.setClients([DESKTOP_APP, PHONE_APP]);
+	expect(await session.singlePaneViewer!()).toEqual({kind: 'attached'});
+	fake.setClients([DESKTOP_APP, {...PHONE_APP, connectionState: 'lost'}]);
+	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
+	fake.sessions.delete(sessionId);
+	expect(await session.singlePaneViewer!()).toMatchObject({
+		kind: 'unavailable',
+	});
+});

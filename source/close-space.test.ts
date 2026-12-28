@@ -4,9 +4,12 @@ import {teardown} from '../test/helpers/teardown.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {readConfig, type PappardelleConfig} from './config.ts';
+import type {PappardelleConfig} from './config.ts';
+import {configErrorText} from './config-errors.ts';
+import {fileConfigSource, openConfig} from './config-repository.ts';
+import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {
-	defaultCloseHooksDeps,
+	closeHooksDeps,
 	resolveDeinitCommands,
 	runCloseHooks,
 	shouldAttach,
@@ -56,9 +59,10 @@ test('without an issue only the global hooks run', () => {
 test('runCloseHooks passes the space key and repo context to the hooks', async () => {
 	const calls: unknown[] = [];
 	const result = await runCloseHooks(
-		{name: 'STA-1', worktreePath: '/wt/STA-1', trackerIssue: null},
+		{name: 'STA-1', trackerIssue: null},
 		{
-			readConfig: async () => ({kind: 'valid', config}),
+			config: fixedConfig(config),
+			worktreePath: async key => `/wt/${key}`,
 			async runDeinit(commands, worktreePath, context) {
 				calls.push({commands: names(commands), worktreePath, context});
 				return {success: false, failedCommand: 'global'};
@@ -105,17 +109,23 @@ agent_profiles:
 `,
 	);
 	const result = await runCloseHooks(
-		{name: 'STA-1', worktreePath: dir, trackerIssue: null},
-		{
-			...defaultCloseHooksDeps,
-			readConfig: () =>
-				readConfig({homeConfigDir: path.join(dir, 'home'), projectDir: dir}),
-		},
+		{name: 'STA-1', trackerIssue: null},
+		closeHooksDeps(
+			await openConfig(
+				fileConfigSource({
+					paths: {homeConfigDir: path.join(dir, 'home'), projectDir: dir},
+				}),
+			),
+			{repoName: 'repo', repoRoot: dir, mainRoot: dir},
+			{get: () => ({kind: 'unknown'})},
+		),
 	);
 	expect(result.kind).toBe('config-invalid');
 	expect(
 		result.kind === 'config-invalid' &&
-			result.errors.some(error => error.includes('agent_profiles.opus.model')),
+			result.errors.some(error =>
+				configErrorText(error).includes('agent_profiles.opus.model'),
+			),
 	).toBe(true);
 	expect(fs.existsSync(marker)).toBe(false);
 });

@@ -1,5 +1,5 @@
-// Closing a space on tmux against a real tmux server on its own socket, never
-// the user's servers.
+// Closing a space on tmux, and ending the server under it, against a real tmux
+// server on its own socket, never the user's servers.
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,12 +8,12 @@ import {expect} from 'bun:test';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
+import {until} from '../test/helpers/wait.ts';
 import {buildAgentResumeCommand, buildShellLaunchArgs} from './agent-launch.ts';
 import {DEFAULT_RESOLVED_AGENT_PROFILE} from './config.ts';
 import {hangUpSession} from './process-tree.ts';
-import {runProcess, stdoutOf} from './subprocess.ts';
-import {tmuxResult} from './tmux-result.ts';
+import {tmuxStdout} from './tmux-result.ts';
 import {killSpaceSessions} from './tmux.ts';
 
 /**
@@ -29,13 +29,9 @@ async function startAgentSession() {
 	fs.writeFileSync(agent, `#!/bin/sh\necho "$*" >> '${log}'\nexec sleep 60\n`, {
 		mode: 0o755,
 	});
-	const tmuxOnSocket = async (args: readonly string[]) =>
-		runProcess('tmux', ['-S', socket, ...args], {
-			env: {...process.env, TMUX: ''},
-			timeoutMs: 5000,
-		});
+	const tmuxRun = tmuxRunnerOn(socket);
 	const tmux = async (...args: string[]) =>
-		stdoutOf('tmux', args, await tmuxOnSocket(args));
+		tmuxStdout(args, await tmuxRun(args));
 	teardown(async () => {
 		try {
 			await tmux('kill-server');
@@ -77,21 +73,35 @@ async function startAgentSession() {
 	);
 	const launches = () =>
 		fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
-	for (let attempt = 0; attempt < 200 && launches().length === 0; attempt++)
-		await delay(50);
+	await until(() => launches().length > 0, {
+		what: 'the agent to launch',
+		timeoutMs: 10_000,
+		intervalMs: 50,
+	});
 	expect(launches()).toEqual(['--name STA-1 --continue']);
-	return {tmux, tmuxOnSocket, launches};
+	return {tmux, tmuxRun, launches, spaces: state.spaces};
 }
 
 tmuxTest(
 	'closing a space ends the agent without starting it again fresh',
 	async () => {
-		const {tmuxOnSocket, launches} = await startAgentSession();
+		const {tmuxRun, launches, spaces} = await startAgentSession();
 		expect(
-			await killSpaceSessions('STA-1', {
-				run: async args => tmuxResult(await tmuxOnSocket(args.slice(2))),
+			await killSpaceSessions(spaces, 'STA-1', {
+				run: async args => tmuxRun(args.slice(2)),
 			}),
 		).toEqual({kind: 'killed'});
+		await delay(1000);
+		expect(launches()).toEqual(['--name STA-1 --continue']);
+	},
+);
+
+// `restart --hard`, or a kill-server by hand.
+tmuxTest(
+	'ending the server ends the agent without starting it again fresh',
+	async () => {
+		const {tmux, launches} = await startAgentSession();
+		await tmux('kill-server');
 		await delay(1000);
 		expect(launches()).toEqual(['--name STA-1 --continue']);
 	},

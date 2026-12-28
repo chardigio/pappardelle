@@ -10,10 +10,14 @@ import {AGENT_PROFILE_HELP, AGENT_PROFILE_USAGE} from './cli-args.ts';
 import {
 	agentProfileNames,
 	getNamedAgentProfile,
-	loadAgentProfileSources,
-	loadConfig,
 	type PappardelleConfig,
 } from './config.ts';
+import {
+	agentProfileSources,
+	requireConfig,
+	type ConfigRepository,
+	currentConfig,
+} from './config-repository.ts';
 import {renderAgentLaunchFlags} from './config-launch-flags.ts';
 import {findPartnerAgent} from './partner-agents.ts';
 
@@ -125,10 +129,13 @@ export async function runAgentProfileCommand(
 	return 0;
 }
 
-export function defaultAgentProfileCommandDeps(): AgentProfileCommandDeps {
+export function defaultAgentProfileCommandDeps(
+	openConfig: () => Promise<ConfigRepository>,
+): AgentProfileCommandDeps {
 	return {
-		loadConfig,
-		loadSources: async () => loadAgentProfileSources(),
+		loadConfig: async () => requireConfig(await currentConfig(openConfig)),
+		loadSources: async () =>
+			agentProfileSources(await currentConfig(openConfig)),
 		out: text => console.log(text),
 		err: text => console.error(text),
 	};

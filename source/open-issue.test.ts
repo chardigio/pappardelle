@@ -11,12 +11,11 @@ test('a tracker that shows issues in place is used instead of the browser', asyn
 
 	const result = await openIssueForKey('bd-a1b2', {
 		popupAvailable: true,
-		createTracker: () => ({
+		tracker: {
 			...urlTracker,
-			openIssue(issueKey: string) {
-				shown.push(issueKey);
-			},
-		}),
+			issuePopup: (issueKey: string) => ({argv: ['show'], title: issueKey}),
+		},
+		showIssue: ({title}) => shown.push(title),
 		openUrl: (url: string) => opened.push(url),
 	});
 
@@ -31,12 +30,11 @@ test('an in-place tracker with no popup to show in reports it without falling ba
 
 	const result = await openIssueForKey('bd-a1b2', {
 		popupAvailable: false,
-		createTracker: () => ({
+		tracker: {
 			...urlTracker,
-			openIssue(issueKey: string) {
-				shown.push(issueKey);
-			},
-		}),
+			issuePopup: (issueKey: string) => ({argv: ['show'], title: issueKey}),
+		},
+		showIssue: ({title}) => shown.push(title),
 		openUrl: (url: string) => opened.push(url),
 	});
 
@@ -53,7 +51,8 @@ test('a tracker with a web UI opens the issue URL', async () => {
 
 	const result = await openIssueForKey('STA-123', {
 		popupAvailable: true,
-		createTracker: () => urlTracker,
+		tracker: urlTracker,
+		showIssue() {},
 		openUrl: (url: string) => opened.push(url),
 	});
 
@@ -61,25 +60,15 @@ test('a tracker with a web UI opens the issue URL', async () => {
 	expect(result).toStrictEqual({ok: true, message: 'Opened STA-123'});
 });
 
-test('a tracker that cannot be constructed fails without throwing', async () => {
-	const result = await openIssueForKey('STA-123', {
-		popupAvailable: true,
-		createTracker() {
-			throw new Error('no tracker configured');
-		},
-	});
-
-	expect(result).toStrictEqual({ok: false, message: 'Failed to look up issue'});
-});
-
 test('a URL that cannot be built fails without throwing', async () => {
 	const result = await openIssueForKey('STA-123', {
 		popupAvailable: true,
-		createTracker: () => ({
+		tracker: {
 			buildIssueUrl() {
 				throw new Error('no base_url');
 			},
-		}),
+		},
+		showIssue() {},
 		openUrl: () => undefined,
 	});
 

@@ -1,7 +1,7 @@
 {
 	"name": "pappardelle",
 	"version": "1.1.0",
-	"description": "Install, update, configure, and monitor Pappardelle workspaces. Provides the init-pappardelle, update-pappardelle, configure-pappardelle, sous-chef and link-pr skills.",
+	"description": "Install, update, configure, and monitor Pappardelle workspaces. Provides the init-pappardelle, update-pappardelle, configure-pappardelle, sous-chef, line-cook and link-pr skills.",
 	"author": {
 		"name": "chardigio",
 		"email": "hi@charliedigiovanna.com"

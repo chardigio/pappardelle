@@ -2,10 +2,17 @@
 // restarting across all `pappardelle-*` Rex sessions, listing rail panes, and
 // logging focus changes.
 
-import type {Failed, HostOutcome, RailTools} from '../backend-port.ts';
+import type {
+	AgentListing,
+	Failed,
+	HostOutcome,
+	RailTools,
+	RestartOutcome,
+} from '../backend-port.ts';
 import {plural} from '../tui-sessions.ts';
 import type {TuiMarkerDao} from '../tui-marker.ts';
-import type {RestoredSpacesDao} from '../restored-spaces.ts';
+import {keysToBringBack, type RestoredSpacesDao} from '../restored-spaces.ts';
+import type {SpaceIdentityDao} from '../space-identity.ts';
 import {
 	deleteBlockMeta,
 	readBlockMetaMap,
@@ -16,9 +23,9 @@ import {
 	dedicatedSessionLabel,
 	listBlocks,
 	listSessions,
+	listSessionClients,
 	readBlockProcess,
 	resolveRepoSession,
-	REX_TERMINAL_FLAVOR,
 	type RexPlace,
 } from './blocks.ts';
 import {
@@ -34,6 +41,7 @@ import {
 	type RexSessionView,
 	type RexViewWindow,
 } from './layout-tree.ts';
+import {railBlock, rexWindowTitle} from './rail-block.ts';
 
 const DEDICATED_PREFIX = 'pappardelle-';
 const READY_TIMEOUT_MS = 10_000;
@@ -52,15 +60,6 @@ const SESSION_REFRESH_EVENTS = new Set([
 	'client_connected',
 	'client_disconnected',
 ]);
-
-type RexSessionClient = {
-	client_id?: string;
-	connection_state?: string;
-};
-
-type RexSessionClientsResponse = {
-	clients?: RexSessionClient[];
-};
 
 function shouldRefreshOnEvent(event: RexEvent): boolean {
 	if (TOP_LEVEL_REFRESH_EVENTS.has(event.type)) {
@@ -83,6 +82,9 @@ export type RexRailToolsDeps = {
 	repo: () => string;
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
 	restoredSpaces: (repo: string) => Pick<RestoredSpacesDao, 'mark'>;
+	identities: (repo: string) => Pick<SpaceIdentityDao, 'list'>;
+	/** The repo's agents, listed before their blocks close. */
+	agents: (repo: string) => Promise<AgentListing>;
 	launchCommand: () => Promise<string>;
 	isTTY: boolean;
 	confirm: (question: string) => Promise<boolean>;
@@ -90,10 +92,6 @@ export type RexRailToolsDeps = {
 	now: () => Date;
 	sleep: (ms: number) => Promise<void>;
 };
-
-function rexWindowTitle(repo: string): string {
-	return `🍝 ${repo}`;
-}
 
 function findRailInView(
 	view: RexSessionView,
@@ -122,7 +120,7 @@ async function restartOneRepoRail(
 	sessionId: string,
 	deps: RexRailToolsDeps,
 	options: {waitForReady: boolean},
-): Promise<{kind: 'restarted'} | Failed> {
+): Promise<RestartOutcome> {
 	const {client} = deps;
 	const prevMarker = deps.tuiMarker(repo).read();
 	const viewRes = await client.call<RexSessionView>('session.view', undefined, {
@@ -150,28 +148,14 @@ async function restartOneRepoRail(
 			? (procRes.value.foreground?.cwd ?? procRes.value.child?.cwd)
 			: null) ?? process.cwd();
 
-	const envArgs = [
-		'PAPPARDELLE_BACKEND=rex',
-		...(process.env['PATH'] ? [`PATH=${process.env['PATH']}`] : []),
-	];
 	const created = await client.call<{block_id?: string}>(
 		'session.new_block',
-		{
-			flavor: REX_TERMINAL_FLAVOR,
-			label: rexWindowTitle(repo),
-			options: {
-				shell: 'none',
-				login: false,
-				cwd,
-				command: [
-					'/usr/bin/env',
-					...envArgs,
-					'/bin/sh',
-					'-c',
-					await deps.launchCommand(),
-				],
-			},
-		},
+		railBlock({
+			title: rexWindowTitle(repo),
+			cwd,
+			command: await deps.launchCommand(),
+			server: deps.place.server,
+		}),
 		{sessionId},
 	);
 	if (!created.ok || !created.value.block_id) {
@@ -256,14 +240,24 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 		},
 
 		async hardRestart(yes) {
+			const server = place.server
+				? `the Rex server at ${place.server}`
+				: 'the default Rex server';
 			const sessionsRes = await listSessions(client);
 			if (!sessionsRes.ok) {
-				return {kind: 'failed', reason: describeFailure(sessionsRes.failure)};
+				return {
+					kind: 'failed',
+					reason: `Couldn't ask ${server}: ${describeFailure(sessionsRes.failure)}`,
+				};
 			}
 
 			const pappaSessions = sessionsRes.value.filter(s =>
 				s.label.startsWith(DEDICATED_PREFIX),
 			);
+			if (pappaSessions.length === 0) {
+				deps.print(`No Pappardelle sessions on ${server}`);
+				return {kind: 'restarted'};
+			}
 
 			type SessionTarget = {
 				sessionId: string;
@@ -271,7 +265,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				repo: string;
 				railBlockId: string | null;
 				spaceBlockIds: string[];
-				/** The spaces whose blocks close, for the repo's next TUI to start. */
+				/** The spaces whose blocks close. */
 				spaceKeys: string[];
 			};
 
@@ -337,26 +331,42 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 						? ''
 						: ` and restart ${runningTuis.length} ${plural(runningTuis.length, 'TUI')} (${runningTuis.map(t => t.label).join(', ')})`;
 				const ok = await deps.confirm(
-					`End ${totalSpaceBlocks} agent/companion ${plural(totalSpaceBlocks, 'block')} (agents resume their conversations)${restartPart}? [y/N] `,
+					`On ${server}, end ${totalSpaceBlocks} agent/companion ${plural(totalSpaceBlocks, 'block')} (agents resume their conversations)${restartPart}? [y/N] `,
 				);
 				if (!ok) return {kind: 'restarted'};
+			} else {
+				deps.print(
+					`On ${server}, ending ${totalSpaceBlocks} agent/companion ${plural(totalSpaceBlocks, 'block')} and restarting ${runningTuis.length} ${plural(runningTuis.length, 'TUI')}`,
+				);
 			}
 
-			for (const target of targets)
-				await deps.restoredSpaces(target.repo).mark(target.spaceKeys);
+			for (const {repo, spaceKeys} of targets) {
+				const listed = deps.identities(repo).list();
+				await deps
+					.restoredSpaces(repo)
+					.mark(
+						keysToBringBack(
+							spaceKeys,
+							listed.kind === 'identities' ? listed.identities : [],
+							await deps.agents(repo),
+						),
+					);
+			}
 
 			let selfBlock: {sessionId: string; blockId: string} | null = null;
 			for (const target of targets) {
 				for (const blockId of target.spaceBlockIds) {
+					// The old rail's resume mirror is still running: a block that
+					// closes with its metadata left reads as a shell that exited,
+					// and its records and stored split would go with it. The block
+					// this runs in closes last, and with its metadata left the next
+					// TUI would take its space as running.
+					await deleteBlockMeta(place, client, blockId);
 					if (place.blockId === blockId) {
 						selfBlock = {sessionId: target.sessionId, blockId};
 						continue;
 					}
 
-					// The old rail's resume mirror is still running: a block that
-					// closes with its metadata left reads as a shell that exited,
-					// and its records and stored split would go with it.
-					await deleteBlockMeta(place, client, blockId);
 					await closeBlock(target.sessionId, blockId, client);
 				}
 			}
@@ -374,10 +384,8 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				}
 			}
 
-			if (selfBlock) {
-				await deleteBlockMeta(place, client, selfBlock.blockId);
+			if (selfBlock)
 				await closeBlock(selfBlock.sessionId, selfBlock.blockId, client);
-			}
 
 			return failures.length > 0
 				? {kind: 'failed', reason: failures.join('; ')}
@@ -489,11 +497,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 						client.call<RexSessionView>('session.view', undefined, {
 							sessionId: session.session_id,
 						}),
-						client.call<RexSessionClientsResponse>(
-							'session.list_clients',
-							undefined,
-							{sessionId: session.session_id},
-						),
+						listSessionClients(session.session_id, client),
 					]);
 					if (!viewRes.ok) continue;
 
@@ -504,9 +508,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 					}
 
 					const clientCount = clientsRes.ok
-						? rexArray<RexSessionClient>(clientsRes.value.clients).filter(
-								c => c.connection_state !== 'lost',
-							).length
+						? clientsRes.value.length
 						: rexArray<unknown>(
 								(viewRes.value as {clients?: unknown[]}).clients,
 							).length;

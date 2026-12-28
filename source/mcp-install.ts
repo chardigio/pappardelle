@@ -1,16 +1,21 @@
 // `pappardelle mcp install`: registers `pappardelle mcp` with the agents that
 // can't load the Claude Code plugin, through each one's own `mcp add` so their
-// config files keep their comments and symlinks. Claude Code gets the server
-// and its auto-approval from the plugin instead.
+// config files keep their comments and symlinks. A server Codex already has is
+// changed in place instead. Claude Code gets the server and its auto-approval
+// from the plugin instead.
 
 import {mkdir, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {
+	codexHome,
+	MCP_SERVER,
+	registeredServer,
+	withServerCommand,
+} from './codex-config.ts';
 import {pathExists} from './path-exists.ts';
 import {AUTO_APPROVED_TOOLS} from './mcp-tools.ts';
 import {runProcessSync, succeeded, type ProcessOutcome} from './subprocess.ts';
-
-const SERVER = 'pappardelle';
 
 export type McpInstallDeps = {
 	run: (command: string, args: string[]) => ProcessOutcome;
@@ -24,25 +29,84 @@ export type McpInstallDeps = {
 	print: (line: string) => void;
 };
 
-async function approveInCodex(deps: McpInstallDeps): Promise<void> {
-	const file = path.join(deps.codexHome, 'config.toml');
-	let config = (await deps.readFile(file)) ?? '';
-	let parsed: {mcp_servers?: Record<string, {tools?: Record<string, unknown>}>};
+type Registration = 'registered' | 'not-installed' | 'failed';
+
+function registrationOf(outcome: ProcessOutcome): Registration {
+	if (outcome.kind === 'not-found') return 'not-installed';
+	return succeeded(outcome) ? 'registered' : 'failed';
+}
+
+function codexConfigFile(deps: McpInstallDeps): string {
+	return path.join(deps.codexHome, 'config.toml');
+}
+
+/**
+ * Whether `codex mcp add` could drop something from `config`: Codex 0.179.0
+ * keeps only the command and args of a server it already has.
+ */
+function mcpAddLosesSettings(config: string): boolean {
 	try {
-		parsed = Bun.TOML.parse(config) as typeof parsed;
+		const {command, args, ...settings} = registeredServer(config) ?? {};
+		return Object.keys(settings).length > 0;
+	} catch {
+		// Codex reads some TOML that Bun doesn't, such as a 64-bit integer.
+		return config.includes(MCP_SERVER);
+	}
+}
+
+async function registerInCodex(
+	deps: McpInstallDeps,
+	add: () => Registration,
+): Promise<Registration> {
+	const file = codexConfigFile(deps);
+	const config = (await deps.readFile(file)) ?? '';
+	const args = ['mcp'];
+	const updated = withServerCommand(config, deps.serverCommand, args);
+	if (updated === undefined && !mcpAddLosesSettings(config)) return add();
+
+	const codex = registrationOf(deps.run('codex', ['--version']));
+	if (codex !== 'registered') return codex;
+
+	try {
+		if (updated === undefined)
+			throw new Error('Pappardelle cannot edit it in place');
+		if (updated !== config) await deps.writeFile(file, updated);
+		return 'registered';
+	} catch (error) {
+		deps.print(
+			`Left ${MCP_SERVER} in ${file} as it is, since changing it could lose your settings for it (${error instanceof Error ? error.message : String(error)}). Check by hand that it has command = ${JSON.stringify(deps.serverCommand)}, args = ${JSON.stringify(args)} and no url.`,
+		);
+		return 'failed';
+	}
+}
+
+async function approveInCodex(deps: McpInstallDeps): Promise<void> {
+	const file = codexConfigFile(deps);
+	let config = (await deps.readFile(file)) ?? '';
+	try {
+		const server = registeredServer(config);
+		// The user chose what happens to a tool they didn't name.
+		if (server?.default_tools_approval_mode !== undefined) {
+			deps.print(
+				`Left ${MCP_SERVER}'s tool approvals in ${file} alone, since you set its default_tools_approval_mode.`,
+			);
+			return;
+		}
+
+		const approved = new Set(Object.keys(server?.tools ?? {}));
+		// A second header for the same table makes Codex reject the file.
+		for (const tool of AUTO_APPROVED_TOOLS) {
+			if (!approved.has(tool))
+				config += `\n[mcp_servers.${MCP_SERVER}.tools.${tool}]\napproval_mode = "approve"\n`;
+		}
+
+		// So does a header that extends an inline table or a value.
+		registeredServer(config);
 	} catch {
 		deps.print(
-			`Could not parse ${file}; approve ${SERVER}'s companion and supervision tools there by hand.`,
+			`Could not add approvals to ${file}; approve ${MCP_SERVER}'s companion and supervision tools there by hand.`,
 		);
 		return;
-	}
-
-	// Read through a parser, since TOML spells one table many ways and a
-	// second header for it makes Codex reject the file.
-	const approved = parsed.mcp_servers?.[SERVER]?.tools ?? {};
-	for (const tool of AUTO_APPROVED_TOOLS) {
-		if (!(tool in approved))
-			config += `\n[mcp_servers.${SERVER}.tools.${tool}]\napproval_mode = "approve"\n`;
 	}
 
 	await deps.writeFile(file, config);
@@ -61,13 +125,13 @@ async function approveInAgy(deps: McpInstallDeps): Promise<void> {
 		settings = current === undefined ? {} : JSON.parse(current);
 	} catch {
 		deps.print(
-			`Could not parse ${file}; allow mcp(${SERVER}/companion_run) and the other companion tools by hand.`,
+			`Could not parse ${file}; allow mcp(${MCP_SERVER}/companion_run) and the other companion tools by hand.`,
 		);
 		return;
 	}
 
 	const allow = settings.permissions?.allow ?? [];
-	const rules = AUTO_APPROVED_TOOLS.map(tool => `mcp(${SERVER}/${tool})`);
+	const rules = AUTO_APPROVED_TOOLS.map(tool => `mcp(${MCP_SERVER}/${tool})`);
 	settings.permissions = {
 		...settings.permissions,
 		allow: [...allow, ...rules.filter(rule => !allow.includes(rule))],
@@ -78,6 +142,11 @@ async function approveInAgy(deps: McpInstallDeps): Promise<void> {
 type Agent = {
 	binary: string;
 	addArgs: (serverCommand: string) => string[];
+	/** Replaces a plain `mcp add`, which `add` runs. */
+	register?: (
+		deps: McpInstallDeps,
+		add: () => Registration,
+	) => Promise<Registration>;
 	approve?: (deps: McpInstallDeps) => Promise<void>;
 };
 
@@ -86,7 +155,8 @@ type Agent = {
 const AGENTS: Agent[] = [
 	{
 		binary: 'codex',
-		addArgs: command => ['mcp', 'add', SERVER, '--', command, 'mcp'],
+		addArgs: command => ['mcp', 'add', MCP_SERVER, '--', command, 'mcp'],
+		register: registerInCodex,
 		approve: approveInCodex,
 	},
 	{
@@ -95,7 +165,7 @@ const AGENTS: Agent[] = [
 			'mcp',
 			'add',
 			'--global',
-			SERVER,
+			MCP_SERVER,
 			'--',
 			command,
 			'mcp',
@@ -103,7 +173,7 @@ const AGENTS: Agent[] = [
 	},
 	{
 		binary: 'agy',
-		addArgs: command => ['mcp', 'add', SERVER, command, 'mcp'],
+		addArgs: command => ['mcp', 'add', MCP_SERVER, command, 'mcp'],
 		approve: approveInAgy,
 	},
 	{
@@ -113,7 +183,7 @@ const AGENTS: Agent[] = [
 		addArgs: command => [
 			'mcp',
 			'add',
-			SERVER,
+			MCP_SERVER,
 			'--exposure',
 			'direct',
 			'--',
@@ -127,9 +197,11 @@ const AGENTS: Agent[] = [
 export async function installMcpServer(deps: McpInstallDeps): Promise<number> {
 	let status = 0;
 	for (const agent of AGENTS) {
-		const result = deps.run(agent.binary, agent.addArgs(deps.serverCommand));
-		if (result.kind === 'not-found') continue;
-		if (!succeeded(result)) {
+		const add = () =>
+			registrationOf(deps.run(agent.binary, agent.addArgs(deps.serverCommand)));
+		const registration = (await agent.register?.(deps, add)) ?? add();
+		if (registration === 'not-installed') continue;
+		if (registration === 'failed') {
 			deps.print(
 				`Could not add the Pappardelle MCP server to ${agent.binary}.`,
 			);
@@ -156,7 +228,7 @@ export async function defaultMcpInstallDeps(): Promise<McpInstallDeps> {
 	const shim = path.join(home, '.local', 'bin', 'pappardelle');
 	return {
 		home,
-		codexHome: process.env['CODEX_HOME'] ?? path.join(home, '.codex'),
+		codexHome: codexHome(process.env),
 		serverCommand: (await pathExists(shim)) ? shim : 'pappardelle',
 		run(command, args) {
 			return runProcessSync(command, args, {output: 'ignore'});

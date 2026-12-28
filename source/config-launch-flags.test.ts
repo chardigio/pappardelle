@@ -144,6 +144,40 @@ test('isClaudeCommand matches bare names and paths, not wrappers', () => {
 	expect(isClaudeCommand('my-claude-wrapper')).toBe(false);
 });
 
+test('unwrapCommand given a home expands ~ and $HOME where the shell does', () => {
+	expect(
+		unwrapCommand(
+			`A=~/a HOME=~/work CODEX_HOME=~/.codex QUOTED="~/q" ~/bin/codex`,
+			'/home/me',
+		),
+	).toStrictEqual({
+		word: '/home/me/bin/codex',
+		env: {
+			A: '/home/me/a',
+			HOME: '/home/me/work',
+			CODEX_HOME: '/home/me/work/.codex',
+			QUOTED: '~/q',
+		},
+		unset: [],
+	});
+	expect(
+		unwrapCommand(
+			`A=$HOME/a B="${'$'}{HOME}/b" C='$HOME/c' D=$HOMEWORK/d E="$HOME"/e codex`,
+			'/home/me',
+		)?.env,
+	).toStrictEqual({
+		A: '/home/me/a',
+		B: '/home/me/b',
+		C: '$HOME/c',
+		D: '$HOMEWORK/d',
+		E: '/home/me/e',
+	});
+	// The shell expands env's arguments before env sets HOME.
+	expect(
+		unwrapCommand('env HOME=~/work CODEX_HOME=~/.codex codex', '/home/me')?.env,
+	).toStrictEqual({HOME: '/home/me/work', CODEX_HOME: '/home/me/.codex'});
+});
+
 test('unwrapCommand, isAgyCommand, and builtinAgentDefaults handle env wrappers', () => {
 	expect(
 		unwrapCommand('/usr/bin/env -u BAR FOO="1" /usr/local/bin/agy'),

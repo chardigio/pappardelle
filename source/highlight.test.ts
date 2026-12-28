@@ -331,13 +331,21 @@ const blockedSpace = (name: string, kind?: 'question') =>
 
 test('findNextFireSpaceKey walks grouped rows and wraps around', () => {
 	const rows: RailRow[] = [
-		{kind: 'space', space: spaceData('main', {isMainWorktree: true})},
+		{
+			kind: 'space',
+			space: spaceData('main', {isMainWorktree: true}),
+			place: {kind: 'alone'},
+		},
 		headerRow(3),
 		{kind: 'pending', space: spaceData('STA-0', {isPending: true})},
-		{kind: 'space', space: blockedSpace('STA-1')},
-		{kind: 'space', space: spaceData('STA-2')},
+		{kind: 'space', space: blockedSpace('STA-1'), place: {kind: 'alone'}},
+		{kind: 'space', space: spaceData('STA-2'), place: {kind: 'alone'}},
 		headerRow(1),
-		{kind: 'space', space: blockedSpace('STA-3', 'question')},
+		{
+			kind: 'space',
+			space: blockedSpace('STA-3', 'question'),
+			place: {kind: 'alone'},
+		},
 	];
 
 	// From main (0) -> STA-1
@@ -351,8 +359,8 @@ test('findNextFireSpaceKey walks grouped rows and wraps around', () => {
 test('findNextFireSpaceKey returns current space when it is the only fire space', () => {
 	const rows: RailRow[] = [
 		headerRow(2),
-		{kind: 'space', space: blockedSpace('STA-1')},
-		{kind: 'space', space: spaceData('STA-2')},
+		{kind: 'space', space: blockedSpace('STA-1'), place: {kind: 'alone'}},
+		{kind: 'space', space: spaceData('STA-2'), place: {kind: 'alone'}},
 	];
 	expect(findNextFireSpaceKey(rows, 1)).toBe('STA-1');
 });
@@ -360,8 +368,8 @@ test('findNextFireSpaceKey returns current space when it is the only fire space'
 test('findNextFireSpaceKey returns null when no spaces need attention', () => {
 	const rows: RailRow[] = [
 		headerRow(2),
-		{kind: 'space', space: spaceData('STA-1')},
-		{kind: 'space', space: spaceData('STA-2')},
+		{kind: 'space', space: spaceData('STA-1'), place: {kind: 'alone'}},
+		{kind: 'space', space: spaceData('STA-2'), place: {kind: 'alone'}},
 	];
 	expect(findNextFireSpaceKey(rows, 1)).toBeNull();
 	expect(findNextFireSpaceKey([], 0)).toBeNull();
@@ -369,12 +377,16 @@ test('findNextFireSpaceKey returns null when no spaces need attention', () => {
 
 test('findAdjacentSpaceKey skips headers and pending rows and wraps in both directions', () => {
 	const rows: RailRow[] = [
-		{kind: 'space', space: spaceData('main', {isMainWorktree: true})},
+		{
+			kind: 'space',
+			space: spaceData('main', {isMainWorktree: true}),
+			place: {kind: 'alone'},
+		},
 		headerRow(2),
 		{kind: 'pending', space: spaceData('STA-0', {isPending: true})},
-		{kind: 'space', space: spaceData('STA-1')},
+		{kind: 'space', space: spaceData('STA-1'), place: {kind: 'alone'}},
 		headerRow(1),
-		{kind: 'space', space: spaceData('STA-2')},
+		{kind: 'space', space: spaceData('STA-2'), place: {kind: 'alone'}},
 	];
 
 	// Forward (+1)

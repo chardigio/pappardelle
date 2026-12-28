@@ -33,6 +33,7 @@ function setup(overrides: Partial<WorkspaceRefreshDeps> = {}) {
 		statusKey: async key => `repo-${key}`,
 		getCachedIssue: issue,
 		readEmoji: async () => '🍝',
+		readMainEmoji: () => '👨‍🍳',
 		setSpaces(update) {
 			const next = update(spaces);
 			if (next !== spaces) publications.push(next);
@@ -87,6 +88,52 @@ test('membership publishes while main discovery and dirty status are pending', a
 	dirty.resolve(true);
 	await h.refresh.idle();
 	expect(h.spaces[0]!.isDirty).toBe(true);
+});
+
+test('a space names its parent only while the parent is open', async () => {
+	const open = new Set(['STA-1', 'STA-2']);
+	const h = setup({
+		readRegistry: async () => [...open],
+		readStations: () => ({
+			kind: 'stations',
+			stations: {
+				open,
+				starting: new Set(),
+				parents: new Map([
+					[
+						'STA-1',
+						{key: 'STA-1', parent: 'STA-2', kind: 'space', baseBranch: 'STA-2'},
+					],
+				]),
+			},
+		}),
+	});
+	const parents = () =>
+		Object.fromEntries(h.spaces.map(space => [space.name, space.parent]));
+	await h.settle();
+	expect(parents()).toStrictEqual({
+		main: undefined,
+		'STA-2': undefined,
+		'STA-1': 'STA-2',
+	});
+	open.delete('STA-2');
+	await h.settle();
+	expect(parents()).toStrictEqual({main: undefined, 'STA-1': undefined});
+	open.add('STA-2');
+	await h.settle();
+	expect(parents()['STA-1']).toBe('STA-2');
+});
+
+test('parent links that cannot be read are reported and leave the rail as it was', async () => {
+	const h = setup();
+	await h.settle();
+	const before = h.spaces;
+	const unreadable = new Error('disk I/O error');
+	h.deps.readRegistry = async () => ['STA-3'];
+	h.deps.readStations = () => ({kind: 'unreadable', error: unreadable});
+	await h.settle();
+	expect(h.errors).toStrictEqual([unreadable]);
+	expect(h.spaces).toBe(before);
 });
 
 test('first-paint gate publishes membership before workspace details', async () => {
@@ -318,6 +365,127 @@ test('metadata failures retain prior rows and a valid empty registry removes onl
 	h.deps.readRegistry = async () => [];
 	await h.settle();
 	expect(h.spaces).toStrictEqual([before[0]!]);
+});
+
+test("main's row takes the main emoji, and spaces their profile's", async () => {
+	const h = setup();
+	await h.settle();
+	expect(h.spaces.find(space => space.isMainWorktree)?.profileEmoji).toBe('👨‍🍳');
+	expect(h.spaces.find(space => space.name === 'STA-1')?.profileEmoji).toBe(
+		'🍝',
+	);
+});
+
+/** A tracker whose cache the test can read, over issues it can change. */
+function tracker(states: Record<string, string>) {
+	const cache = new Map<string, TrackerIssue>();
+	let gate: Promise<unknown> = Promise.resolve();
+	return {
+		states,
+		hold(until: Promise<unknown>) {
+			gate = until;
+		},
+		deps: {
+			getCachedIssue: (key: string) => cache.get(key) ?? null,
+			forgetIssue(key: string) {
+				cache.delete(key);
+			},
+			async fetchIssues(keys: string[]) {
+				const read = keys.map(key => [key, states[key]!] as const);
+				await gate;
+				for (const [key, type] of read)
+					cache.set(key, {
+						...issue(key),
+						state: {name: type, type, color: ''},
+					});
+			},
+		},
+	};
+}
+
+test('a space that left the list comes back without the issue it left with', async () => {
+	let names = ['STA-1'];
+	const issues = tracker({'STA-1': 'completed'});
+	const h = setup({readRegistry: async () => names, ...issues.deps});
+	const shown = () =>
+		h.publications.map(
+			spaces =>
+				spaces.find(space => space.name === 'STA-1')?.linearIssue?.state.type,
+		);
+	await h.settle();
+	expect(shown().at(-1)).toBe('completed');
+
+	names = [];
+	await h.settle();
+	h.publications.length = 0;
+	names = ['STA-1'];
+	issues.states['STA-1'] = 'started';
+	await h.settle();
+	expect(shown().at(-1)).toBe('started');
+	expect(shown()).not.toContain('completed');
+});
+
+test('a space that left before a config reload comes back without its old issue', async () => {
+	let names = ['STA-1', 'STA-2'];
+	const issues = tracker({'STA-1': 'completed', 'STA-2': 'started'});
+	const before = setup({readRegistry: async () => names, ...issues.deps});
+	await before.settle();
+	names = ['STA-2'];
+	await before.settle();
+	before.refresh.stop();
+
+	names = ['STA-1', 'STA-2'];
+	issues.states['STA-1'] = 'started';
+	const after = setup({readRegistry: async () => names, ...issues.deps});
+	await after.settle();
+	const shown = after.publications.map(
+		spaces =>
+			spaces.find(space => space.name === 'STA-1')?.linearIssue?.state.type,
+	);
+	expect(shown.at(-1)).toBe('started');
+	expect(shown).not.toContain('completed');
+});
+
+test('a space listed for the first time shows the issue already cached for it', async () => {
+	let names = ['STA-1'];
+	const issues = tracker({'STA-1': 'started', 'STA-2': 'started'});
+	await issues.deps.fetchIssues(['STA-2']);
+	const h = setup({readRegistry: async () => names, ...issues.deps});
+	await h.settle();
+
+	issues.hold(new Promise(() => {}));
+	names = ['STA-1', 'STA-2'];
+	await h.refresh.refresh();
+	expect(
+		h.publications.at(-1)?.find(space => space.name === 'STA-2')?.linearIssue
+			?.state.type,
+	).toBe('started');
+});
+
+test('a fetch still running as a space left does not bring its old issue back', async () => {
+	let names = ['STA-1', 'STA-2'];
+	const issues = tracker({'STA-1': 'completed', 'STA-2': 'started'});
+	const h = setup({readRegistry: async () => names, ...issues.deps});
+	await h.settle();
+
+	const slow = deferred<void>();
+	issues.hold(slow.promise);
+	await h.refresh.refresh();
+	await nextTurn();
+	names = ['STA-2'];
+	await h.refresh.refresh();
+	h.publications.length = 0;
+	names = ['STA-1', 'STA-2'];
+	issues.states['STA-1'] = 'started';
+	await h.refresh.refresh();
+	slow.resolve();
+	await h.refresh.idle();
+	const shown = h.publications.map(
+		spaces =>
+			spaces.find(space => space.name === 'STA-1')?.linearIssue?.state.type,
+	);
+	expect(shown.at(-1)).toBe('started');
+	expect(shown).not.toContain('completed');
 });
 
 test('stop suppresses late disk, tracker and hook publications', async () => {

@@ -1,5 +1,5 @@
 // The second gate on approving another space's prompt: a command that clears
-// the hard stops in approve-policy.ts, and any tool call the rules don't
+// the rules in approve-policy.ts, and any tool call the rules don't
 // place, is judged by a small model, so the policy stays open-ended without a
 // hand-kept list of safe programs. It approves by default and says no only to
 // what leaves the space. A check that fails to run says so, rather than no,

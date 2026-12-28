@@ -4,11 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {runProcess} from './subprocess.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {innerKillSession, type AsyncTmuxRunner} from './tmux.ts';
-import {tmuxResult} from './tmux-result.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -48,7 +47,7 @@ setTimeout(() => {
 	const utilsUrl = new URL('space-utils.ts', import.meta.url).href;
 	const simulatorUrl = new URL('qa-simulator.ts', import.meta.url).href;
 	const script = `
-import {killSpaceSessions, displayMessageInPaneAsync, initTmuxState} from ${JSON.stringify(tmuxUrl)};
+import {killSpaceSessions, displayMessageInPaneAsync, tmuxSpaces, tmuxViewer} from ${JSON.stringify(tmuxUrl)};
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
 import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
 import {newSpaceIdentity} from ${JSON.stringify(new URL('space-identity.ts', import.meta.url).href)};
@@ -57,7 +56,7 @@ import {QaSimulatorCleanup} from ${JSON.stringify(simulatorUrl)};
 await prepareStateDb({stateDir: process.env.CLOSE_STATE_DIR});
 const daos = createStateDaos({repo: 'fixture', stateDir: process.env.CLOSE_STATE_DIR});
 const {registry} = daos;
-initTmuxState(daos);
+const spaces = tmuxSpaces({daos, config: undefined, checkout: {repoName: 'fixture', mainRoot: process.cwd()}, innerSocket: 'pappardelle_inner'});
 for (const key of ['A', 'B'])
   await daos.spaceIdentities.record(newSpaceIdentity({repo: 'fixture', key, worktreePath: '/w/' + key, socket: 'pappardelle_inner'}));
 await registry.add('A');
@@ -75,7 +74,7 @@ const started = performance.now();
 const closed = await tearDownSpace('A', {
   markClosing: key => registry.markClosing(key),
   reopen: key => registry.reopen(key),
-  killSpaceSessions: key => killSpaceSessions(key),
+  killSpaceSessions: key => killSpaceSessions(spaces, key),
   cleanup: key => {
     cleanupJob = cleanup.delete(key).then(result => { cleaned = true; return result; });
     return cleanupJob;
@@ -86,7 +85,7 @@ const closed = await tearDownSpace('A', {
 const closeMs = performance.now() - started;
 const closeTicks = ticks;
 const cleanupPendingAtClose = !cleaned;
-await displayMessageInPaneAsync('%fixture', 'Session closed');
+await displayMessageInPaneAsync(tmuxViewer(spaces), '%fixture', 'Session closed');
 const cleanupResult = await cleanupJob;
 clearInterval(timer);
 console.log(JSON.stringify({closed, closeMs, closeTicks, cleanupPendingAtClose, cleanupResult, ticks, tickedAt, registered: registry.openSpaces()}));
@@ -161,22 +160,14 @@ console.log(JSON.stringify({closed, closeMs, closeTicks, cleanupPendingAtClose, 
 tmuxTest(
 	'real isolated tmux session close uses exact targets and tolerates already absent sessions',
 	async () => {
-		const dir = fs.mkdtempSync(
-			path.join(os.tmpdir(), 'pappardelle-close-tmux-'),
-		);
+		const dir = tempDir('pappardelle-close-tmux-');
 		const socket = path.join(dir, 'socket');
-		const run: AsyncTmuxRunner = async args =>
-			tmuxResult(
-				await runProcess('tmux', ['-S', socket, ...args.slice(2)], {
-					env: {...process.env, TMUX: ''},
-					timeoutMs: 5000,
-				}),
-			);
+		const tmuxRun = tmuxRunnerOn(socket);
+		const run: AsyncTmuxRunner = async args => tmuxRun(args.slice(2));
 		teardown(async () => {
 			try {
 				await execFileAsync('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
-			fs.rmSync(dir, {recursive: true, force: true});
 		});
 		await execFileAsync(
 			'tmux',
@@ -202,10 +193,10 @@ tmuxTest(
 			'fixture-AB',
 			'sleep 60',
 		]);
-		expect(await innerKillSession('fixture-A', run)).toEqual({
+		expect(await innerKillSession('fixture-A', socket, run)).toEqual({
 			kind: 'killed',
 		});
-		expect(await innerKillSession('fixture-A', run)).toEqual({
+		expect(await innerKillSession('fixture-A', socket, run)).toEqual({
 			kind: 'killed',
 		});
 		const {stdout} = await execFileAsync('tmux', [
@@ -216,10 +207,10 @@ tmuxTest(
 			'#{session_name}',
 		]);
 		expect(stdout.trim()).toBe('fixture-AB');
-		expect(await innerKillSession('fixture-AB', run)).toEqual({
+		expect(await innerKillSession('fixture-AB', socket, run)).toEqual({
 			kind: 'killed',
 		});
-		expect(await innerKillSession('fixture-AB', run)).toEqual({
+		expect(await innerKillSession('fixture-AB', socket, run)).toEqual({
 			kind: 'killed',
 		});
 	},

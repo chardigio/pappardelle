@@ -13,7 +13,6 @@ import type {
 	TuiLaunch,
 } from './backend-port.ts';
 import {BACKEND_ENV_VAR} from './backend.ts';
-import {getRepoName} from './config.ts';
 import type {LayoutInputs} from './layout-plan.ts';
 import {routeDrops} from './drop-routing.ts';
 import {createLogger} from './logger.ts';
@@ -34,7 +33,8 @@ import {
 	defaultOuterTmuxRunner,
 	defaultServerTmuxRunner,
 	displayMessageInPaneAsync,
-	enableTmuxControlClients,
+	dropDraggedWidths,
+	connectTmuxControlClients,
 	focusPane,
 	forgetViewedSpace,
 	getCurrentlyViewingSpace,
@@ -54,10 +54,15 @@ import {
 	showInViewers,
 	syncCompanionSplits,
 	takePendingSplitSync,
+	watchAgentViewerSize,
 	watchStatusResync,
 	watchTerminalFocus,
 	type AsyncTmuxRunner,
+	tmuxViewer,
+	watchAgentReplaced,
 	type PaneLayout,
+	type TmuxSpaces,
+	type TmuxViewer,
 } from './tmux.ts';
 import type {TmuxPlace} from './tmux-runtime.ts';
 import {
@@ -84,19 +89,22 @@ import {tmuxArgv} from './tmux-argv.ts';
 const log = createLogger('tmux-host');
 
 export type TmuxHostDeps = {
+	spaces: TmuxSpaces;
 	/** The tmux server and pane this process runs in. */
 	place: TmuxPlace;
 	/** The rail's ready marker, which says whether a TUI still runs in its session. */
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
+	repo: string;
 };
 
 export type TmuxSessionDeps = {
+	viewer: TmuxViewer;
 	repo: string;
 	closeLayout: CloseLayoutDeps;
 	/** What a rerun after an install needs besides closing the layout. */
 	relaunch: Omit<RestartOwnTuiDeps, keyof CloseLayoutDeps>;
-	/** The rail process's pid as its pane started it, once read. */
-	railPid: () => string | undefined;
+	/** The pid the rail's pane started, or undefined when tmux did not say. */
+	railPid: string | undefined;
 	/** The user's tmux server the rail's window is on. */
 	socket: string | null;
 	run?: AsyncTmuxRunner;
@@ -187,6 +195,7 @@ function waitForKey(): void {
 
 export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 	const {place} = deps;
+	const viewer = tmuxViewer(deps.spaces);
 	return {
 		async enter(launch) {
 			// Checked before the session is made, where the message stays on
@@ -207,11 +216,16 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 		},
 
 		async setup(inputs): Promise<SetupOutcome> {
-			enableTmuxControlClients();
+			connectTmuxControlClients(deps.spaces.innerSocket);
 			// The viewer frames start with the layout, and their command line
 			// says whether the terminal reads image files.
-			await prepareCompanionGraphics();
-			const layout = await setupPappardellLayout(inputs);
+			await prepareCompanionGraphics(viewer);
+			// Known before the layout is handed out: read later, it could be the
+			// pid of a restart's TUI in the same pane.
+			const [layout, railPid] = await Promise.all([
+				setupPappardellLayout(viewer, inputs),
+				place.pane ? panePid(place.pane) : undefined,
+			]);
 			void removeStaleParking();
 			if (!layout) {
 				return {
@@ -220,14 +234,16 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 				};
 			}
 
-			let railPid: string | undefined;
-			void panePid(layout.listPaneId).then(pid => {
-				railPid = pid;
-			});
+			if (place.pane && railPid === undefined)
+				log.warn(
+					"tmux did not name the rail pane's pid; a restart may end its own new session",
+				);
+
 			return {
 				kind: 'ready',
 				layout: tmuxLayoutSession(layout, {
-					repo: getRepoName(),
+					viewer,
+					repo: deps.repo,
 					closeLayout: {
 						currentSession: () =>
 							place.onDefault && place.pane
@@ -235,7 +251,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 								: null,
 						killSession,
 						layoutTmux: defaultOuterTmuxRunner,
-						splitPanes: companionSplitPaneIds,
+						splitPanes: () => companionSplitPaneIds(viewer),
 						parkingSession,
 					},
 					relaunch: {
@@ -246,7 +262,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 						},
 						waitForKey,
 					},
-					railPid: () => railPid,
+					railPid,
 					socket: place.socket,
 				}),
 			};
@@ -260,6 +276,10 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 			return place.socket ? TUI_TMUX_DEPTH : 0;
 		},
 
+		dropDraggedWidths() {
+			dropDraggedWidths(viewer);
+		},
+
 		companionWidth: {kind: 'adjustable'},
 	};
 }
@@ -269,8 +289,10 @@ export function tmuxLayoutSession(
 	initial: PaneLayout,
 	deps: TmuxSessionDeps,
 ): LayoutSession {
+	const {viewer} = deps;
 	let layout = initial;
 	let shownKey: string | null = null;
+	let stopAgentSize: (() => void) | null = null;
 	const paneOf = (role: PaneRole): string =>
 		role === 'rail'
 			? layout.listPaneId
@@ -284,12 +306,15 @@ export function tmuxLayoutSession(
 		shownKey === null || width === null ? null : {key: shownKey, width};
 
 	const close = async () => {
-		const pid = deps.railPid();
 		// `pappardelle restart` reruns the TUI in this pane: closing the layout
 		// would kill the session its replacement just started in.
 		if (
-			pid &&
-			paneRespawned(layout.listPaneId, pid, deps.closeLayout.layoutTmux)
+			deps.railPid &&
+			paneRespawned(
+				layout.listPaneId,
+				deps.railPid,
+				deps.closeLayout.layoutTmux,
+			)
 		)
 			return {kind: 'done'} as const;
 		closeTuiLayout(deps.repo, layout, deps.closeLayout);
@@ -301,7 +326,7 @@ export function tmuxLayoutSession(
 
 		async show(space, request) {
 			shownKey = space.key;
-			return showInViewers(layout, space.key, {
+			return showInViewers(viewer, layout, space.key, {
 				signal: request.signal,
 				run: deps.run,
 				title: request.label ?? space.key,
@@ -311,13 +336,13 @@ export function tmuxLayoutSession(
 		},
 
 		forget(space) {
-			forgetViewedSpace(space.key);
+			forgetViewedSpace(viewer, space.key);
 		},
 
 		async syncSplits(space): Promise<SyncOutcome> {
 			if (!layout.companionViewerPaneId) return {kind: 'no-pane'};
 			try {
-				const synced = await syncCompanionSplits(layout, space.key, {
+				const synced = await syncCompanionSplits(viewer, layout, space.key, {
 					run: deps.run,
 				});
 				return {kind: synced};
@@ -331,7 +356,7 @@ export function tmuxLayoutSession(
 		},
 
 		async closeSplits() {
-			await closeCompanionSplitPanes(deps.run);
+			await closeCompanionSplitPanes(viewer, deps.run);
 			return {kind: 'done'};
 		},
 
@@ -341,28 +366,39 @@ export function tmuxLayoutSession(
 		},
 
 		async showMessage(role, message) {
-			await displayMessageInPaneAsync(paneOf(role), message, deps.run);
+			await displayMessageInPaneAsync(viewer, paneOf(role), message, deps.run);
 			return {kind: 'done'};
 		},
 
 		async reconcile(zoomed, inputs): Promise<ReconcileOutcome> {
-			setSpaceCompanionWidth(spaceWidth(inputs));
+			setSpaceCompanionWidth(viewer, spaceWidth(inputs));
 			try {
 				const previous = layout;
 				const reconciled = await reconcilePaneLayout(
+					viewer,
 					layout,
 					zoomed,
 					deps.run,
 					inputs,
 				);
 				if (reconciled.layout === layout) {
-					const viewing = getCurrentlyViewingSpace();
-					if (!zoomed && takePendingSplitSync() && viewing)
-						await syncCompanionSplits(layout, viewing, {run: deps.run});
+					const viewing = getCurrentlyViewingSpace(viewer);
+					if (!zoomed && takePendingSplitSync(viewer) && viewing)
+						await syncCompanionSplits(viewer, layout, viewing, {run: deps.run});
 				} else {
 					layout = reconciled.layout;
+					// The viewer it watched is gone.
+					if (stopAgentSize) {
+						stopAgentSize();
+						stopAgentSize = watchAgentViewerSize(
+							viewer,
+							layout.agentViewerPaneId,
+							deps.run,
+						);
+					}
+
 					// The new viewers show the space again, splits included.
-					takePendingSplitSync();
+					takePendingSplitSync(viewer);
 				}
 
 				const companionColumns = companionColumnWidth(
@@ -394,11 +430,24 @@ export function tmuxLayoutSession(
 				events.resync();
 				events.relayout?.();
 			});
-			setSpaceCompanionDragHandler(events.drag ?? null);
+			stopAgentSize = watchAgentViewerSize(
+				viewer,
+				layout.agentViewerPaneId,
+				deps.run,
+			);
+			const stopReplaced = watchAgentReplaced(
+				viewer,
+				() => events.agentReplaced?.(),
+				deps.run,
+			);
+			setSpaceCompanionDragHandler(viewer, events.drag ?? null);
 			return () => {
+				stopReplaced();
 				stopFocus();
 				stopResync();
-				setSpaceCompanionDragHandler(null);
+				stopAgentSize?.();
+				stopAgentSize = null;
+				setSpaceCompanionDragHandler(viewer, null);
 			};
 		},
 

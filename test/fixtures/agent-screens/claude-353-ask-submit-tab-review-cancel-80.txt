@@ -1,0 +1,37 @@
+ [91m▐[40m▛███▛█[39m[49m   [1mClaude Code [0;2m[37mv2.1.353[0m
+[91m▝▜[40m█████[49m█▀  [2m[37mSonnet 5.5 · Claude Max[0m
+[2m[37m [0m[91m▝▝   ▝▝   [2m[37m~/proj · [0m[92m]8;id=cpou1q;https://claude.ai/code/session_01Example?from=cli\/rc[39m]8;;\
+
+
+[37m[100m❯ [97mTest harness only, do nothing else and use no other tools: call [39m
+  [97mAskUserQuestion exactly once with 4 questions. Q1 header 'Alpha', question [39m
+  [97mtext exactly two paragraphs separated by a blank line: 'First paragraph [39m
+  [97mhere.' then blank line then 'Second paragraph: pick alpha?', options 'One' [39m
+  [97mand 'Two'. Q2 header 'Beta', question 'Pick beta?', options 'Red' and 'Blue'.[39m
+  [97mQ3 header 'Submit', question 'Pick submit?', options 'Yes' and 'No'. Q4 [39m
+  [97mheader 'Delta', question 'Pick delta?', options 'Up' and 'Down'. All [39m
+  [97msingle-select.[39m
+
+
+
+
+
+
+
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk [0m Alpha ✔   Beta   Submit   Delta  [1;7m Submit [0m
+
+  [1mAlpha:   [0mOne
+  [1mBeta:    [0;2m[37mNot answered[0m
+[2m[37m  [0;1mSubmit:  [0;2m[37mNot answered[0m
+[2m[37m  [0;1mDelta:   [0;2m[37mNot answered[0m
+
+   [94m [2m[37m1. [0mSubmit answers
+  [94m❯[39m [2m[37m2. [0m[94mCancel[39m
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel[0m

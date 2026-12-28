@@ -18,6 +18,8 @@ export type FakeCore = {
 	dropClients(): void;
 	/** Sends a notification to every client subscribed with `events.subscribe`. */
 	notify(method: string, params: unknown): void;
+	/** How many clients hold a subscription open. */
+	subscriberCount(): number;
 	stop(): Promise<void>;
 };
 
@@ -97,6 +99,7 @@ export async function startFakeCore(
 				client.write(`${JSON.stringify({jsonrpc: '2.0', method, params})}\n`);
 			}
 		},
+		subscriberCount: () => subscribers.size,
 		async stop() {
 			if (stopped) return;
 			stopped = true;

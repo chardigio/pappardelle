@@ -1,16 +1,15 @@
 import {test, expect} from 'bun:test';
-import type {ConfigLoad, PappardelleConfig} from './config.ts';
+import {testConfig} from '../test/helpers/config-fixtures.ts';
+import type {ConfigLoad} from './config.ts';
 import {cliSpaceKey} from './cli-space-key.ts';
 
-const config: PappardelleConfig = {
-	version: 1,
-	team_prefix: 'ABC',
-	profiles: {},
-};
+const config = testConfig({team_prefix: 'ABC'});
 const valid: ConfigLoad = {kind: 'valid', config};
 const invalid: ConfigLoad = {
 	kind: 'invalid',
-	errors: ['agent_profiles.opus.model: must be a string'],
+	errors: [
+		{path: ['agent_profiles', 'opus', 'model'], message: 'must be a string'},
+	],
 };
 const noBeadsPrefix = async () => undefined;
 
@@ -28,7 +27,9 @@ test('a bare number is refused while the config is invalid', async () => {
 		await cliSpaceKey('42', invalid, 'linear', noBeadsPrefix),
 	).toStrictEqual({
 		kind: 'invalid-config',
-		errors: ['agent_profiles.opus.model: must be a string'],
+		errors: [
+			{path: ['agent_profiles', 'opus', 'model'], message: 'must be a string'},
+		],
 	});
 });
 

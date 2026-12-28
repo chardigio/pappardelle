@@ -38,6 +38,7 @@ type Columns = {
 	recap_last_assistant_excerpt: string | null;
 	agent_profile: string | null;
 	agent_is_claude: 0 | 1 | null;
+	station_chef: 0 | 1 | null;
 };
 
 type Row = Columns & {updated_at: string | null};
@@ -63,6 +64,7 @@ const EMPTY: Columns = {
 	recap_last_assistant_excerpt: null,
 	agent_profile: null,
 	agent_is_claude: null,
+	station_chef: null,
 };
 
 const COLUMN_NAMES = Object.keys(EMPTY) as Array<keyof Columns>;
@@ -98,6 +100,9 @@ function columnsOf(patch: SpaceStatePatch): Partial<Columns> {
 		columns.agent_profile = patch.agentProfile?.name ?? null;
 		columns.agent_is_claude = booleanColumn(patch.agentProfile?.isClaude);
 	}
+
+	if ('stationChef' in patch)
+		columns.station_chef = booleanColumn(patch.stationChef);
 
 	return columns;
 }
@@ -151,6 +156,9 @@ function toState(row: Row | null, links: SpacePrLink[]): SpaceState | null {
 						isClaude: stored.agent_is_claude === 1,
 					},
 				}),
+		...(stored.station_chef === null
+			? {}
+			: {stationChef: stored.station_chef === 1}),
 	};
 }
 
@@ -204,6 +212,15 @@ export class SqliteSpaceStateDao implements SpaceStateDao {
 	replace(key: string, state: SpaceState | null): void {
 		this.delete(key);
 		if (state) this.insert(key, state);
+	}
+
+	/**
+	 * Take the space's station-chef mark off. False when it had none. For a
+	 * caller inside a write transaction.
+	 */
+	clearStationChef(key: string): boolean {
+		if (this.row(key)?.station_chef !== 1) return false;
+		return this.apply(key, {station_chef: null}, this.clock().toISOString());
 	}
 
 	/** Set the columns that differ from the row. False when none do. */

@@ -9,11 +9,10 @@ import {
 	writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {isAlive, stopProcessesNaming} from '../test/helpers/processes.ts';
+import {stopPids, stopProcessesNaming} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {
@@ -95,10 +94,7 @@ function fixture(python: boolean, staleNode = false) {
 		} catch {}
 		// kill-server returns before pane processes exit, and an exiting pane can
 		// still write under the directory while it is being removed.
-		const deadline = Date.now() + 5000;
-		while (panePids.some(pid => isAlive(pid)) && Date.now() < deadline) {
-			await delay(50);
-		}
+		await stopPids(panePids, 5000);
 
 		// A monitor that outlived its pane would start a daemon once the hub
 		// served here is gone, and one still stopping writes under the root.
@@ -125,19 +121,20 @@ function fixture(python: boolean, staleNode = false) {
 			worker,
 			`
 import {execFileSync} from 'node:child_process';
-import {agentStartPolicy, ensureAgentSession, initTmuxState} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/tmux.ts')).href)};
+import {ensureAgentSession, tmuxSpaces} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/tmux.ts')).href)};
+import {agentStartPolicy} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'test/helpers/tmux-attach.ts')).href)};
 import {createStateDaos} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/state-daos.ts')).href)};
 import {prepareStateDb} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/state-prepare.ts')).href)};
 import {buildSpawnEnv} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/spawn-env.ts')).href)};
 import {newSpaceIdentity} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/space-identity.ts')).href)};
-import {statusSocket} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/program-status-monitor.ts')).href)};
+import {readInnerSocket} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/state-env.ts')).href)};
 const profile = ${JSON.stringify(profile)};
 await prepareStateDb({stateDir: ${JSON.stringify(stateDir)}});
 const daos = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(stateDir)}});
-initTmuxState(daos);
-await daos.spaceIdentities.record(newSpaceIdentity({repo: 'repo', key: 'TEST-1', worktreePath: process.cwd(), socket: statusSocket()}));
+const spaces = tmuxSpaces({daos, config: undefined, checkout: {repoName: 'repo', mainRoot: process.cwd()}, innerSocket: readInnerSocket(process.env)});
+await daos.spaceIdentities.record(newSpaceIdentity({repo: 'repo', key: 'TEST-1', worktreePath: process.cwd(), socket: readInnerSocket(process.env)}));
 if (${JSON.stringify(launcher)} === 'tui') {
-  const launched = await ensureAgentSession('TEST-1', agentStartPolicy('TEST-1', {worktreePath: process.cwd(), skipPermissions: false, profile}));
+  const launched = await ensureAgentSession(spaces, 'TEST-1', agentStartPolicy(spaces, 'TEST-1', {worktreePath: process.cwd(), skipPermissions: false, profile}));
   if (launched.kind !== 'started' && launched.kind !== 'running') throw new Error('Launch failed');
 } else {
   // idow records the agent profile before it starts the session.
@@ -307,6 +304,38 @@ for (const launcher of ['tui', 'shell'] as const) {
 			},
 		);
 	}
+	tmuxTest(
+		`${launcher} agent runs again when its pane is respawned, and is monitored anew`,
+		async () => {
+			const h = fixture(false);
+			h.launch(launcher, h.blockedAgent);
+			await untilUp(
+				() => h.status()?.info.status === 'blocked',
+				'initial blocked report',
+			);
+			const started = path.join(h.root, 'started');
+			rmSync(started);
+			h.tmux('respawn-pane', '-k', '-t', '=agent-repo-TEST-1:');
+			await untilUp(() => existsSync(started), 'the agent to run again');
+
+			h.launch(launcher, h.blockedAgent);
+			h.tmux('send-keys', '-t', '=agent-repo-TEST-1:', 'reply', 'Enter');
+			const pid = h
+				.tmux(
+					'display-message',
+					'-p',
+					'-t',
+					'=agent-repo-TEST-1:',
+					'#{pane_pid}',
+				)
+				.trim();
+			await untilUp(
+				() => h.status()?.pane.pid === pid && h.status()?.atShell === true,
+				'the new agent to be seen to end',
+			);
+			expect().pass();
+		},
+	);
 	for (const isClaude of [true, false]) {
 		tmuxTest(
 			`${launcher} records the primary session for a ${isClaude ? 'Claude' : 'Codex'} profile and rejects a nested agent`,

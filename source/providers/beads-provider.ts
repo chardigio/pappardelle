@@ -1,31 +1,37 @@
 import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {getMainRepoRoot} from '../config.ts';
+import {mainRootOf, readCheckout} from '../space-target.ts';
 import {issueKeyPrefix} from '../issue-utils.ts';
 import {createLogger, dismissRecentErrors} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
 import {
-	runProcess,
+	ProcessError,
+	runTiedProcess,
 	stdoutOf,
 	succeeded,
 	type ProcessOutcome,
 } from '../subprocess.ts';
-import {viewIssue} from '../popup/issue-viewer.ts';
 import {unwrapBeadsJson} from './beads-json.ts';
 import {pLimit} from './concurrency.ts';
+import {issueRead} from './issue-read.ts';
+import {MAX_RETRIES, withRetries, type SleepFn} from './retry.ts';
 import {StateColorCache} from './state-color-cache.ts';
+import {trackerWrite} from './tracker-write.ts';
 import type {
+	IssuePopup,
+	IssueLineage,
+	IssueLineageLookup,
 	IssueTrackerProvider,
+	OnTimeout,
 	TrackerIssue,
 	TrackerState,
 	TrackerProviderName,
+	TrackerWrite,
 } from './types.ts';
 
 const log = createLogger('beads-provider');
 const CACHE_TTL_MS = 60_000;
-export const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 500;
 // Long enough that a missing bd isn't spawned on every rail poll.
 const BD_MISSING_RETRY_MS = 30_000;
 const BD_MISSING_WARNING = `bd binary not found on PATH — beads is unavailable until it is, checked every ${BD_MISSING_RETRY_MS / 1000} s. Install beads or check your PATH.`;
@@ -174,11 +180,33 @@ export function mapBeadsIssue(raw: Record<string, unknown>): TrackerIssue {
 	};
 }
 
-export function buildIssuePopupArgv(
-	mainRoot: string,
-	issueKey: string,
-): string[] {
-	return ['bd', '-C', mainRoot, 'show', `--id=${issueKey}`, '--long'];
+const EPIC_ISSUE_TYPE = 'epic';
+
+// The error `bd show` puts in its JSON on stdout for an ID it has no issue
+// for; stderr only has a note for people.
+const NO_SUCH_ISSUE = 'no issues found matching the provided IDs';
+
+function bdFoundNoIssue(err: unknown): boolean {
+	if (!(err instanceof ProcessError) || err.outcome.kind !== 'exited')
+		return false;
+	try {
+		return unwrapBeadsJson(err.outcome.stdout).some(
+			row => row['error'] === NO_SUCH_ISSUE,
+		);
+	} catch {
+		return false;
+	}
+}
+
+export function beadsLineage(
+	raw: Record<string, unknown>,
+): IssueLineage | null {
+	const issueType = stringField(raw, 'issue_type');
+	if (!issueType) return null;
+	return {
+		kind: issueType === EPIC_ISSUE_TYPE ? 'epic' : 'issue',
+		parent: stringField(raw, 'parent') || null,
+	};
 }
 
 export type CliExecutor = (
@@ -187,8 +215,6 @@ export type CliExecutor = (
 	options: {timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv},
 ) => Promise<ProcessOutcome>;
 
-export type SleepFn = (ms: number) => Promise<void>;
-
 export type BeadsProviderOptions = {
 	execCli?: CliExecutor;
 	sleepFn?: SleepFn;
@@ -196,6 +222,11 @@ export type BeadsProviderOptions = {
 	resolveCwd?: () => string;
 	now?: () => number;
 };
+
+type ShownIssue =
+	| {kind: 'row'; row: Record<string, unknown>}
+	| {kind: 'no-row'}
+	| {kind: 'bd-missing'};
 
 export class BeadsProvider implements IssueTrackerProvider {
 	get name(): TrackerProviderName {
@@ -217,10 +248,10 @@ export class BeadsProvider implements IssueTrackerProvider {
 	private currentUserCache?: Promise<string | undefined>;
 
 	constructor({
-		execCli = runProcess,
+		execCli = runTiedProcess,
 		sleepFn = Bun.sleep,
 		stateColorCache = new StateColorCache(),
-		resolveCwd = getMainRepoRoot,
+		resolveCwd = () => mainRootOf(readCheckout(process.env)),
 		now = Date.now,
 	}: BeadsProviderOptions = {}) {
 		this.execCli = execCli;
@@ -286,6 +317,33 @@ export class BeadsProvider implements IssueTrackerProvider {
 		);
 	}
 
+	/**
+	 * What `bd show` gave for one issue. Throws once the retries are spent, or
+	 * at the first timeout when `onTimeout` is `give-up`.
+	 */
+	private async showIssue(
+		issueKey: string,
+		onTimeout: OnTimeout,
+	): Promise<ShownIssue> {
+		const {args, timeoutMs} = issueRead.beads(issueKey);
+		return withRetries(
+			async () => {
+				const output = await this.runBd(args, timeoutMs);
+				if (output === undefined) return {kind: 'bd-missing'};
+				const rows = unwrapBeadsJson(output);
+				const row = rows.find(r => r['id'] === issueKey) ?? rows[0];
+				return row ? {kind: 'row', row} : {kind: 'no-row'};
+			},
+			{
+				what: `bd show ${issueKey}`,
+				log,
+				sleepFn: this.sleepFn,
+				onTimeout,
+				isFinal: bdFoundNoIssue,
+			},
+		);
+	}
+
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
 		if (this.bdStillMissing()) return this.getIssueCached(issueKey);
 
@@ -301,53 +359,48 @@ export class BeadsProvider implements IssueTrackerProvider {
 			return cached.issue;
 		}
 
-		let lastError: unknown;
-		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-			try {
-				// `--id=` rather than a positional: an ID whose prefix starts with
-				// a dash reaches bd's flag parser as a flag ("unknown shorthand
-				// flag: 'e' in -eird-xyz"). Subcommands with no --id take `--`
-				// instead; see closeIssue.
-				const output = await this.runBd(
-					['show', `--id=${issueKey}`, '--json'],
-					20_000,
-				);
-				if (output === undefined) return this.getIssueCached(issueKey);
-
-				const rows = unwrapBeadsJson(output);
-				const row =
-					rows.find(r => r['id'] === issueKey) ?? rows[0] ?? undefined;
-				if (!row) {
-					this.issueCache.set(issueKey, {issue: null, timestamp: this.now()});
-					return null;
-				}
-
-				const issue = mapBeadsIssue(row);
+		try {
+			const shown = await this.showIssue(issueKey, 'retry');
+			if (shown.kind === 'bd-missing') return this.getIssueCached(issueKey);
+			if (shown.kind === 'row') {
+				const issue = mapBeadsIssue(shown.row);
 				this.failingIssues.delete(issueKey);
 				this.cache(issue, issueKey);
 				log.debug(`Fetched beads issue ${issueKey}: ${issue.title}`);
 				return issue;
-			} catch (err) {
-				lastError = err;
-				if (attempt < MAX_RETRIES) {
-					log.debug(
-						`Fetch beads issue ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-					);
-					await this.sleepFn(RETRY_DELAY_MS);
-				}
+			}
+		} catch (err) {
+			const message = `Failed to fetch beads issue ${issueKey} after ${MAX_RETRIES} attempts`;
+			const error = sanitizeSubprocessError(err);
+			if (this.failingIssues.has(issueKey)) {
+				log.info(`${message}: ${error.message}`);
+			} else {
+				this.failingIssues.add(issueKey);
+				log.warn(message, error);
 			}
 		}
 
-		const message = `Failed to fetch beads issue ${issueKey} after ${MAX_RETRIES} attempts`;
-		const error = sanitizeSubprocessError(lastError);
-		if (this.failingIssues.has(issueKey)) {
-			log.info(`${message}: ${error.message}`);
-		} else {
-			this.failingIssues.add(issueKey);
-			log.warn(message, error);
-		}
 		this.issueCache.set(issueKey, {issue: null, timestamp: this.now()});
 		return null;
+	}
+
+	async getIssueLineage(issueKey: string): Promise<IssueLineageLookup> {
+		if (this.bdStillMissing()) return {kind: 'unavailable'};
+		try {
+			const shown = await this.showIssue(issueKey, 'give-up');
+			if (shown.kind === 'bd-missing') return {kind: 'unavailable'};
+			const lineage = shown.kind === 'row' ? beadsLineage(shown.row) : null;
+			if (lineage) return {kind: 'lineage', lineage};
+			log.warn(`bd show gave no issue type for ${issueKey}`);
+		} catch (err) {
+			if (bdFoundNoIssue(err)) return {kind: 'not-found'};
+			log.warn(
+				`Failed to read the lineage of beads issue ${issueKey}`,
+				sanitizeSubprocessError(err),
+			);
+		}
+
+		return {kind: 'unavailable'};
 	}
 
 	async getIssues(
@@ -423,13 +476,17 @@ export class BeadsProvider implements IssueTrackerProvider {
 		);
 	}
 
+	forgetIssue(issueKey: string): void {
+		this.issueCache.delete(issueKey);
+	}
+
 	clearCache(): void {
 		this.issueCache.clear();
 	}
 
 	/**
 	 * Beads issues are local — there is nothing to open in a browser. The rail's
-	 * `o` key goes through `openIssue()` instead; this stays empty so any caller
+	 * `o` key goes through `issuePopup()` instead; this stays empty so any caller
 	 * that still reaches for a URL degrades to "no link" rather than launching a
 	 * browser at a bogus address.
 	 */
@@ -437,8 +494,18 @@ export class BeadsProvider implements IssueTrackerProvider {
 		return '';
 	}
 
-	openIssue(issueKey: string): void {
-		viewIssue(buildIssuePopupArgv(this.resolveCwd(), issueKey), issueKey);
+	issuePopup(issueKey: string): IssuePopup {
+		return {
+			argv: [
+				'bd',
+				'-C',
+				this.resolveCwd(),
+				'show',
+				`--id=${issueKey}`,
+				'--long',
+			],
+			title: issueKey,
+		};
 	}
 
 	async searchAssignedIssues(
@@ -608,6 +675,26 @@ export class BeadsProvider implements IssueTrackerProvider {
 		}
 	}
 
+	async setIssueParent(
+		issueKey: string,
+		parentKey: string,
+	): Promise<TrackerWrite> {
+		return this.update(issueKey, `--parent=${parentKey}`);
+	}
+
+	async makeIssueEpic(issueKey: string): Promise<TrackerWrite> {
+		return this.update(issueKey, '--type=epic');
+	}
+
+	private async update(issueKey: string, flag: string): Promise<TrackerWrite> {
+		const written = await trackerWrite(
+			async () => this.runBd(['update', flag, '--', issueKey], 30_000),
+			'bd',
+		);
+		if (written.kind === 'written') this.issueCache.delete(issueKey);
+		return written;
+	}
+
 	async createComment(issueKey: string, body: string): Promise<boolean> {
 		if (this.bdStillMissing()) return false;
 
@@ -636,28 +723,23 @@ export class BeadsProvider implements IssueTrackerProvider {
 		}
 
 		try {
-			let lastError: unknown;
-			for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-				try {
-					const posted = await this.runBd(
+			const posted = await withRetries(
+				async () =>
+					this.runBd(
 						['comments', 'add', '-f', bodyPath, '--', issueKey],
 						30_000,
-					);
-					return posted !== undefined;
-				} catch (err) {
-					lastError = err;
-					if (attempt < MAX_RETRIES) {
-						log.debug(
-							`Post comment on beads ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-						);
-						await this.sleepFn(RETRY_DELAY_MS);
-					}
-				}
-			}
-
+					),
+				{
+					what: `Post comment on beads ${issueKey}`,
+					log,
+					sleepFn: this.sleepFn,
+				},
+			);
+			return posted !== undefined;
+		} catch (err) {
 			log.warn(
 				`Failed to post comment on beads ${issueKey} after ${MAX_RETRIES} attempts`,
-				sanitizeSubprocessError(lastError),
+				sanitizeSubprocessError(err),
 			);
 			return false;
 		} finally {

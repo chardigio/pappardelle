@@ -1,0 +1,40 @@
+[100m  [97mtouch [39m                    
+  [97mqa-perm-file-$(date +%s)[39m  
+
+[49m  [2m[37mDid not run [0;1m[37m1 [0;2m[37mcall
+  ⎿  $ curl -s -o /dev/null
+[0m     [2m[37mhttp://localhost:1/qa-t
+[0m     [2m[37mest && touch
+[0m     [2m[37mqa-perm-file-$(date
+[0m     [2m[37m+%s)
+  ⎿  Interrupted · What sho…
+
+[0m[37m[100m❯ [97mTest harness only: use [39m   
+  [97mthe Write tool once to [39m   
+  [97mcreate qa-note.txt [39m       
+  [97mcontaining the word hi, [39m  
+  [97mnothing else.[39m             
+
+[2m[37m[49m● [0mWriting qa-note.txt
+  [2m[37m⎿  Write(qa-note.txt)
+
+[0m[94m────────────────────────────
+ [1mCreate file
+ [0;2m[37mqa-note.txt
+
+[0m[37m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  [2m1 [0m[37mhi
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ [39mDo you want to create
+ [1mqa-note.txt[0m?
+ [94m❯ [2m[37m1. [0m[94mYes
+   [2m[37m2. [0mYes, and switch to
+      [1maccept edits
+[0m      [1m(auto-approve file
+[0m      [1medits and common file
+[0m      [1mcommands) [0mfor this
+      session [1m(shift+tab)
+   [0;2m[37m3. [0mNo
+
+ [2m[37mtab to am… · esc to cancel

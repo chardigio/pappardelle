@@ -1,0 +1,45 @@
+[100m  [97mquestion asks something short like [39m
+  [97m'Keep the init command?' with two [39m
+  [97moptions Yes and No. Do nothing else.[39m
+[49m  [2m[37m⎿  [0;1m[37m1 [0;2m[37mskill available[0m
+
+[37m● [39mDeclined to answer Claude's questions:
+  [2m[37m⎿  [0m[37m· Keep the init command? (Yes / No)
+[39m     [37m· Keep the drag widths? (Yes / No)[39m
+[37m     · Keep the held display? (Yes / No)
+     · Keep the attach viewer? (Yes /[39m
+[37m     No)[39m
+
+[37m[100m❯ [97mAsk the same four questions again [39m
+  [97mwith AskUserQuestion, same headers. [39m
+  [97mDo nothing else.[39m
+
+[37m[49m● [39mDeclined to answer Claude's questions:
+  [2m[37m⎿  [0m[37m· Keep the init command? (Yes / No)
+[39m     [37m· Keep the drag widths? (Yes / No)[39m
+[37m     · Keep the held display? (Yes / No)
+     · Keep the attach viewer? (Yes /[39m
+[37m     No)[39m
+
+[37m[100m❯ [97mCall AskUserQuestion once with three [39m
+  [97mquestions whose headers are exactly [39m
+  [97m'Initialization command for [39m
+  [97mpartners', 'Drag widths', 'Held [39m
+  [97mdisplay'. Options Yes and No each. Do[39m
+  [97mnothing else.[39m
+
+[49m  Thinking for [1m2s[0m, working…
+
+────────────────────────────────────────
+  [1mAsk [7m Initialization command … [0m
+   Drag widths   Held display
+   Submit
+
+  Keep the init command for partners?
+  [94m❯ [2m[37m1. [0m[94mYes
+       [2m[37mKeep it[0m
+    [2m[37m2. [0mNo
+       [2m[37mRemove it[0m
+    [2m[37m3. [0m[37mType something else[39m
+
+  [2m[37menter to select · esc to cancel[0m

@@ -43,16 +43,13 @@ import {
 } from './rail-input.ts';
 import {
 	createLogger,
-	subscribeToErrors,
-	clearRecentErrors,
-	dismissRecentErrors,
-	getRecentErrors,
 	isErrorEntry,
 	setStderrTerminalPassthrough,
 	type LogEntry,
 } from './logger.ts';
 
 const log = createLogger('app');
+const partnerLog = createLogger('partners');
 
 const SCRIPTS_DIR = scriptsDir;
 
@@ -60,13 +57,8 @@ const SCRIPTS_DIR = scriptsDir;
 // part that names what went wrong.
 const IDE_ERROR_HEADER_CHARS = 40;
 
-import {
-	claimIssue,
-	getIssueCached,
-	getIssues,
-	searchAssignedIssues,
-} from './tracker.ts';
-import {initStateColorOverrides} from './state-color-override.ts';
+import type {IssueReads} from './tracker.ts';
+import type {IssueTrackerProvider} from './providers/types.ts';
 import {
 	filterByLabels,
 	filterByKeyPrefixes,
@@ -74,7 +66,6 @@ import {
 	sortIssuesByCreatedAt,
 	watchlistSourceId,
 } from './watchlist.ts';
-import {createIssueTracker, createVcsHost} from './providers/index.ts';
 import {WorkspaceStatuses} from './workspace-status.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
 import {resolveSpaceKey} from './issue-utils.ts';
@@ -86,14 +77,9 @@ import {
 } from './close-state-choice.ts';
 import CloseSpaceDialog from './components/CloseSpaceDialog.tsx';
 import {buildGlobalHelpRows} from './components/help-rows.ts';
-import {
-	closeShownPopups,
-	openPopup,
-	runCommandPopup,
-	setActivePopupHost,
-	type PopupHandlers,
-} from './popup/host.ts';
-import type {PopupSpec} from './popup/spec.ts';
+import {openPopup, runCommandPopup, type PopupHandlers} from './popup/host.ts';
+import {viewIssue} from './popup/issue-viewer.ts';
+import type {CloseSpacePopupProps, PopupSpec} from './popup/spec.ts';
 import {
 	routeSession,
 	isPendingSessionResolved,
@@ -104,24 +90,21 @@ import {
 	type PendingSession,
 } from './session-routing.ts';
 import {
-	readConfig,
-	DEFAULT_TEAM_PREFIX,
 	sousChefLaunch,
 	SOUS_CHEF_NAME,
-	getStateColors,
+	getMainEmoji,
+	getSousChefEmoji,
 	getBeadsPrefixes,
 	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
 	getTeamPrefix,
-	getRepoRoot,
-	getMainRepoRoot,
 	getSousChefKey,
 	getStatusNotifications,
-	getRepoName,
 	getKeybindings,
 	getResolvedWatchlists,
 	getAutoRemoveWhenDone,
 	getListLayout,
+	getListPrimary,
 	getRailGroups,
 	isRailGroupedByStatus,
 	expandTemplate,
@@ -140,11 +123,13 @@ import {seedCompanionSplits} from './companion.ts';
 import {useSpaceSelection} from './use-space-selection.ts';
 import {
 	buildRailRows,
+	drawnRailRows,
 	flatRailRows,
 	searchRailRows,
 	isAgentSpace,
 	isSpaceRow,
 	nextSelectableRow,
+	isOneLineRow,
 	railRowHeight,
 	resolveCursorRow,
 	railSectionOf,
@@ -155,6 +140,8 @@ import {
 } from './rail-groups.ts';
 import RailGroupHeader from './components/RailGroupHeader.tsx';
 import {findSpacesToAutoRemove} from './auto-remove.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import {childrenOf, type Stations} from './station.ts';
 import {
 	buildKillDoneConfirmContent,
 	findDoneSpaces,
@@ -171,12 +158,36 @@ import {
 	type ConfigMigrationPlan,
 	runConfigFix,
 } from './config-migration.ts';
-import {deinitSkipped, runCloseHooks, shouldAttach} from './close-space.ts';
 import {
-	readReportedConfig,
+	closeRefusalNotice,
+	closeWithChildren,
+	type CloseRefusal,
+} from './close-children.ts';
+import {
+	closeHooksDeps,
+	deinitSkipped,
+	runCloseHooks,
+	shouldAttach,
+} from './close-space.ts';
+import {useTuiServices} from './tui-services.tsx';
+import {
+	configSnapshotAtom,
+	stateColorsAtom,
+	type ConfigSnapshot,
+} from './config-repository.ts';
+import {reloadOutcome} from './config-reload.ts';
+import {PartnerReconciler} from './partner-reconcile.ts';
+import type {AutomationEvent} from './automation-events.ts';
+import {
+	hasAutomations,
+	keepAutomationsChild,
+	type AutomationsChild,
+} from './automations-process.ts';
+import {useAtomValue} from 'jotai/react';
+import {
+	followConfigReports,
 	reportConfigEvent,
 	reportConfigLoad,
-	reportStartedWithInvalidConfig,
 } from './config-report.ts';
 import {StartupQueue, scheduleWorkspaceStart} from './startup-queue.ts';
 import {
@@ -188,6 +199,13 @@ import {
 	startDetached,
 	succeeded,
 } from './subprocess.ts';
+import {
+	decideOpen,
+	idowOpenFlags,
+	recordChildStart,
+	runGit,
+} from './open-space-command.ts';
+import {describeOpenRefusal, describeOrdinaryOpen} from './supervise-format.ts';
 import {LatestTask} from './latest-task.ts';
 import {
 	sendToSelectedAgent,
@@ -197,7 +215,6 @@ import {
 	getWorktreePath,
 	lookUpWorktree,
 	getMainWorktreeInfo,
-	deleteQaSimulator,
 	runningAgentProfile,
 	spaceAgentName,
 	storeLaunchedAgentProfiles,
@@ -208,7 +225,7 @@ import type {
 	TerminalBackend,
 } from './backend-port.ts';
 import {
-	mainRepoRootIfKnown,
+	PARTNER_REMOVED,
 	resolveSpaceLaunch,
 	spaceStartPolicies,
 	storedLaunchOf,
@@ -220,7 +237,14 @@ import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';
 import {isWorktreeDirty} from './git-status.ts';
 import {
-	agentRowsShown,
+	BOX_FRAME_ROWS,
+	COLLAPSED_AGENT_ROWS,
+	NATIVE_CHROME_ROWS,
+	STATUS_ROWS,
+	agentCountLabel,
+	agentWindow,
+	firstSpaceLines,
+	optionalRowFits,
 	railWindow,
 	spaceCountLabel,
 } from './list-view-sizing.ts';
@@ -231,19 +255,21 @@ import {
 } from './space-utils.ts';
 import {
 	findPartnerAgent,
+	heldPartners,
 	partnerAgentRows,
 	recordPartnerIdentities,
 } from './partner-agents.ts';
-import {statusSocket} from './program-status-monitor.ts';
 import {
 	filterSpaces,
 	highlightedIndex,
 	searchKeyStep,
 	type RailSearch,
 } from './rail-search.ts';
+import {qaSimulatorCleanup} from './qa-simulator.ts';
 import {listOpenSpaces} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
+import {partnerStartTarget, type StartTarget} from './start-target.ts';
 import {
 	type RailStatusPatch,
 	findSpaceTranscript,
@@ -264,7 +290,6 @@ import {
 	highlightShellCommand,
 	parseHighlightAction,
 } from './highlight.ts';
-import {stateDbPath} from './state-db.ts';
 import {skillRoots, skillSnapshot} from './skill-completion.ts';
 import {startupTrace} from './startup-trace.ts';
 import type {SpaceData} from './types.ts';
@@ -282,8 +307,8 @@ function firstFrom<T>(
 	};
 }
 
-function claimIssueInBackground(issueKey: string): void {
-	void claimIssue(issueKey).then(claimed => {
+function claimIssueInBackground(issues: IssueReads, issueKey: string): void {
+	void issues.claimIssue(issueKey).then(claimed => {
 		if (claimed) log.info(`Claimed ${issueKey} — removed from ready work`);
 	});
 }
@@ -292,6 +317,25 @@ function claimIssueInBackground(issueKey: string): void {
 // looked at only once the selection has stayed on it this long: holding j/k
 // past an unread space leaves it unread.
 const VIEW_SETTLE_MS = 400;
+const CONFIG_RELOADED_MS = 2000;
+
+/** A space the user asked to close, and its open children, which close with it. */
+type CloseTarget = {space: SpaceData; children: SpaceData[]};
+
+function closeSpaceProps(
+	{space, children}: CloseTarget,
+	tracker: IssueTrackerProvider,
+): CloseSpacePopupProps {
+	return {
+		tracker,
+		spaceName: space.name,
+		currentIssue: space.trackerIssue ?? space.linearIssue ?? null,
+		childSpaces: children.map(child => ({
+			key: child.name,
+			title: child.trackerIssue?.title ?? child.linearIssue?.title ?? null,
+		})),
+	};
+}
 
 // Props passed from cli.tsx with pane layout info
 interface AppProps {
@@ -302,9 +346,7 @@ interface AppProps {
 		registry: Promise<string[]>;
 		mainWorktree: ReturnType<typeof getMainWorktreeInfo>;
 	};
-	/** The config as it was when the TUI started. */
-	startupConfig: ConfigLoad;
-	/** Whether that config is on a format the TUI offers to rewrite. */
+	/** Whether the config the TUI started on is on a format it offers to rewrite. */
 	startupMigrationPlan: ConfigMigrationPlan;
 	firstRailPaint?: Promise<void>;
 	onFirstRailPaint?: () => void;
@@ -326,7 +368,6 @@ export default function App({
 	daos,
 	backend,
 	initialWorkspaces,
-	startupConfig,
 	startupMigrationPlan: plan,
 	firstRailPaint,
 	onFirstRailPaint,
@@ -338,6 +379,16 @@ export default function App({
 	updateCheckPromise,
 	statusReporter,
 }: AppProps) {
+	const services = useTuiServices();
+	const {
+		config: repository,
+		settings,
+		checkout,
+		providers,
+		issues,
+		errors,
+		popups,
+	} = services;
 	const {
 		registry,
 		claudeStatus,
@@ -352,38 +403,40 @@ export default function App({
 	const renderer = useRenderer();
 	const {stdout} = process;
 
-	const repoName = React.useMemo(() => {
-		try {
-			return getRepoName();
-		} catch {
-			return 'unknown';
-		}
-	}, []);
+	const {repoName, mainRoot} = checkout;
 	const savedProfileFor = React.useCallback(
 		(input: string, config: PappardelleConfig | null) => {
 			const key = resolveSpaceKey(
 				input,
-				config ? getTeamPrefix(config) : 'STA',
-				createIssueTracker().name,
-				config ? getBeadsPrefixes(config, readBeadsIssuePrefix()) : [],
+				getTeamPrefix(config),
+				providers.tracker.name,
+				config ? getBeadsPrefixes(config, readBeadsIssuePrefix(mainRoot)) : [],
 			);
 			return key ? spaceState.read(key)?.profile : undefined;
 		},
 		[spaceState],
 	);
 
+	// The last config that loaded: an invalid edit leaves the rail as it was.
+	const {config: configMemo} = useAtomValue(configSnapshotAtom);
+	const railGrouped = isRailGroupedByStatus(configMemo);
+	const railGroups = useMemo(() => getRailGroups(configMemo), [configMemo]);
+	const drawRail = useCallback(
+		(displaySpaces: readonly SpaceData[]) =>
+			drawnRailRows({displaySpaces, grouped: railGrouped, groups: railGroups}),
+		[railGrouped, railGroups],
+	);
 	const {
 		spaces,
 		setSpaces,
 		selectedIndex,
-		moveSelection,
 		selectSpace,
 		selectWhenListed,
 		current: currentSelection,
 		unread,
 		setViewed,
 		setTerminalFocused,
-	} = useSpaceSelection();
+	} = useSpaceSelection(drawRail);
 	const selectedSpaceNow = useCallback(() => {
 		const {spaces, selectedIndex} = currentSelection();
 		return spaces[selectedIndex];
@@ -407,11 +460,11 @@ export default function App({
 	}, [firstRailPaint]);
 	// The config the new-space dialog was opened with; null while it is closed.
 	const [promptDialogConfig, setPromptDialogConfig] =
-		useState<ConfigLoad | null>(null);
+		useState<ConfigSnapshot | null>(null);
 	const showPromptDialog = promptDialogConfig !== null;
 	// Snapshotted at keypress like killDoneTargets below, so the 10s poll can't
 	// move the selection onto a different space while the confirm is open.
-	const [deleteTarget, setDeleteTarget] = useState<SpaceData | null>(null);
+	const [deleteTarget, setDeleteTarget] = useState<CloseTarget | null>(null);
 	// The batch of done/canceled spaces the `K` shortcut is asking about
 	// (STA-2111). Null means the dialog is closed. The list is snapshotted at
 	// keypress time rather than recomputed on render, because the 10s
@@ -437,27 +490,12 @@ export default function App({
 	// A keybinding's command from its key press until it runs, while it reads
 	// the config.
 	const commandStarting = useRef<string | null>(null);
-	// One key reaches the rail's key handler and then the search input's
-	// onChange before it is committed, and a click is not committed before a
-	// key that follows it. Search handlers read the ref so each acts on what
-	// the one before left; the state copy is for drawing.
-	const searchNow = useRef<RailSearch | null>(null);
 	const [search, setSearch] = useState<RailSearch | null>(null);
-	// Until the search row is drawn there is no input to take typed text.
-	const searchInputDrawn = useRef(false);
-	// A search reopened before its closing is drawn gets a new input, not the
-	// closed one with its text.
-	const [searchSession, setSearchSession] = useState(0);
-	const updateSearch = useCallback((next: RailSearch | null) => {
-		if (!next) searchInputDrawn.current = false;
-		searchNow.current = next;
-		setSearch(next);
-	}, []);
 	const isSearching = search !== null;
+	// Read by the highlight watch, which outlives the render it began in.
+	const isSearchingRef = useRef(isSearching);
+	isSearchingRef.current = isSearching;
 	const displaySpacesRef = useRef<SpaceData[]>([]);
-	useEffect(() => {
-		searchInputDrawn.current = isSearching;
-	}, [isSearching, searchSession]);
 	const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
 	// Whether the "Update Pappardelle?" confirm dialog is open. Reached via the
 	// always-available U key (STA-1548) — the banner's U routes here too, so the
@@ -516,41 +554,50 @@ export default function App({
 	const ideLaunchCounter = useRef(0);
 	const openPRRequest = useRef(0);
 
-	// Read once at startup. Used for keybindings, emoji lookup, etc.
-	const {configMemo, configLoad} = React.useMemo(() => {
-		reportConfigLoad(startupConfig);
-		if (startupConfig.kind === 'invalid') reportStartedWithInvalidConfig();
-		return {
-			configMemo: startupConfig.kind === 'valid' ? startupConfig.config : null,
-			configLoad: startupConfig,
-		};
-	}, [startupConfig]);
+	useEffect(() => followConfigReports(repository), [repository]);
+	/** The config now, with the rail saying again whether it is invalid. */
+	const reportedConfigLoad = useCallback(() => {
+		const {load} = repository.current();
+		reportConfigLoad(load);
+		return load;
+	}, [repository]);
 
-	const railGrouped = isRailGroupedByStatus(configMemo);
+	// A config that reads as missing for a moment, or invalid from the start,
+	// says nothing about which partners exist, so they keep the last one.
+	const partnerConfig = useRef(configMemo);
+	if (configMemo) partnerConfig.current = configMemo;
+	useEffect(() => {
+		let previous = repository.current();
+		return repository.observe(next => {
+			const outcome = reloadOutcome(previous, next);
+			previous = next;
+			if (outcome.kind !== 'changed') return;
+			// Before the new widths relayout the panes.
+			if (outcome.paneWidthsChanged) backend.layout.dropDraggedWidths();
+			setHeaderWithTimeout('Config reloaded', CONFIG_RELOADED_MS);
+		});
+	}, [repository, backend.layout, setHeaderWithTimeout]);
+
 	const [stackedLayout, setStackedLayout] = useState(false);
-	const railGroups = useMemo(() => getRailGroups(configMemo), [configMemo]);
 	const railNow = useCallback(() => {
-		if (!railGrouped || searchNow.current) return null;
 		const {spaces, selectedIndex} = currentSelection();
-		const rows = buildRailRows({
+		const rows = drawnRailRows({
 			displaySpaces: [
 				...spaces,
 				...displaySpacesRef.current.filter(space => space.isPending),
 			],
+			grouped: railGrouped,
 			groups: railGroups,
 			headers: !stackedLayout,
 		});
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
-	/** The rows PgUp and PgDown move over: the flat rail has both boxes too. */
-	const sectionRail = useCallback(() => {
-		if (searchNow.current) return null;
-		const rail = railNow();
-		if (rail) return rail;
+	/** The same for a search, which draws no groups. */
+	const flatRailNow = useCallback(() => {
 		const {spaces, selectedIndex} = currentSelection();
 		const rows = flatRailRows(spaces);
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
-	}, [railNow, currentSelection]);
+	}, [currentSelection]);
 	const mainLabel = sousChefLaunch(configMemo) ? SOUS_CHEF_NAME : undefined;
 	/** What the rail shows in place of a space's key, if anything. */
 	const railLabel = useCallback(
@@ -558,12 +605,11 @@ export default function App({
 		[mainLabel],
 	);
 
-	// Install the user's issue-status color overrides before anything renders,
-	// so the ticket rail's first paint already uses them (STA-2070). A useMemo
-	// runs during App's own render, which precedes every SpaceListItem child.
-	React.useMemo(() => {
-		initStateColorOverrides(getStateColors(configMemo));
-	}, [configMemo]);
+	const stateColors = useAtomValue(stateColorsAtom);
+	const trackerStateColor = useCallback(
+		(stateName: string) => providers.tracker.getWorkflowStateColor(stateName),
+		[providers],
+	);
 
 	// Load custom keybindings from config (once at startup)
 	const keybindings = React.useMemo<KeybindingConfig[]>(() => {
@@ -726,6 +772,11 @@ export default function App({
 		await workspaceRefresh.current?.refresh();
 	}, []);
 
+	/** Closes the spaces that may close now that their issue is done. */
+	const removeDoneSpaces = useRef(() => {});
+	/** Runs the partner reconciler again when its last run left something to do. */
+	const retryPartners = useRef(() => {});
+	const partnerReconciler = useRef<PartnerReconciler | null>(null);
 	const earlyWorkspaces = useRef(initialWorkspaces);
 	useEffect(() => {
 		const early = earlyWorkspaces.current;
@@ -746,9 +797,10 @@ export default function App({
 					});
 				return registry.openSpaces();
 			}),
+			readStations: () => readStations(daos),
 			statusReader: () => workspaceStatuses.reader(),
 			async readWorktreePath(key) {
-				const found = await lookUpWorktree(key);
+				const found = await lookUpWorktree(daos.spaceIdentities, key);
 				// The refresh keeps the path it had for a worktree it can't read.
 				if (found.kind === 'unreadable') throw found.error;
 				return found.kind === 'found' ? found.path : null;
@@ -756,10 +808,22 @@ export default function App({
 			readMainWorktree: firstFrom(early?.mainWorktree, getMainWorktreeInfo),
 			readDirty: isWorktreeDirty,
 			statusKey: async key => claudeStatus.readableKey(repoName, key),
-			readPartnerAgents: () =>
-				partnerAgentRows(configMemo, mainRepoRootIfKnown() ?? null),
-			getCachedIssue: getIssueCached,
-			fetchIssues: getIssues,
+			readPartnerAgents() {
+				const read = readStations(daos);
+				const config = partnerConfig.current;
+				return partnerAgentRows(
+					config,
+					mainRoot,
+					config && read.kind === 'stations'
+						? heldPartners(config, read.stations)
+						: [],
+				);
+			},
+			getCachedIssue: key => providers.tracker.getIssueCached(key),
+			forgetIssue(key) {
+				providers.tracker.forgetIssue(key);
+			},
+			fetchIssues: async keys => issues.getIssues(keys),
 			async readEmoji(issueKey, cachedIssue) {
 				return resolveSpaceEmoji({
 					config: configMemo,
@@ -768,6 +832,7 @@ export default function App({
 					cachedIssue,
 				});
 			},
+			readMainEmoji: () => getMainEmoji(configMemo),
 			setSpaces,
 			onLoaded: () => setLoading(false),
 			onError: err =>
@@ -779,7 +844,12 @@ export default function App({
 		workspaceRefresh.current = refresh;
 		void refresh.refresh();
 		const interval = setInterval(() => {
-			void refresh.refresh();
+			// A child whose start failed never had a row, so its parent may close
+			// though no row changed.
+			void refresh.refresh().then(() => {
+				removeDoneSpaces.current();
+				retryPartners.current();
+			});
 		}, 10_000);
 		return () => {
 			clearInterval(interval);
@@ -788,23 +858,28 @@ export default function App({
 		};
 	}, [configMemo, repoName, setSpaces, workspaceStatuses, firstRailPaint]);
 
-	// A space opened or closed by another process, such as `pappardelle <prompt>`,
-	// shows without waiting for the next refresh.
-	useEffect(
-		() =>
-			registry.watch(() => {
-				void workspaceRefresh.current?.refresh();
-			}),
-		[registry],
-	);
+	// A space opened, closed or moved to another station by another process,
+	// such as `pappardelle <prompt>` or `pappardelle reparent`, shows without
+	// waiting for the next refresh.
+	useEffect(() => {
+		const refresh = () => {
+			void workspaceRefresh.current?.refresh();
+		};
+
+		const stopRegistry = registry.watch(refresh);
+		const stopParents = daos.spaceParents.watch(refresh);
+		return () => {
+			stopRegistry();
+			stopParents();
+		};
+	}, [registry, daos]);
 
 	// Warm the skill list once the rail has painted, so the first new-session
 	// prompt can offer completions without waiting on a scan of its own.
 	useEffect(() => {
 		if (loading || !backgroundReady) return;
-		const roots = skillRoots();
-		if (roots) void skillSnapshot.refresh(roots);
-	}, [loading, backgroundReady]);
+		void skillSnapshot.refresh(skillRoots(checkout.repoRoot));
+	}, [loading, backgroundReady, checkout]);
 
 	useEffect(
 		() =>
@@ -858,18 +933,9 @@ export default function App({
 				case 'next-space':
 				case 'prev-space': {
 					if (dialogOpenRef.current) return;
-					const rail = railNow();
-					const {rows, cursor} =
-						rail ??
-						(() => {
-							const {spaces: currentSpaces, selectedIndex: currentIdx} =
-								currentSelection();
-							const flat = flatRailRows(currentSpaces);
-							return {
-								rows: flat,
-								cursor: resolveCursorRow(flat, currentSpaces[currentIdx]),
-							};
-						})();
+					const {rows, cursor} = isSearchingRef.current
+						? flatRailNow()
+						: railNow();
 					const targetKey =
 						action.kind === 'next-fire'
 							? findNextFireSpaceKey(rows, cursor)
@@ -914,14 +980,14 @@ export default function App({
 		layout,
 		repoName,
 		railNow,
-		currentSelection,
+		flatRailNow,
 	]);
 
 	// Subscribe to error count for header badge
 	useEffect(() => {
-		const unsubscribe = subscribeToErrors(setRecentErrors);
+		const unsubscribe = errors.subscribe(setRecentErrors);
 		return unsubscribe;
-	}, []);
+	}, [errors]);
 
 	// Auto-clear pending session when the new space appears in the list
 	useEffect(() => {
@@ -932,6 +998,7 @@ export default function App({
 		}
 	}, [spaces, pendingSession]);
 
+	const simulators = useMemo(() => qaSimulatorCleanup(registry), [registry]);
 	const startupQueue = useMemo(() => new StartupQueue(2), []);
 	const attachmentTask = useMemo(() => new LatestTask(), []);
 	const viewSettleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -948,69 +1015,68 @@ export default function App({
 	// The space whose programs the viewers last showed, which a send may
 	// type into without waiting.
 	const shownSpaceRef = useRef<string | null>(null);
-
-	useEffect(() => {
-		setActivePopupHost(layout?.popup ?? null);
-		return () => {
-			setActivePopupHost(null);
-		};
-	}, [layout]);
+	// The space the agent viewer is on: its agent, or why it is not shown.
+	const agentViewerSpaceRef = useRef<string | null>(null);
+	const showsQueued = useRef(0);
 
 	useEffect(() => {
 		if (!layout) return;
 		const key = getSousChefKey(configMemo);
-		const dbPath = stateDbPath();
+		const {dbPath} = daos;
 		if (layout.bindGlobalKeys) {
-			void layout.bindGlobalKeys([
-				{
-					id: 'sous_chef',
-					key,
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: MAIN_WORKTREE_KEY,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'float_sous_chef',
-					key: 'M-S',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'next_fire',
-					key: 'M-f',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_NEXT_FIRE,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'focus_rail',
-					key: 'M-r',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'next_space',
-					key: 'M-j',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'prev_space',
-					key: 'M-k',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
-						mode: 'focus',
-					}),
-				},
-			]);
+			void layout.bindGlobalKeys(
+				[
+					{
+						id: 'sous_chef',
+						key,
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: MAIN_WORKTREE_KEY,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'float_sous_chef',
+						key: 'M-S',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'next_fire',
+						key: 'M-f',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_NEXT_FIRE,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'focus_rail',
+						key: 'M-r',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'next_space',
+						key: 'M-j',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'prev_space',
+						key: 'M-k',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
+							mode: 'focus',
+						}),
+					},
+				],
+				{sousChefEmoji: getSousChefEmoji(configMemo)},
+			);
 			return;
 		}
 
@@ -1021,21 +1087,18 @@ export default function App({
 				mode: 'focus',
 			}),
 		);
-	}, [layout, configMemo, repoName]);
+	}, [layout, configMemo, repoName, daos]);
 
 	// Not undone on unmount: quitting unmounts App, and a signal arriving during
 	// that teardown must still find a listener.
 	useEffect(() => {
 		const quit = () => {
-			void quitTui(renderer, layout, statusReporter);
+			void quitTui(renderer, {layout, popups, statusReporter});
 		};
 
 		quitOnCtrlC(renderer, quit);
-		quitOnSignals(() => {
-			closeShownPopups();
-			quit();
-		});
-	}, [renderer, layout, statusReporter]);
+		quitOnSignals(quit);
+	}, [renderer, layout, statusReporter, popups]);
 
 	const dialogRequest = useRef({zoomed: railInputBlocked, revision: 0});
 	if (dialogRequest.current.zoomed !== railInputBlocked) {
@@ -1191,17 +1254,31 @@ export default function App({
 	// Read by the companion-width callbacks, which outlive the render they were
 	// registered in.
 	const selectedSpaceNameRef = useRef(selectedSpaceName);
-	selectedSpaceNameRef.current = selectedSpaceName;
 	// The space highlighted last in the workspace box and in the rail box, where
 	// PgUp and PgDown go back to.
 	const sectionMemory = useRef<Partial<Record<RailSection, string>>>({});
 	useEffect(() => {
-		const rail = sectionRail();
-		const row = rail?.rows[rail.cursor];
-		if (rail && row?.kind === 'space')
-			sectionMemory.current[railSectionOf(rail.rows, rail.cursor)] =
-				row.space.name;
-	}, [sectionRail, selectedSpaceName]);
+		const {rows, cursor} = railNow();
+		const row = rows[cursor];
+		if (row?.kind === 'space')
+			sectionMemory.current[railSectionOf(rows, cursor)] = row.space.name;
+	}, [railNow, selectedSpaceName]);
+	/** Shows the selected space again, starting what a show may start now. */
+	const reshowSelected = useCallback(() => {
+		// A held-back show still counts the space as on screen.
+		const key = selectedSpaceNameRef.current;
+		if (key) layout?.forget({repo: repoName, key});
+		setAttachmentRevision(revision => revision + 1);
+	}, [layout, repoName]);
+	// Sessions held back while the config was invalid start once it loads.
+	useEffect(() => {
+		let wasInvalid = repository.current().load.kind === 'invalid';
+		return repository.observe(({load}) => {
+			if (wasInvalid && load.kind !== 'invalid') reshowSelected();
+			wasInvalid = load.kind === 'invalid';
+		});
+	}, [repository, reshowSelected]);
+	selectedSpaceNameRef.current = selectedSpaceName;
 	const selectedWorktreePath = selectedSpace?.isMainWorktree
 		? (selectedSpace.worktreePath ?? undefined)
 		: undefined;
@@ -1318,49 +1395,38 @@ export default function App({
 		backend.runtime.companionPanes,
 	]);
 
-	// Fast switches read no config of their own: they name the agent from the
-	// config the last slow switch read, else the one the TUI started with.
-	const latestConfigLoad = useRef<ConfigLoad | undefined>(undefined);
 	const showRequest = useCallback(
-		(target: {
-			key: string;
-			issueTitle: string | undefined;
-			worktreePath: string | undefined;
-			label: string | undefined;
-			signal: AbortSignal;
-		}): {
+		(
+			target: StartTarget & {signal: AbortSignal},
+		): {
 			request: ShowRequest;
 			/** The splits the space's companion starts with, read only when it was never seeded. */
 			configuredSplits: () => Promise<ResolvedCompanionSplit[] | undefined>;
 		} => {
-			const stored = () =>
-				storedLaunchOf(target.key, {spaceState, agentSessions});
+			const stored = () => storedLaunchOf(target.key, daos);
 			const viewerTitle = (load: ConfigLoad) =>
 				agentFrameTitle(
-					spaceAgentName(load, target.key, target.issueTitle),
+					spaceAgentName(spaceState, load, target.key, target.issueTitle),
 					target.label ?? target.key,
 				);
 			let started: ConfigLoad | undefined;
 			const request: ShowRequest = {
 				signal: target.signal,
-				label: viewerTitle(latestConfigLoad.current ?? configLoad),
+				label: viewerTitle(repository.current().load),
 				async start() {
-					const load = await readReportedConfig();
-					latestConfigLoad.current = load;
+					const load = reportedConfigLoad();
 					started = load;
-					// A partner added to the config since the TUI started has no
-					// stored identity yet.
+					// Its config is gone: what still runs is shown, nothing starts.
 					if (
+						target.partner &&
 						load.kind === 'valid' &&
-						findPartnerAgent(load.config, target.key) &&
-						target.worktreePath
-					) {
-						await recordPartnerIdentities(daos.spaceIdentities, load.config, {
-							repo: repoName,
-							mainRoot: target.worktreePath,
-							socket: statusSocket(process.env),
-						}).catch(() => undefined);
-					}
+						!findPartnerAgent(load.config, target.key)
+					)
+						return {
+							agent: PARTNER_REMOVED,
+							companion: PARTNER_REMOVED,
+							title: () => viewerTitle(load),
+						};
 
 					return {
 						...spaceStartPolicies(
@@ -1375,8 +1441,10 @@ export default function App({
 							target.worktreePath,
 							{
 								backend: backend.name,
-								mainRepoRoot: mainRepoRootIfKnown,
-								worktreePath: getWorktreePath,
+								mainRepoRoot: () => mainRoot,
+								worktreePath: async key =>
+									getWorktreePath(daos.spaceIdentities, key),
+								stateDb: daos.dbPath,
 								states: spaceState,
 							},
 						),
@@ -1388,7 +1456,7 @@ export default function App({
 			return {
 				request,
 				async configuredSplits() {
-					const load = started ?? (await readConfig());
+					const load = started ?? repository.current().load;
 					return load.kind === 'valid'
 						? getCompanionSplits(
 								load.config,
@@ -1399,7 +1467,15 @@ export default function App({
 				},
 			};
 		},
-		[spaceState, agentSessions, configLoad, repoName, backend.name, daos],
+		[
+			daos,
+			spaceState,
+			repository,
+			reportedConfigLoad,
+			repoName,
+			mainRoot,
+			backend.name,
+		],
 	);
 
 	useEffect(() => {
@@ -1411,6 +1487,7 @@ export default function App({
 		)
 			return;
 		const queued = startupTrace.current?.begin('attachment-queue');
+		showsQueued.current++;
 		void attachmentTask
 			.run(async signal => {
 				queued?.();
@@ -1443,11 +1520,17 @@ export default function App({
 					issueTitle: selectedIssueTitle,
 					worktreePath: selectedWorktreePath,
 					label: selectedSpace ? railLabel(selectedSpace) : undefined,
+					partner: selectedSpace?.isPartnerAgent === true,
 					signal,
 				});
 				const shown = await showSpace(layout, space, request);
 				shownSpaceRef.current =
 					shown.kind === 'shown' ? selectedSpaceName : null;
+				agentViewerSpaceRef.current =
+					shown.kind === 'shown' ||
+					(shown.kind !== 'cancelled' && shown.explained)
+						? selectedSpaceName
+						: null;
 				// The companion may be new, or made by idow, and start its
 				// configured splits now.
 				if (shown.kind === 'shown' && !signal.aborted) {
@@ -1515,6 +1598,44 @@ export default function App({
 	// here, unseen. Only a TUI started after `restart --hard` takes its record:
 	// one still running then would find the programs up and drop it.
 	const hardRestartTaken = useRef(false);
+	/**
+	 * Starts a space's agent and companion, with its configured splits, where
+	 * they are not running, without showing it.
+	 */
+	const startSessions = useCallback(
+		async (target: StartTarget) => {
+			const ref = {repo: repoName, key: target.key};
+			const {request, configuredSplits} = showRequest({
+				...target,
+				signal: new AbortController().signal,
+			});
+			const start = await request.start();
+			const agent = await backend.runtime.ensureAgent(
+				ref,
+				target.relaunch && start.agent.kind === 'start'
+					? {...start.agent, relaunch: true}
+					: start.agent,
+			);
+			const companion = start.companion
+				? await backend.runtime.ensureCompanion(ref, start.companion)
+				: null;
+			for (const outcome of [agent, companion])
+				if (outcome?.kind === 'failed' || outcome?.kind === 'unavailable')
+					log.warn(`Could not start ${target.key}: ${outcome.reason}`);
+			const seeded = await seedCompanionSplits(
+				backend.runtime.companionPanes,
+				ref,
+				configuredSplits,
+			);
+			if (seeded.kind === 'unavailable' || seeded.kind === 'incomplete')
+				log.warn(
+					`Companion splits of ${target.key} not all started; tried again when shown: ${seeded.reason}`,
+				);
+			return agent;
+		},
+		[backend.runtime, repoName, showRequest],
+	);
+
 	useEffect(() => {
 		if (!layout || loading) return;
 		const takeHardRestart = !hardRestartTaken.current;
@@ -1527,6 +1648,18 @@ export default function App({
 				...(takeHardRestart ? await restoredSpaces.take() : []),
 			];
 			if (restored.length === 0) return;
+			// By key, as their rows may not be listed yet: the reconciler starts
+			// nothing for a key that isn't a launched partner's.
+			for (const key of restored)
+				if (key !== selectedSpaceNameRef.current)
+					partnerReconciler.current
+						?.ensureRunning(key, 'restarted')
+						.catch((error: unknown) => {
+							log.error(
+								`Could not start partner ${key} again after a restart`,
+								error instanceof Error ? error : undefined,
+							);
+						});
 			let registered: string[] | null;
 			try {
 				registered = registry.openSpaces();
@@ -1536,6 +1669,7 @@ export default function App({
 
 			const due = spacesRef.current.filter(
 				space =>
+					!space.isPartnerAgent &&
 					restored.includes(space.name) &&
 					space.name !== selectedSpaceNameRef.current &&
 					!closingSpacesRef.current.has(space.name) &&
@@ -1549,34 +1683,16 @@ export default function App({
 					),
 			);
 			for (const space of due) {
-				const ref = {repo: repoName, key: space.name};
-				const {request, configuredSplits} = showRequest({
+				log.info(`Starting ${space.name} again after its programs restarted`);
+				await startSessions({
 					key: space.name,
 					issueTitle: space.trackerIssue?.title ?? space.linearIssue?.title,
 					worktreePath: space.isMainWorktree
 						? (space.worktreePath ?? undefined)
 						: undefined,
 					label: railLabel(space),
-					signal: new AbortController().signal,
+					partner: false,
 				});
-				log.info(`Starting ${space.name} again after its programs restarted`);
-				const start = await request.start();
-				const agent = await backend.runtime.ensureAgent(ref, start.agent);
-				const companion = start.companion
-					? await backend.runtime.ensureCompanion(ref, start.companion)
-					: null;
-				for (const outcome of [agent, companion])
-					if (outcome?.kind === 'failed' || outcome?.kind === 'unavailable')
-						log.warn(`Could not start ${space.name} again: ${outcome.reason}`);
-				const seeded = await seedCompanionSplits(
-					backend.runtime.companionPanes,
-					ref,
-					configuredSplits,
-				);
-				if (seeded.kind === 'unavailable' || seeded.kind === 'incomplete')
-					log.warn(
-						`Companion splits of ${space.name} not all started; tried again when shown: ${seeded.reason}`,
-					);
 			}
 		})().catch((error: unknown) => {
 			log.error(
@@ -1593,8 +1709,7 @@ export default function App({
 		registry,
 		repoName,
 		restoredSpaces,
-		showRequest,
-		railLabel,
+		startSessions,
 	]);
 
 	// Initialize panes with empty state message on first load
@@ -1637,7 +1752,7 @@ export default function App({
 		const request = ++openPRRequest.current;
 		const generation = showHeaderMessage(`Opening PR for ${space.name}...`);
 		void openPR(space.name, {
-			provider: createVcsHost(),
+			provider: providers.vcs,
 			// link-pr appends, so the last link is the one recorded most recently.
 			linked: spaceState.read(space.name)?.prLinks?.at(-1),
 			isLatest: () => openPRRequest.current === request,
@@ -1671,7 +1786,11 @@ export default function App({
 		}
 
 		void openIssueForKey(space.name, {
+			tracker: providers.tracker,
 			popupAvailable: backend.layout.popupAvailable(),
+			showIssue(issue) {
+				viewIssue(services, issue);
+			},
 		}).then(result => {
 			setHeaderWithTimeout(result.message, 3000);
 		});
@@ -1708,6 +1827,7 @@ export default function App({
 			space.name,
 			worktreePath,
 			configMemo,
+			checkout,
 			space.trackerIssue?.title ?? space.linearIssue?.title,
 			profileName,
 		);
@@ -1749,22 +1869,59 @@ export default function App({
 		setHeaderWithTimeout(`Opening IDE for ${space.name}`, 3000);
 	};
 
-	// Focus the Claude viewer pane (Enter or right arrow)
-	const handleFocusAgent = () => {
-		const targetSpace = selectedSpaceNow()?.name;
-		if (!layout || !targetSpace) return;
-
-		// Attaching ends by selecting the rail pane, so focus goes after it.
-		void attachmentTask.exclusive(async () => {
-			await layout.focus('agent');
+	/** Starts a partner whose agent is back at its shell again, which showing it never does. */
+	const relaunchExitedPartner = async (key: string) => {
+		const agent = await startSessions({
+			...partnerStartTarget(key),
+			relaunch: true,
+		});
+		if (selectedSpaceNameRef.current !== key) return;
+		// The viewer's attach ended with the session a relaunch replaced, this
+		// one or `pappardelle <name>`. Committed now so the show it queues is
+		// ahead of the focus.
+		flushSync(() => {
+			if (agent.kind === 'started') reshowSelected();
+			else setAttachmentRevision(revision => revision + 1);
 		});
 	};
 
+	// Focus the Claude viewer pane (Enter or right arrow)
+	const handleFocusAgent = () => {
+		const target = selectedSpaceNow();
+		if (!layout || !target) return;
+
+		// Attaching ends by selecting the rail pane, so focus goes after it.
+		const focus = async () =>
+			attachmentTask.exclusive(async () => {
+				await layout.focus('agent');
+			});
+		if (!target.isPartnerAgent) {
+			void focus();
+			return;
+		}
+
+		void attachmentTask
+			.exclusive(async () => relaunchExitedPartner(target.name))
+			.catch((error: unknown) => {
+				log.error(
+					`Could not start partner ${target.name}`,
+					error instanceof Error ? error : undefined,
+				);
+			})
+			.then(async () => {
+				if (selectedSpaceNow()?.name === target.name && !railInputBlockedNow())
+					await focus();
+			});
+	};
+
 	// While a dialog or prompt is open, the rail owns the keyboard.
-	const railInputBlockedNow = () =>
-		dialogOpenRef.current ||
-		popupOpening.current ||
-		promptDialogOpening.current;
+	const railInputBlockedNow = useCallback(
+		() =>
+			dialogOpenRef.current ||
+			popupOpening.current ||
+			promptDialogOpening.current,
+		[],
+	);
 
 	// Selects a space and focuses its agent, as the sous-chef key and `s` do.
 	const focusSpaceAgent = (issueKey: string) => {
@@ -1902,6 +2059,7 @@ export default function App({
 		if (kb.send_skill) {
 			if (!space || !configMemo) return;
 			const agentProfile = runningAgentProfile(
+				spaceState,
 				configMemo,
 				space.name,
 				space.trackerIssue?.title ?? space.linearIssue?.title,
@@ -1929,7 +2087,7 @@ export default function App({
 
 		commandStarting.current = kb.name;
 		// Read fresh so profile vars edited since startup reach the command.
-		const load = await readReportedConfig();
+		const load = reportedConfigLoad();
 		commandStarting.current = null;
 		if (load.kind === 'invalid') {
 			setHeaderWithTimeout(`${kb.name} not run: the config is invalid`, 4000);
@@ -1944,6 +2102,7 @@ export default function App({
 			space.name,
 			worktreePath,
 			load.kind === 'valid' ? load.config : null,
+			checkout,
 			space.trackerIssue?.title ?? space.linearIssue?.title,
 		);
 		const expandedCommand = expandTemplate(kb.run!, vars);
@@ -1984,7 +2143,7 @@ export default function App({
 
 		popupBusy.current = true;
 		popupOpening.current = true;
-		void openPopup(spec, {
+		void openPopup(services, spec, {
 			...handlers,
 			onShown() {
 				popupOpening.current = false;
@@ -2008,22 +2167,29 @@ export default function App({
 		log.warn(warning);
 		if (!backend.layout.popupAvailable()) return;
 		openPopup(
+			services,
 			{kind: 'confirm', props: buildConfigFixConfirmContent(reason)},
 			{
 				closeBeforeConfirm: true,
 				async onConfirm() {
-					const exitCode = await runConfigFix(reason, command =>
-						runCommandPopup(command, {
-							cwd: process.cwd(),
-							title: ' Fix pappardelle config ',
-						}),
+					const exitCode = await runConfigFix(
+						reason,
+						async command =>
+							runCommandPopup(popups, command, {
+								cwd: process.cwd(),
+								title: ' Fix pappardelle config ',
+							}),
+						repository.current().layers,
 					);
+					// Quitting ended claude, and nothing is left to show a reload.
+					if (popups.isClosed) return;
 					if (exitCode !== 0) {
 						log.warn(`claude for the config fix exited with ${exitCode}`);
 					}
 
-					if (await dismissResolvedDeprecationWarnings()) {
-						dismissRecentErrors(entry => entry.message === warning);
+					const {layers} = await repository.refresh();
+					if (dismissResolvedDeprecationWarnings(layers)) {
+						errors.dismiss(entry => entry.message === warning);
 					}
 				},
 			},
@@ -2040,6 +2206,7 @@ export default function App({
 			approved,
 			agentSessions,
 			spaceState,
+			repository,
 		);
 		switch (outcome.kind) {
 			case 'rewritten': {
@@ -2101,16 +2268,10 @@ export default function App({
 
 	// Returns whether search took the key.
 	const handleSearchKey = (event: KeyEvent): boolean => {
-		const {current} = searchNow;
-		if (!current) return false;
-		const step = searchKeyStep(
-			current,
-			displaySpacesRef.current,
-			event,
-			searchInputDrawn.current,
-		);
+		if (!search) return false;
+		const step = searchKeyStep(search, displaySpacesRef.current, event);
 		if (step.select) selectSpace(step.select);
-		updateSearch(step.search);
+		setSearch(step.search);
 		return true;
 	};
 
@@ -2129,30 +2290,25 @@ export default function App({
 			return;
 		}
 
-		const rail = railNow();
-		if (rail && rail.rows.length > 0) {
-			const {rows, cursor} = rail;
-			const step =
-				event.name === 'up' || input === 'k'
-					? -1
-					: event.name === 'down' || input === 'j'
-						? 1
-						: 0;
-			if (step !== 0) {
-				const row = rows[nextSelectableRow(rows, cursor, step)];
-				if (row?.kind === 'space') selectSpace(row.space.name);
-				return;
-			}
+		const {rows, cursor} = railNow();
+		const step =
+			event.name === 'up' || input === 'k'
+				? -1
+				: event.name === 'down' || input === 'j'
+					? 1
+					: 0;
+		if (step !== 0) {
+			const row = rows[nextSelectableRow(rows, cursor, step)];
+			if (row?.kind === 'space') selectSpace(row.space.name);
+			return;
 		}
 
 		if (event.name === 'pageup' || event.name === 'pagedown') {
-			const sections = sectionRail();
-			if (!sections) return;
 			const row =
-				sections.rows[
+				rows[
 					sectionJumpRow(
-						sections.rows,
-						sections.cursor,
+						rows,
+						cursor,
 						event.name === 'pageup' ? 'up' : 'down',
 						sectionMemory.current,
 					)
@@ -2162,15 +2318,14 @@ export default function App({
 		}
 
 		// Non-overridable built-in shortcuts
-		if (event.name === 'up' || input === 'k') {
-			moveSelection(-1);
-		} else if (event.name === 'down' || input === 'j') {
-			moveSelection(1);
-		} else if (isFocusAgentKey(event)) {
+		if (isFocusAgentKey(event)) {
 			handleFocusAgent();
 		} else if (input === 'n') {
 			promptDialogOpening.current = true;
-			void readConfig().then(load => {
+			// After this key's commit, since the dialog opens in a flushSync of its own.
+			queueMicrotask(() => {
+				const snapshot = repository.current();
+				const {load} = snapshot;
 				// The new-space dialog picks a profile for every space, so it can't
 				// open without one. An invalid config is left to the dialog to report.
 				if (
@@ -2183,7 +2338,7 @@ export default function App({
 					);
 				} else {
 					const showInline = () => {
-						setPromptDialogConfig(load);
+						setPromptDialogConfig(snapshot);
 					};
 
 					// Committed before the gate opens, so the next key finds the dialog.
@@ -2193,7 +2348,9 @@ export default function App({
 								{
 									kind: 'prompt',
 									props: {
-										configLoad: load,
+										snapshot,
+										tracker: providers.tracker,
+										checkout,
 										savedProfileFor,
 										hasPopup: backend.layout.popupAvailable(),
 									},
@@ -2233,28 +2390,42 @@ export default function App({
 					3000,
 				);
 			} else if (space) {
-				showDialog(
-					{
-						kind: 'close-space',
-						props: {
-							spaceName: space.name,
-							currentIssue: space.trackerIssue ?? space.linearIssue ?? null,
+				const target: CloseTarget = {
+					space,
+					children: currentSelection().spaces.filter(
+						other => other.parent === space.name,
+					),
+				};
+				if (mayCloseTarget(target)) {
+					showDialog(
+						{
+							kind: 'close-space',
+							props: closeSpaceProps(target, providers.tracker),
 						},
-					},
-					{
-						onConfirm: async payload =>
-							handleDeleteSpace(space, payload?.choice),
-					},
-					() => {
-						setDeleteTarget(space);
-					},
-				);
+						{
+							onConfirm: async payload =>
+								handleDeleteSpace(target, payload?.choice),
+						},
+						() => {
+							setDeleteTarget(target);
+						},
+					);
+				}
 			}
 		} else if (input === 'K') {
 			// Shift+K closes every done/canceled space at once (STA-2111).
 			// Checked before the switch below so it can't be shadowed by the
 			// lowercase `k` navigation branch above.
-			const targets = findDoneSpaces(currentSelection().spaces);
+			const read = readStations(daos);
+			if (read.kind === 'unreadable') {
+				setHeaderWithTimeout(
+					'Could not read the space registry, so nothing was closed',
+					5000,
+				);
+				return;
+			}
+
+			const targets = findDoneSpaces(currentSelection().spaces, read.stations);
 			if (targets.length === 0) {
 				setHeaderWithTimeout(KILL_DONE_EMPTY_MESSAGE, 2000);
 			} else {
@@ -2272,12 +2443,11 @@ export default function App({
 		} else
 			switch (input) {
 				case '/': {
-					setSearchSession(session => session + 1);
-					updateSearch({query: '', index: 0});
+					setSearch({query: '', index: 0});
 					break;
 				}
 				case 'q': {
-					void quitTui(renderer, layout, statusReporter);
+					void quitTui(renderer, {layout, popups, statusReporter});
 					break;
 				}
 				case '?': {
@@ -2329,10 +2499,10 @@ export default function App({
 				case 'e': {
 					if (recentErrors.length > 0) {
 						showDialog(
-							{kind: 'errors', props: {errors: getRecentErrors()}},
+							{kind: 'errors', props: {errors: errors.current()}},
 							{
-								onClearErrors: clearRecentErrors,
-								subscribeErrors: subscribeToErrors,
+								onClearErrors: errors.clear,
+								subscribeErrors: errors.subscribe,
 							},
 							() => {
 								setShowErrorDialog(true);
@@ -2398,19 +2568,46 @@ export default function App({
 			void scheduleWorkspaceStart(
 				startupQueue,
 				async () => {
+					// Asks the tracker, so it waits until the pending row is up. The
+					// config is read now, as idow and the agent's launch read it.
+					const {load} = repository.current();
+					const decision = await decideOpen(
+						{
+							opener: {kind: 'user'},
+							...(pending.type === 'issue'
+								? {issueKey: pending.name, parent: null}
+								: {issueKey: null, parent: null}),
+							stationChef: false,
+							sousChefEnabled:
+								load.kind === 'valid' &&
+								load.config.sous_chef?.enabled === true,
+						},
+						{daos, tracker: providers.tracker, git: runGit},
+					);
+					if (decision.kind === 'unreadable') throw decision.error;
+					if (decision.kind === 'refused')
+						throw new Error(describeOpenRefusal(decision.reason, pending.name));
 					if (pending.name && pending.inputIsIssueKey)
-						claimIssueInBackground(pending.name);
+						claimIssueInBackground(issues, pending.name);
 					log.info(`Starting idow for pending session: ${pending.name}`);
 					const idow = path.join(SCRIPTS_DIR, 'idow');
 					const idowArgs = buildNewSessionArgs(pending.idowArg, {
 						profileName: pending.profileName,
 						agentProfileName: pending.agentProfileName,
+						...idowOpenFlags(decision),
 						inputIsIssueKey: pending.inputIsIssueKey,
 					});
 					const result = await runProcess(idow, idowArgs, {
-						cwd: getRepoRoot(),
-						env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
+						cwd: checkout.repoRoot,
+						env: buildSpawnEnv(checkout.repoRoot, mainRoot, backend.name),
 						detached: true,
+						onStarted(idowPid) {
+							void recordChildStart(
+								decision,
+								{key: pending.name, idowPid},
+								registry,
+							);
+						},
 					});
 					if (!succeeded(result)) {
 						if (result.kind !== 'exited' && result.kind !== 'signaled')
@@ -2424,7 +2621,8 @@ export default function App({
 					// Description routes only acquire an issue key once idow creates it.
 					const spaceKey =
 						pending.name || extractIssueKeyFromIdowOutput(result.stdout);
-					if (spaceKey && !pending.name) claimIssueInBackground(spaceKey);
+					if (spaceKey && !pending.name)
+						claimIssueInBackground(issues, spaceKey);
 					if (spaceKey) await registry.add(spaceKey);
 					if (
 						pending.agentProfileName &&
@@ -2434,6 +2632,15 @@ export default function App({
 							`Agent already running; ${pending.agentProfileName} not applied`,
 							5000,
 						);
+					}
+
+					const notice =
+						decision.kind === 'ordinary'
+							? describeOrdinaryOpen(decision.why, pending.name)
+							: null;
+					if (notice) {
+						log.warn(notice.detail);
+						setHeaderWithTimeout(notice.header, 5000);
 					}
 
 					await (spaceKey && options?.select
@@ -2462,7 +2669,7 @@ export default function App({
 					setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);
 				});
 		},
-		[startupQueue, loadSpaces, setHeaderWithTimeout, selectWhenListed],
+		[startupQueue, loadSpaces, setHeaderWithTimeout, selectWhenListed, daos],
 	);
 
 	// Issue watchlist polling — auto-spawn workspaces for assigned issues
@@ -2487,7 +2694,7 @@ export default function App({
 			try {
 				// A space started now would stop at idow's config check, and its issue
 				// would not be picked up again until Pappardelle restarts.
-				const load = await readReportedConfig();
+				const load = reportedConfigLoad();
 				if (load.kind === 'invalid') return;
 
 				// Fetch the registered space set once per poll cycle; the
@@ -2503,7 +2710,10 @@ export default function App({
 						key_prefixes: watchPrefixes,
 					} = watchlist;
 
-					let issues = await searchAssignedIssues(assignee, statuses);
+					let issues = await providers.tracker.searchAssignedIssues(
+						assignee,
+						statuses,
+					);
 					pollAbort.signal.throwIfAborted();
 
 					// Restrict to configured issue-key prefixes (e.g. only STA-*).
@@ -2638,6 +2848,28 @@ export default function App({
 		};
 	}, [watchlists, configMemo, spawnSession]);
 
+	const stationsForClose = useCallback(
+		(space: string): Stations | null => {
+			const read = readStations(daos);
+			if (read.kind === 'stations') return read.stations;
+			setHeaderWithTimeout(
+				`Could not read the space registry — ${space} is still open`,
+				5000,
+			);
+			return null;
+		},
+		[daos, setHeaderWithTimeout],
+	);
+
+	const refuseClose = useCallback(
+		(space: string, refusal: CloseRefusal) => {
+			const notice = closeRefusalNotice(space, refusal);
+			log.warn(notice.detail);
+			setHeaderWithTimeout(notice.header, 5000);
+		},
+		[setHeaderWithTimeout],
+	);
+
 	// Tear down a single space: run pre_workspace_deinit hooks, kill its tmux
 	// sessions, remove it from the persisted registry, clear the viewer
 	// panes if it was current, and optimistically prune it from local state.
@@ -2645,18 +2877,41 @@ export default function App({
 	//
 	// Shared by the user-pressed-`d` flow (handleDeleteSpace) and the
 	// auto-remove-on-done flow.
+	/** Ends a space's programs, so the next show of it starts them again. */
+	const killSessions = useCallback(
+		async (key: string) => {
+			const killed = await backend.runtime.kill({repo: repoName, key});
+			layout?.forget({repo: repoName, key});
+			if (shownSpaceRef.current === key) shownSpaceRef.current = null;
+			return killed;
+		},
+		[backend.runtime, layout, repoName],
+	);
+
 	const performDeleteSpace = useCallback(
 		async (space: SpaceData): Promise<boolean> => {
-			const deinit = await runCloseHooks({
-				name: space.name,
-				worktreePath: space.worktreePath,
-				trackerIssue: space.trackerIssue ?? space.linearIssue,
-			});
+			// The confirm closed the children it listed. One opened since, or
+			// still being set up, keeps its parent open.
+			const stations = stationsForClose(space.name);
+			if (!stations) return false;
+			const children = childrenOf(stations, space.name);
+			if (children.length > 0) {
+				refuseClose(space.name, {kind: 'open', children});
+				return false;
+			}
+
+			const deinit = await runCloseHooks(
+				{
+					name: space.name,
+					trackerIssue: space.trackerIssue ?? space.linearIssue,
+				},
+				closeHooksDeps(repository, checkout, daos.spaceIdentities),
+			);
 			if (deinit.kind === 'failed') {
-				setHeaderWithTimeout(
-					`Deinit failed: ${deinit.failedCommand ?? 'unknown'} — deletion aborted`,
-					5000,
-				);
+				const failed = `${deinit.failedCommand ?? 'deinit hook'} failed`;
+				// The header has room for little more than the key.
+				log.warn(`${space.name} is still open: ${failed}`);
+				setHeaderWithTimeout(`${space.name} still open: ${failed}`, 5000);
 				return false;
 			}
 
@@ -2676,22 +2931,14 @@ export default function App({
 					const result = await tearDownSpace(space.name, {
 						markClosing: async key => registry.markClosing(key),
 						reopen: async key => registry.reopen(key),
-						async killSpaceSessions(key) {
-							const killed = await backend.runtime.kill({
-								repo: repoName,
-								key,
-							});
-							layout?.forget({repo: repoName, key});
-							if (shownSpaceRef.current === key) shownSpaceRef.current = null;
-							return killed;
-						},
+						killSpaceSessions: killSessions,
 						async removeSpace(key) {
 							await registry.remove(key);
 							void workspaceRefresh.current?.refreshListOnly();
 						},
 						async cleanup(key) {
 							await forgetClosedSpace(daos, repoName, key);
-							return deleteQaSimulator(key);
+							return simulators.delete(key);
 						},
 						onKillFailure: key =>
 							setHeaderWithTimeout(
@@ -2764,10 +3011,203 @@ export default function App({
 			repoName,
 			selectedSpaceNow,
 			registry,
-			backend.runtime,
+			daos,
+			killSessions,
+			simulators,
 			layout,
+			stationsForClose,
+			refuseClose,
 		],
 	);
+
+	/** Ends a partner's programs, keeping its viewers off them meanwhile. */
+	const closePartnerSessions = useCallback(
+		async (key: string) => {
+			closingSpacesRef.current.add(key);
+			if (selectedSpaceNow()?.name === key) attachmentTask.cancel();
+			try {
+				return await attachmentTask.exclusive(async () => {
+					const killed = await killSessions(key);
+					if (
+						killed.kind === 'killed' &&
+						layout &&
+						selectedSpaceNow()?.name === key
+					) {
+						await layout.closeSplits();
+						await Promise.all([
+							layout.showMessage('agent', 'Session closed'),
+							layout.showMessage('companion', 'Session closed'),
+						]);
+					}
+
+					return killed;
+				});
+			} finally {
+				closingSpacesRef.current.delete(key);
+			}
+		},
+		[attachmentTask, killSessions, layout, selectedSpaceNow],
+	);
+	const partnerSessions = useRef({
+		close: closePartnerSessions,
+		start: startSessions,
+		reshow: reshowSelected,
+	});
+	partnerSessions.current = {
+		close: closePartnerSessions,
+		start: startSessions,
+		reshow: reshowSelected,
+	};
+
+	useEffect(() => {
+		const reconciler = new PartnerReconciler(
+			{
+				repoName,
+				readStations: () => readStations(daos),
+				async agents() {
+					// A show or relaunch under way may have read the config before
+					// the edit, and has no terminal to list until it is done.
+					await attachmentTask.idle();
+					// Not `agentFacts`, which may answer from the last refresh: it
+					// can name a shell that has since started the agent.
+					return backend.runtime.agents(repoName);
+				},
+				async closeSessions(key) {
+					const closed = await partnerSessions.current.close(key);
+					// The close took the row off screen, and what it left up shows again.
+					if (closed.kind !== 'killed' && selectedSpaceNameRef.current === key)
+						setAttachmentRevision(revision => revision + 1);
+					return closed;
+				},
+				async startSessions(key, options) {
+					// The selected row starts as it is shown; starting it here as well
+					// would race that start for the same tmux session. A relaunch ends
+					// an agent back at its shell, which showing it never does.
+					if (selectedSpaceNameRef.current === key && !options?.relaunch) {
+						setAttachmentRevision(revision => revision + 1);
+						return;
+					}
+
+					const start = async () =>
+						partnerSessions.current.start({
+							...partnerStartTarget(key),
+							...options,
+						});
+					// In turn with the shows of the selected row, one of which may be queued.
+					await (selectedSpaceNameRef.current === key
+						? attachmentTask.exclusive(start)
+						: start());
+					// The viewer's attach ended with the session the relaunch replaced.
+					if (selectedSpaceNameRef.current === key)
+						partnerSessions.current.reshow();
+				},
+				async forgetConversation(key) {
+					await Promise.all([
+						daos.agentSessions.clear(key),
+						daos.resumeRecords.remove(key, {kind: 'agent'}),
+					]);
+				},
+				raise: line => partnerLog.notice(line),
+				dismiss(line) {
+					errors.dismiss(entry => entry.message === line);
+				},
+				added(key) {
+					if (selectedSpaceNameRef.current === key)
+						partnerSessions.current.reshow();
+				},
+				now: Date.now,
+			},
+			repository.current().config,
+		);
+		partnerReconciler.current = reconciler;
+		let unsettled = false;
+		const reconcile = async () => {
+			unsettled = false;
+			const {config} = repository.current();
+			if (!config) return;
+			// A partner's sessions are found by these names, before anything
+			// about it can be shown or started.
+			await recordPartnerIdentities(daos.spaceIdentities, config, {
+				repo: repoName,
+				mainRoot,
+				socket: settings.state.innerSocket,
+			});
+			unsettled = (await reconciler.reconcile(config)) === 'retry';
+		};
+
+		let automations: AutomationsChild | null = null;
+		const onAutomationEvent = (event: AutomationEvent) => {
+			switch (event.kind) {
+				case 'raise': {
+					partnerLog.notice(event.line);
+					break;
+				}
+
+				case 'dismiss': {
+					errors.dismiss(entry => entry.message === event.line);
+					break;
+				}
+
+				case 'start-partner': {
+					void reconciler
+						.ensureRunning(event.partner, event.why)
+						.catch((error: unknown) => {
+							log.error(
+								`Could not start partner ${event.partner} for its automations`,
+								error instanceof Error ? error : undefined,
+							);
+						});
+					break;
+				}
+			}
+		};
+
+		// One at a time, so a run that read an older config never lands last.
+		let running = Promise.resolve();
+		const follow = () => {
+			running = running.then(reconcile).catch((error: unknown) => {
+				unsettled = true;
+				log.error(
+					'Could not bring the partner agents in step with the config',
+					error instanceof Error ? error : undefined,
+				);
+			});
+			// It follows the config itself once started.
+			if (!automations && hasAutomations(repository.current().config))
+				automations = keepAutomationsChild({
+					cwd: mainRoot,
+					onEvent: onAutomationEvent,
+				});
+		};
+
+		follow();
+		retryPartners.current = () => {
+			if (unsettled) follow();
+		};
+
+		const stopConfig = repository.observe(follow);
+		const stopRegistry = registry.watch(follow);
+		// A partner held for its children lets go once a move takes the last away.
+		const stopParents = daos.spaceParents.watch(follow);
+		return () => {
+			stopConfig();
+			stopRegistry();
+			stopParents();
+			retryPartners.current = () => {};
+			partnerReconciler.current = null;
+			automations?.stop();
+		};
+	}, [
+		repository,
+		settings,
+		registry,
+		daos,
+		errors,
+		repoName,
+		mainRoot,
+		backend.runtime,
+		attachmentTask,
+	]);
 
 	const deleteSpace = useCallback(
 		async (space: SpaceData): Promise<boolean> =>
@@ -2793,63 +3233,56 @@ export default function App({
 	// Auto-remove spaces whose tracker issue has reached a terminal state
 	// (completed / canceled). Opt-in via top-level `auto_remove_when_done`.
 	// Off by default; legacy behavior is preserved when the flag is absent.
-	// Piggybacks on the 10s loadSpaces refresh so newly-Done tickets
-	// disappear within a poll cycle. The in-flight ref prevents the same
-	// space from being scheduled for removal twice while its deinit is
+	// Runs when the rows change and after each 10s refresh, so newly-Done
+	// tickets disappear within a poll cycle. The in-flight ref prevents the
+	// same space from being scheduled for removal twice while its deinit is
 	// still running; the failed ref blocks retry storms when a space's
 	// pre_workspace_deinit hook keeps failing — the tracker state stays
 	// terminal across polls, so without this we'd re-fire deinit every cycle.
 	const autoRemoveInFlightRef = useRef(new Set<string>());
 	const autoRemoveFailedRef = useRef(new Set<string>());
-	useEffect(() => {
-		const autoRemoveWhenDone = configMemo
-			? getAutoRemoveWhenDone(configMemo)
-			: false;
-		if (!autoRemoveWhenDone) return;
-		let superseded = false;
-		void (async () => {
-			// Nobody asked for these closes, so they wait for a config that can
-			// say which deinit commands to run.
-			const load = await readReportedConfig();
-			if (load.kind === 'invalid') return;
-			// A later refresh may have taken an issue out of its done state.
-			if (superseded) return;
-			removeDoneSpaces();
-		})();
-		return () => {
-			superseded = true;
-		};
-
-		function removeDoneSpaces() {
-			const candidates = findSpacesToAutoRemove(spaces, true);
-			for (const space of candidates) {
-				if (autoRemoveInFlightRef.current.has(space.name)) continue;
-				if (autoRemoveFailedRef.current.has(space.name)) continue;
-				autoRemoveInFlightRef.current.add(space.name);
-				const stateName =
-					space.trackerIssue?.state.name ??
-					space.linearIssue?.state.name ??
-					'done';
-				log.info(`Auto-removing ${space.name} (tracker state: ${stateName})`);
-				deleteSpace(space)
-					.then(ok => {
-						if (!ok) {
-							autoRemoveFailedRef.current.add(space.name);
-							return;
-						}
-						setHeaderWithTimeout(
-							`Auto-removed ${space.name} (${stateName})`,
-							4000,
-						);
-					})
-					.finally(() => {
-						autoRemoveInFlightRef.current.delete(space.name);
-					});
-			}
+	removeDoneSpaces.current = () => {
+		if (!configMemo || !getAutoRemoveWhenDone(configMemo)) return;
+		// Nobody asked for these closes, so they wait for a config that can
+		// say which deinit commands to run.
+		if (repository.current().load.kind === 'invalid') return;
+		const read = readStations(daos);
+		if (read.kind === 'unreadable') return;
+		const candidates = findSpacesToAutoRemove(
+			spacesRef.current,
+			true,
+			read.stations,
+		);
+		for (const space of candidates) {
+			if (autoRemoveInFlightRef.current.has(space.name)) continue;
+			if (autoRemoveFailedRef.current.has(space.name)) continue;
+			autoRemoveInFlightRef.current.add(space.name);
+			const stateName =
+				space.trackerIssue?.state.name ??
+				space.linearIssue?.state.name ??
+				'done';
+			log.info(`Auto-removing ${space.name} (tracker state: ${stateName})`);
+			deleteSpace(space)
+				.then(ok => {
+					if (!ok) {
+						autoRemoveFailedRef.current.add(space.name);
+						return;
+					}
+					setHeaderWithTimeout(
+						`Auto-removed ${space.name} (${stateName})`,
+						4000,
+					);
+				})
+				.finally(() => {
+					autoRemoveInFlightRef.current.delete(space.name);
+				});
 		}
-	}, [spaces, configMemo, deleteSpace, setHeaderWithTimeout]);
+	};
+	useEffect(() => {
+		removeDoneSpaces.current();
+	}, [spaces, configMemo]);
 
-	const vcs = useMemo(() => createVcsHost(), []);
+	const {vcs} = providers;
 	const hasRailTargets = spaces.some(
 		s =>
 			!s.isMainWorktree &&
@@ -2872,15 +3305,33 @@ export default function App({
 
 			if (targets.length === 0) return;
 
+			// Read here because the first poll runs before the rows have their
+			// worktrees, and a space polled without one is looked up by its key,
+			// which finds no PR when its branch has another name.
+			const worktrees = await Promise.all(
+				targets.map(async ({name}) => ({
+					name,
+					worktree: await lookUpWorktree(daos.spaceIdentities, name),
+				})),
+			);
+			const worktreePaths = new Map<string, string>();
+			for (const {name, worktree} of worktrees) {
+				if (worktree.kind === 'found') worktreePaths.set(name, worktree.path);
+				if (worktree.kind === 'unreadable')
+					log.warn(
+						`Could not read the worktree of ${name} for its rail status`,
+						worktree.error instanceof Error ? worktree.error : undefined,
+					);
+			}
+
 			// Single bulk GraphQL request for all workspaces — one API call
 			// instead of N parallel calls, avoiding GitHub rate-limit pressure.
+			// A space whose worktree can't be read keeps the status it has.
 			const lookup = await vcs.getBulkRailStatus(
-				targets.map(t => t.name),
-				new Map(
-					targets
-						.filter(t => t.worktreePath)
-						.map(t => [t.name, t.worktreePath!]),
-				),
+				worktrees
+					.filter(({worktree}) => worktree.kind !== 'unreadable')
+					.map(({name}) => name),
+				worktreePaths,
 			);
 
 			// Empty Map means total failure (e.g. rate-limited) — keep old state.
@@ -2918,7 +3369,7 @@ export default function App({
 			// Transcript reads yield to input; unchanged files reuse cached recaps.
 			const entries: Array<{key: string; patch: RailStatusPatch}> = [];
 			for (const [name, rail] of lookup) {
-				const worktreePath = await getWorktreePath(name);
+				const worktreePath = worktreePaths.get(name) ?? null;
 				const state = spaceState.read(name);
 				const {kind} = resolveSpaceAgentKind(name, state, configMemo);
 				const transcript = await findSpaceTranscript({
@@ -2967,7 +3418,7 @@ export default function App({
 			return;
 		}
 
-		const load = await readReportedConfig();
+		const load = reportedConfigLoad();
 		if (load.kind === 'invalid') {
 			setHeaderWithTimeout(
 				`${space.name} not opened: the config is invalid`,
@@ -2983,8 +3434,8 @@ export default function App({
 		void runProcess(idow, idowArgs, {
 			detached: true,
 			output: 'ignore',
-			cwd: getRepoRoot(),
-			env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
+			cwd: checkout.repoRoot,
+			env: buildSpawnEnv(checkout.repoRoot, mainRoot, backend.name),
 		}).then(result => {
 			if (neverStarted(result)) {
 				const error = new ProcessError(idow, idowArgs, result);
@@ -3011,7 +3462,7 @@ export default function App({
 		setPromptDialogConfig(null);
 
 		// Try to normalize as an issue identifier (supports bare numbers like '400')
-		const load = await readReportedConfig();
+		const load = reportedConfigLoad();
 		if (load.kind === 'invalid') {
 			const message = 'New space not created: the config is invalid';
 			setHeaderWithTimeout(message, 5000);
@@ -3021,14 +3472,16 @@ export default function App({
 
 		const config = load.kind === 'valid' ? load.config : null;
 
-		const teamPrefix = config ? getTeamPrefix(config) : DEFAULT_TEAM_PREFIX;
+		const teamPrefix = getTeamPrefix(config);
 		const normalizedIssueKey = inputIsIssueKey
 			? input.trim()
 			: normalizeIssueIdentifier(
 					input,
 					teamPrefix,
-					createIssueTracker().name,
-					config ? getBeadsPrefixes(config, await loadBeadsIssuePrefix()) : [],
+					providers.tracker.name,
+					config
+						? getBeadsPrefixes(config, await loadBeadsIssuePrefix(mainRoot))
+						: [],
 				);
 
 		// Route the session: always pass just the issue key (or description) to idow.
@@ -3053,11 +3506,7 @@ export default function App({
 	const writeIssueState = async (space: SpaceData, choice: StateChoice) => {
 		let written = false;
 		try {
-			written = await applyStateChoice(
-				createIssueTracker(),
-				space.name,
-				choice,
-			);
+			written = await applyStateChoice(providers.tracker, space.name, choice);
 		} catch (error) {
 			log.warn(
 				`Failed to set ${space.name}'s issue state`,
@@ -3073,14 +3522,41 @@ export default function App({
 		}
 	};
 
+	// Asked when x is pressed and again at the confirm, on stations read fresh:
+	// a child still being set up has no rail row, and one may open while the
+	// dialog is up.
+	const mayCloseTarget = ({space, children}: CloseTarget): boolean => {
+		const stations = stationsForClose(space.name);
+		if (!stations) return false;
+		const ruling = closeWithChildren(
+			stations,
+			space.name,
+			children.map(child => child.name),
+		);
+		if (ruling.kind === 'refused') refuseClose(space.name, ruling.reason);
+		return ruling.kind === 'allowed';
+	};
+
 	// Handle user-triggered space deletion (the `x` key with confirm dialog).
 	// STA-1373: keep the dialog mounted across the await so it can render its
 	// "Closing space…" loading state — the pre_workspace_deinit hooks can run
 	// for several seconds, and hiding the dialog up front made the TUI look
 	// frozen. The issue-state write runs after the dialog closes: `bd close`
 	// can take seconds after the row has already left the rail.
-	const handleDeleteSpace = async (space: SpaceData, choice?: StateChoice) => {
+	// A parent's children close first, and a child that stays open stops the
+	// rest. The chosen issue state is the parent's: a child's issue is left as
+	// it is.
+	const handleDeleteSpace = async (
+		target: CloseTarget,
+		choice?: StateChoice,
+	) => {
+		const {space, children} = target;
 		try {
+			if (!mayCloseTarget(target)) return;
+			for (const child of children) {
+				if (!(await deleteSpace(child))) return;
+			}
+
 			const ok = await deleteSpace(space);
 			if (!ok) return;
 
@@ -3185,14 +3661,11 @@ export default function App({
 	const searchSelectedIndex = search
 		? highlightedIndex(search, filteredDisplaySpaces.length)
 		: 0;
-	const typeSearch = useCallback(
-		(query: string) => {
-			const {current} = searchNow;
-			if (!searchInputDrawn.current) return;
-			if (current && current.query !== query) updateSearch({query, index: 0});
-		},
-		[updateSearch],
-	);
+	const typeSearch = useCallback((query: string) => {
+		setSearch(current =>
+			current && current.query !== query ? {query, index: 0} : current,
+		);
+	}, []);
 
 	// Map selectedIndex (which indexes into `spaces`) to the display list.
 	// When a pending row is inserted before the selected item, shift by 1.
@@ -3208,10 +3681,11 @@ export default function App({
 		: displaySelectedIndex;
 
 	const listLayout = getListLayout(configMemo);
+	const listPrimary = getListPrimary(configMemo);
 	const linesPerItem = listLayout === 'two_line' ? 2 : 1;
 
-	// The grouped rail interleaves group headers with spaces; search and the
-	// flat rail draw the space list as it is.
+	// The grouped rail interleaves group headers with spaces; search draws the
+	// matches as they are, and the flat rail nests stations (`allRows`).
 	const railRows = useMemo(
 		() =>
 			railGrouped && !isSearching
@@ -3230,9 +3704,12 @@ export default function App({
 	// Reported in the order the rail draws them without a search, which only
 	// narrows what is drawn.
 	const statusReports = useMemo(() => {
-		const rows = railGrouped
-			? buildRailRows({displaySpaces, groups: railGroups, headers: false})
-			: flatRailRows(displaySpaces);
+		const rows = drawnRailRows({
+			displaySpaces,
+			grouped: railGrouped,
+			groups: railGroups,
+			headers: false,
+		});
 		return spaceStatusReports(
 			rows.filter(row => isSpaceRow(row)).map(row => row.space),
 			unread.names,
@@ -3259,6 +3736,9 @@ export default function App({
 						dialogOpenRef.current,
 						dialogRequest.current.revision,
 					);
+				},
+				agentReplaced() {
+					setAttachmentRevision(revision => revision + 1);
 				},
 				drag(key, columns) {
 					spaceWidth.current.dragged(
@@ -3287,17 +3767,14 @@ export default function App({
 		: allRows.findIndex(row => isSpaceRow(row) && row.space === activeSpace);
 
 	// Search and the stacked rail draw one box with every row; otherwise the
-	// workspace box holds the agent rows, which never scroll, above the rail box:
-	// all of them, or the first few while the selection is in the rail box.
+	// workspace box holds the agent rows above the rail box.
 	const isMerged = isSearching || stackedLayout;
 	const split = isMerged
 		? {agents: [], spaces: allRows}
 		: splitAgentRows(allRows);
+	// The agent rows, with the partner agents' children under them.
 	const agentRowCount = split.agents.length;
-	const shownAgents = split.agents.slice(
-		0,
-		agentRowsShown(agentRowCount, allCursor),
-	);
+	const agentCount = spaces.filter(space => isAgentSpace(space)).length;
 	const paneRows = paneDimensions.rows;
 	const spaceHeights = split.spaces.map(row => ({
 		height: railRowHeight(row, linesPerItem),
@@ -3306,7 +3783,6 @@ export default function App({
 	const nativeDiagnosticsBadge = nativeBorders
 		? [
 				isStandalone ? 'Standalone' : '',
-				!isMerged && agentRowCount > 1 ? `${agentRowCount} agents` : '',
 				errorCount > 0
 					? `${errorCount} error${errorCount === 1 ? '' : 's'}`
 					: '',
@@ -3317,6 +3793,51 @@ export default function App({
 				.filter(Boolean)
 				.join(' · ')
 		: '';
+	const statusShown = nativeBorders
+		? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
+		: !stackedLayout || isSearching || headerMessage !== '';
+	// With the selection in the rail box, the workspace box shows its first
+	// rows only (see `agentWindow`).
+	const agentsCollapsed =
+		!(allCursor >= 0 && allCursor < agentRowCount) &&
+		agentRowCount > COLLAPSED_AGENT_ROWS;
+	// A message or error count takes a short rail's row before the divider does.
+	const agentsDivider =
+		nativeBorders &&
+		!isMerged &&
+		optionalRowFits(
+			paneRows,
+			bannerHeight,
+			NATIVE_CHROME_ROWS +
+				(agentsCollapsed ? COLLAPSED_AGENT_ROWS : agentCount) +
+				(statusShown ? STATUS_ROWS : 0),
+			firstSpaceLines(spaceHeights),
+			0,
+		);
+	const chromeRows = nativeBorders
+		? NATIVE_CHROME_ROWS + (agentsDivider ? 1 : 0)
+		: 2 * BOX_FRAME_ROWS;
+	const agentsShown = agentWindow({
+		rows: agentRowCount,
+		agents: split.agents.filter(
+			row => isSpaceRow(row) && isAgentSpace(row.space),
+		).length,
+		cursorRow: allCursor,
+		railLines: spaceHeights.reduce((sum, row) => sum + row.height, 0),
+		paneRows,
+		bannerHeight,
+		chromeRows,
+	});
+	const agentsLabel = agentCountLabel(agentCount, agentsShown, agentRowCount);
+	const agentRowElements = () =>
+		split.agents
+			.slice(
+				agentsShown.scrollOffset,
+				agentsShown.scrollOffset + agentsShown.visibleCount,
+			)
+			.map((row, index) =>
+				renderRow(row, agentsShown.scrollOffset + index === allCursor),
+			);
 	const listCursor = allCursor - agentRowCount;
 	const {statusFits, listRows, scrollOffset, visibleCount} = railWindow({
 		merged: isMerged,
@@ -3324,13 +3845,9 @@ export default function App({
 		cursorRow: listCursor,
 		paneRows,
 		bannerHeight,
-		// Native-border mode renders a 1-row `━ rail ━ <count> ━` divider above the list.
-		agentRows: shownAgents.length + (nativeBorders && !isMerged ? 1 : 0),
-		linesPerItem,
-		frameRows: nativeBorders ? (isMerged ? 1 : 0) : undefined,
-		statusShown: nativeBorders
-			? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
-			: !stackedLayout || isSearching || headerMessage !== '',
+		agentRows: agentsShown.visibleCount + (nativeBorders ? chromeRows : 0),
+		frameRows: nativeBorders ? (isMerged ? NATIVE_CHROME_ROWS : 0) : undefined,
+		statusShown,
 	});
 	const visibleRows = split.spaces.slice(
 		scrollOffset,
@@ -3348,7 +3865,6 @@ export default function App({
 		shownWorkspaces,
 		totalWorkspaces,
 	);
-	const agentCount = spaces.filter(space => isAgentSpace(space)).length;
 	const matchCount = filteredDisplaySpaces.length;
 	// A dialog takes the list's place, so its count would describe rows nobody sees.
 	const isListShown = !railInputBlocked && !isZooming;
@@ -3360,26 +3876,66 @@ export default function App({
 		return `${matchCount} match${matchCount === 1 ? '' : 'es'}`;
 	};
 
+	/**
+	 * Focuses the agent viewer once it is on the tapped space, unless the user
+	 * has gone on to something else. It waits again when another show was queued
+	 * meanwhile: a title that arrives cancels a show and begins it anew.
+	 */
+	const focusTappedAgent = useCallback(
+		async (name: string) => {
+			let showQueued: boolean;
+			do {
+				const seen = showsQueued.current;
+				showQueued = await attachmentTask.exclusive(async () => {
+					if (
+						selectedSpaceNow()?.name !== name ||
+						isSearchingRef.current ||
+						railInputBlockedNow()
+					)
+						return false;
+					if (agentViewerSpaceRef.current !== name)
+						return showsQueued.current !== seen;
+					await layout?.focus('agent');
+					return false;
+				});
+			} while (showQueued);
+		},
+		[layout, attachmentTask, selectedSpaceNow, railInputBlockedNow],
+	);
+
 	// OpenTUI hit-tests the actual row, including wrapping banners and two-line
 	// layouts. Select by identity so filtering and pending rows cannot shift clicks.
 	const selectRow = useCallback(
 		(name: string) => {
 			if (railInputBlocked) return;
-			const {current} = searchNow;
-			if (current) {
+			// A click is not a key, so nothing else commits it before a key that
+			// arrives with it in one write.
+			flushSync(() => {
+				if (!isSearching) {
+					selectSpace(name);
+					return;
+				}
+
 				const index = filteredDisplaySpaces.findIndex(
 					space => space.name === name && !space.isPending,
 				);
-				if (index !== -1) updateSearch({...current, index});
-			} else {
-				// A click is not a key, so nothing else commits it before a key
-				// that arrives with it in one write.
-				flushSync(() => {
-					selectSpace(name);
-				});
-			}
+				if (index !== -1) setSearch(current => current && {...current, index});
+			});
+			if (isSearching) return;
+			// On a phone the rail hides the agent, so a tap goes on to it. Only the
+			// focus moves: showing a partner back at its shell never starts it.
+			void layout?.singlePaneViewer?.().then(async viewer => {
+				if (viewer.kind === 'attached') await focusTappedAgent(name);
+			});
 		},
-		[railInputBlocked, filteredDisplaySpaces, selectSpace, updateSearch],
+		[
+			railInputBlocked,
+			isSearching,
+			filteredDisplaySpaces,
+			selectSpace,
+			layout,
+			focusTappedAgent,
+		],
 	);
 
 	const renderRow = (row: RailRow, isSelected: boolean) =>
@@ -3398,14 +3954,18 @@ export default function App({
 				onSelect={selectRow}
 				isSelected={isSelected}
 				width={termDimensions.cols}
-				layout={isAgentSpace(row.space) ? 'single_line' : listLayout}
+				layout={isOneLineRow(row) ? 'single_line' : listLayout}
+				primary={listPrimary}
 				label={railLabel(row.space)}
 				isUnread={unread.names.has(row.space.name)}
+				place={row.kind === 'space' ? row.place : undefined}
+				stateColors={stateColors}
+				trackerStateColor={trackerStateColor}
 			/>
 		);
 
 	const renderList = () => {
-		if (visibleRows.length === 0) {
+		if (split.spaces.length === 0) {
 			return (
 				<box
 					flexDirection="column"
@@ -3423,7 +3983,11 @@ export default function App({
 		}
 
 		return (
-			<box flexDirection="column">
+			<box
+				flexDirection="column"
+				maxHeight={Math.max(0, listRows)}
+				overflow="hidden"
+			>
 				{visibleRows.map((row, index) =>
 					renderRow(row, index === visibleCursor),
 				)}
@@ -3469,7 +4033,6 @@ export default function App({
 			</box>
 			<box flexDirection="row" flexGrow={1} flexShrink={1} minWidth={1}>
 				<TextInput
-					key={searchSession}
 					value={searchQuery}
 					onChange={typeSearch}
 					placeholder="filter by key or title..."
@@ -3537,7 +4100,9 @@ export default function App({
 				/>
 			) : promptDialogConfig ? (
 				<PromptDialog
-					configLoad={promptDialogConfig}
+					snapshot={promptDialogConfig}
+					tracker={providers.tracker}
+					checkout={checkout}
 					onSubmit={handleNewSession}
 					onCancel={() => setPromptDialogConfig(null)}
 					savedProfileFor={savedProfileFor}
@@ -3557,10 +4122,8 @@ export default function App({
 				/>
 			) : deleteTarget ? (
 				<CloseSpaceDialog
-					spaceName={deleteTarget.name}
-					currentIssue={
-						deleteTarget.trackerIssue ?? deleteTarget.linearIssue ?? null
-					}
+					{...closeSpaceProps(deleteTarget, providers.tracker)}
+					area={{width: termDimensions.cols, height: dialogHeight}}
 					onConfirm={async choice => handleDeleteSpace(deleteTarget, choice)}
 					onCancel={() => setDeleteTarget(null)}
 				/>
@@ -3582,7 +4145,7 @@ export default function App({
 					errors={recentErrors}
 					onClose={() => setShowErrorDialog(false)}
 					onClear={() => {
-						clearRecentErrors();
+						errors.clear();
 						setShowErrorDialog(false);
 					}}
 				/>
@@ -3602,9 +4165,35 @@ export default function App({
 		return (
 			<box flexDirection="column" width="100%" height="100%">
 				{banner}
+				<box
+					height={1}
+					overflow="hidden"
+					paddingLeft={ROW_PADDING_CELLS}
+					paddingRight={ROW_PADDING_CELLS}
+				>
+					<TruncatedLine
+						runs={workspaceTitleRuns({
+							repoName,
+							isStandalone: false,
+							errorCount: 0,
+							noticeCount: 0,
+						})}
+					/>
+				</box>
 				{statusFits && statusRow}
-				{!isMerged &&
-					shownAgents.map((row, index) => renderRow(row, index === allCursor))}
+				{agentsDivider && (
+					<RailDivider
+						title="agents"
+						trailing={
+							agentsShown.visibleCount < agentRowCount ? agentsLabel : undefined
+						}
+						isActive={isRailFocused}
+					/>
+				)}
+				{/* The body gives up its rows before the agents do. */}
+				<box flexDirection="column" flexShrink={0}>
+					{!isMerged && agentRowElements()}
+				</box>
 				<RailDivider
 					title="rail"
 					trailing={dividerTrailing}
@@ -3634,12 +4223,12 @@ export default function App({
 		<box flexDirection="column" width="100%" height="100%">
 			<PaneFrame
 				title={workspaceTitle}
-				trailing={agentCount > 1 ? `${agentCount} agents` : undefined}
+				trailing={agentsLabel}
 				isActive={isRailFocused}
 			>
 				{banner}
 				{statusFits && statusRow}
-				{shownAgents.map((row, index) => renderRow(row, index === allCursor))}
+				{agentRowElements()}
 			</PaneFrame>
 			<PaneFrame
 				isGrowing
@@ -3687,8 +4276,16 @@ function sendResultMessage(
 			return `✗ Not sent: ${targetSpace}'s composer has text that would be cleared`;
 		}
 
+		case 'no-composer': {
+			return `✗ Not sent: ${targetSpace} has a dialog open`;
+		}
+
 		case 'unsubmitted': {
 			return `✗ Not submitted: the text is in ${targetSpace}'s composer`;
+		}
+
+		case 'unconfirmed': {
+			return `✗ Not confirmed: the text may be in ${targetSpace}'s composer`;
 		}
 
 		case 'failed': {

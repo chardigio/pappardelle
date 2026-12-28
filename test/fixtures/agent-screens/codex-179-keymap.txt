@@ -1,0 +1,10 @@
+                            
+  [1mKeymap[0m                        
+  [2mAll configurable shortcuts.[0m    
+  [2m181 actions, 0 customized, 7 unb[0m  
+  [1;4m All [0m [2m Common [0m                 [2m›[0m  
+  [2mType to search shortcuts[0m          
+[1;7m› [0;7mGlobal       [1m [0;7m [1mFocus … [0;7mleader c (…
+[0m  [1mleft/right[0m group · [1menter[0m edit[2m     
+[0m  shortcut · [1m*[0m custom · [1m-[0m unbound ·[2m 
+[0m  [1mesc[0m close[2m                         

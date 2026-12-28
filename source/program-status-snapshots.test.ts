@@ -1,7 +1,6 @@
 import {createHash} from 'node:crypto';
 import {readdirSync} from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
@@ -13,7 +12,7 @@ import {
 } from '../test/helpers/program-status.ts';
 import type {TestState} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {until} from '../test/helpers/wait.ts';
+import {until, untilValue} from '../test/helpers/wait.ts';
 import {clearRecentErrors, getRecentErrors} from './logger.ts';
 import {
 	parseStatusPane,
@@ -43,17 +42,13 @@ test('a pane generation is the first 32 hex of the sha256 of its socket, id, pid
 	);
 });
 
-/** The pane's snapshot once its store reads it as `expected`. */
-async function eventually(
+/** Waits for a removed generation's snapshot to be gone from its store. */
+async function untilGone(
 	read: () => Promise<ProgramStatusSnapshot | null>,
-	expected: (snapshot: ProgramStatusSnapshot | null) => boolean,
-): Promise<ProgramStatusSnapshot | null> {
-	const deadline = Date.now() + 5000;
-	for (;;) {
-		const snapshot = await read();
-		if (expected(snapshot) || Date.now() > deadline) return snapshot;
-		await delay(5);
-	}
+): Promise<void> {
+	await untilValue(read, snapshot => snapshot === null, {
+		what: 'the removed snapshot to be gone',
+	});
 }
 
 const leases = (state: TestState) =>
@@ -86,12 +81,7 @@ storeTest(
 				)
 				.sort(),
 		);
-		expect(
-			await eventually(
-				async () => store.read('STA-1', old),
-				snapshot => snapshot === null,
-			),
-		).toBe(null);
+		await untilGone(async () => store.read('STA-1', old));
 		expect(await store.monitored('STA-1', old.generation)).toBe(false);
 		expect(await readStatus(state, 'STA-1', current)).toBe('working');
 		expect(await store.monitored('STA-1', current.generation)).toBe(true);
@@ -116,12 +106,7 @@ storeTest(
 		await store.remove('STA-1');
 
 		for (const generation of [old, current]) {
-			expect(
-				await eventually(
-					async () => store.read('STA-1', generation),
-					snapshot => snapshot === null,
-				),
-			).toBe(null);
+			await untilGone(async () => store.read('STA-1', generation));
 			expect(await store.monitored('STA-1', generation.generation)).toBe(false);
 		}
 

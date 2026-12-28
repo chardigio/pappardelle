@@ -36,7 +36,10 @@ export type PreparedLaunch = {
 export type Prepared = {kind: 'prepared'; launch: PreparedLaunch} | Failed;
 
 /** Why a space starts nothing new: its config is invalid, or the agent profile its agent last ran can't be read. */
-export type HeldBackReason = 'invalid-config' | 'last-run-unreadable';
+export type HeldBackReason =
+	| 'invalid-config'
+	| 'last-run-unreadable'
+	| 'partner-removed';
 
 /** Runs `prepare` only when it must start, so a running agent keeps the profile it was started with. */
 export type StartPolicy =
@@ -46,8 +49,7 @@ export type StartPolicy =
 			/**
 			 * An agent back at its shell is ended and started again. Only an
 			 * explicit start asks this; showing a space leaves the shell be.
-			 * Rex honours it. On tmux start-agent-session.sh does it itself
-			 * (`--relaunch-agent`), and herdr-core has no exit mark to go by.
+			 * Rex and tmux honour it; herdr-core has no exit mark to go by.
 			 */
 			relaunch?: true;
 	  }
@@ -65,6 +67,8 @@ export type LiveSpaces =
 	| {kind: 'live'; keys: ReadonlySet<string>}
 	| Unavailable;
 export type MaintenanceOutcome = {kind: 'done'; changed: number} | Unavailable;
+/** `attached`: an app that shows one pane at a time, such as a phone's, is viewing the rail's session. */
+export type ViewerOutcome = {kind: 'attached'} | {kind: 'absent'} | Unavailable;
 
 // ---- Reading and typing ----
 
@@ -118,6 +122,8 @@ export type ReportedStatus = {
 	/** Which run of the agent reported; a new run starts a new one. */
 	generation: string;
 	updatedAt: number;
+	/** The agent's own ids of its sessions in a turn, where the backend keeps them. */
+	sessionsInTurn?: readonly string[];
 };
 export type AgentFacts = {
 	reported: ReportedStatus | null;
@@ -400,6 +406,12 @@ export type LayoutEvents = {
 	 * panes out again.
 	 */
 	relayout?(): void;
+	/**
+	 * Only tmux emits it: something outside the TUI replaced the agent session
+	 * of the space on screen, whose viewer ended with the old one. Showing the
+	 * space again attaches it.
+	 */
+	agentReplaced?(): void;
 };
 
 /** Whether `companion width` can set the companion column's width. */
@@ -419,10 +431,14 @@ export type PopupHost = {
 		},
 		title?: string,
 	): Promise<PopupTerminal | {cancelled: true} | undefined>;
-	/** Run an interactive shell command in a floating terminal; resolves with its exit code. */
+	/**
+	 * Run an interactive shell command in a floating terminal; resolves with its
+	 * exit code. An abort ends the command and all it started and closes the
+	 * terminal, also one still opening, and resolves undefined once it has.
+	 */
 	runCommand(
 		command: string,
-		options: {cwd: string; title: string},
+		options: {cwd: string; title: string; signal: AbortSignal},
 	): Promise<number | undefined>;
 };
 
@@ -442,6 +458,8 @@ export type LayoutHost = {
 	 * writes to the terminal directly.
 	 */
 	statusReportDepth(): number;
+	/** Forget the pane widths the user dragged, for a `pane_widths` edit to take over. */
+	dropDraggedWidths(): void;
 	companionWidth: CompanionWidthSupport;
 };
 
@@ -474,6 +492,8 @@ export type LayoutSession = {
 	syncSplits(space: SpaceRef, listing: CompanionListing): Promise<SyncOutcome>;
 	closeSplits(): Promise<HostOutcome>;
 	focus(role: PaneRole): Promise<HostOutcome>;
+	/** Absent where no such app can attach. */
+	singlePaneViewer?(): Promise<ViewerOutcome>;
 	showMessage(
 		role: 'agent' | 'companion',
 		message: string,
@@ -492,18 +512,25 @@ export type LayoutSession = {
 	/**
 	 * Bind a batch of session-scoped global keys in one operation. When present,
 	 * the TUI calls this instead of `bindSousChefKey` with the full set of keys.
+	 * `labels.sousChefEmoji` is set only in sous-chef mode, for the host's own
+	 * labels of main.
 	 */
-	bindGlobalKeys?(bindings: readonly GlobalKeyBinding[]): Promise<BindOutcome>;
+	bindGlobalKeys?(
+		bindings: readonly GlobalKeyBinding[],
+		labels?: {sousChefEmoji?: string},
+	): Promise<BindOutcome>;
 	/** Hands a file dropped on the rail to the pane the pointer was over. */
 	routeDrops(renderer: CliRenderer): void;
 };
 
+export type RestartOutcome = {kind: 'restarted'} | Failed;
+
 /** `pappardelle restart`, `tui_panes` and `tui_focus_log`: the rail seen from outside the TUI. */
 export type RailTools = {
 	/** Reruns this repo's rail in its pane on this build. */
-	restart(): Promise<{kind: 'restarted'} | Failed>;
+	restart(): Promise<RestartOutcome>;
 	/** Ends all agent/companion sessions and restarts every running rail. */
-	hardRestart?(yes: boolean): Promise<{kind: 'restarted'} | Failed>;
+	hardRestart?(yes: boolean): Promise<RestartOutcome>;
 	/** The rails' panes, one tab-separated row each under a header. */
 	panes(): Promise<{kind: 'rows'; text: string} | Failed>;
 	/** Writes a line each time the focused rail pane or the attached clients change. */

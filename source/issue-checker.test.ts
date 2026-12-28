@@ -267,6 +267,12 @@ test('isBeadsIssueKey accepts a prefix containing underscores', () => {
 	expect(isBeadsIssueKey('my_service-sub_x1', ['my_service'])).toBe(true);
 });
 
+test('isBeadsIssueKey accepts a prefix that starts with a hyphen', () => {
+	expect(isBeadsIssueKey('-eird-1', ['-eird'])).toBe(true);
+	expect(isBeadsIssueKey('-eird-1.1', ['-eird'])).toBe(true);
+	expect(isBeadsIssueKey('-eird-1', ['eird'])).toBe(false);
+});
+
 test('isBeadsIssueKey accepts hierarchical child IDs', () => {
 	expect(isBeadsIssueKey('bd-a3f8e9.1', ['bd'])).toBe(true);
 	expect(isBeadsIssueKey('bd-a3f8e9.1.2.3', ['bd'])).toBe(true);
@@ -367,4 +373,19 @@ test('normalizeIssueIdentifier needs a beads prefix to read a beads key', () => 
 	// An empty allowlist is what a caller with no config passes, and nothing
 	// about `dark-mode`'s shape distinguishes it from an ID — so nothing matches.
 	expect(normalizeIssueIdentifier('bd-a1b2', 'bd', 'beads', [])).toBe(null);
+});
+
+test('normalizeIssueIdentifier reads a Linear issue URL as its key on Linear alone', () => {
+	const url = 'https://linear.app/acme/team/issue/ENG-456/some-slug';
+	expect(normalizeIssueIdentifier(url, 'STA', 'linear', [])).toBe('ENG-456');
+	expect(normalizeIssueIdentifier(url, 'STA', 'jira', [])).toBe(null);
+	expect(normalizeIssueIdentifier(url, 'sta', 'beads', ['eng'])).toBe(null);
+	expect(
+		normalizeIssueIdentifier(
+			'https://linear.app/acme/project/eng-456',
+			'STA',
+			'linear',
+			[],
+		),
+	).toBe(null);
 });

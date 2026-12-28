@@ -123,11 +123,13 @@ setInterval(() => {}, 1000);`,
 				innerCalls.push([...args]);
 				return {status: 0, stdout: ''};
 			},
+			innerSocket: 'pappardelle_inner',
 			repoStateRoot,
 			knownRepos: async () => ['itest'],
 			tuiMarker: repo => daosFor(repo).tuiMarker,
 			identities: repo => daosFor(repo).spaceIdentities,
 			restoredSpaces: repo => daosFor(repo).restoredSpaces,
+			agents: async () => ({kind: 'agents', facts: new Map()}),
 			launchCommand,
 			cliPath: stub,
 			currentSession: async () => null,
@@ -159,7 +161,9 @@ setInterval(() => {}, 1000);`,
 			await waitForAttachedClient();
 		};
 
-		expect(await restartRepo('itest', deps), printed.join('\n')).toBe(0);
+		expect(await restartRepo('itest', deps), printed.join('\n')).toStrictEqual({
+			kind: 'restarted',
+		});
 		await assertRestarted();
 
 		addViewers();
@@ -169,7 +173,7 @@ setInterval(() => {}, 1000);`,
 				restartRepo('itest', deps),
 			]),
 			printed.join('\n'),
-		).toStrictEqual([0, 0]);
+		).toStrictEqual([{kind: 'restarted'}, {kind: 'restarted'}]);
 		await assertRestarted();
 
 		expect(

@@ -10,25 +10,32 @@ import {
 	runChannelCommand,
 	type ChannelCommand,
 	type ChannelRun,
+	type ReportedTurn,
 } from './agent-endpoint.ts';
 import type {Unavailable} from './backend-port.ts';
 
 const HTTP_CLIENT_ERROR = /^HTTP 4\d\d /m;
 
+/** How long after its turn ends an agent's report of it may reach Pappardelle. */
+const TURN_END_REPORT_MS = 2000;
+
 type OpencodeSession = {
 	id?: unknown;
 	location?: {directory?: unknown};
-	time?: {viewed?: unknown; updated?: unknown};
+	/** `idle` is when its last finished turn ended. */
+	time?: {viewed?: unknown; updated?: unknown; idle?: unknown};
 };
 
+type LastViewed = {id: string; turnEndedAt: number | null};
+
 /**
- * The space's session among every session the service holds: the one in the
- * agent's directory that was viewed last, which is the one its TUI shows.
+ * The session in `directory` that was viewed last, among every session the
+ * service holds. Where one agent has the directory to itself, its TUI shows it.
  */
-export async function opencodeSessionFor(
+async function lastViewedIn(
 	listing: string,
 	directory: string,
-): Promise<string | undefined> {
+): Promise<LastViewed | undefined> {
 	let sessions: OpencodeSession[];
 	try {
 		const parsed = JSON.parse(listing) as {data?: unknown};
@@ -46,14 +53,35 @@ export async function opencodeSessionFor(
 			return typeof dir === 'string' ? canonical(dir) : undefined;
 		}),
 	]);
-	let best: {id: string; at: number} | undefined;
-	for (const [index, session] of sessions.entries()) {
-		if (typeof session.id !== 'string' || dirs[index] !== here) continue;
-		const at = Number(session.time?.viewed ?? session.time?.updated ?? 0);
-		if (!best || at > best.at) best = {id: session.id, at};
+	let best: (LastViewed & {at: number}) | undefined;
+	for (const [index, {id, time = {}}] of sessions.entries()) {
+		if (typeof id !== 'string' || dirs[index] !== here) continue;
+		const at = Number(time.viewed ?? time.updated ?? 0);
+		if (best && at <= best.at) continue;
+		const turnEndedAt = typeof time.idle === 'number' ? time.idle : null;
+		best = {id, turnEndedAt, at};
 	}
 
-	return best?.id;
+	return best;
+}
+
+/** Whether the turn an agent reported is this session's. */
+function hadTurn(session: LastViewed, turn: ReportedTurn): boolean {
+	switch (turn.kind) {
+		case 'running': {
+			return turn.sessions.includes(session.id);
+		}
+
+		case 'ended': {
+			if (session.turnEndedAt === null) return false;
+			const reportedAfter = turn.at - session.turnEndedAt;
+			return reportedAfter >= 0 && reportedAfter <= TURN_END_REPORT_MS;
+		}
+
+		case 'unreported': {
+			return false;
+		}
+	}
 }
 
 /** The `message` of the JSON error `opencode api` prints above its HTTP status. */
@@ -83,7 +111,11 @@ export type ApiResult =
 	| {kind: 'failed'; detail: string};
 
 export type OpencodeService = {
-	/** The session the space's TUI shows, in the agent's directory. */
+	/**
+	 * The session the space's TUI shows, in the agent's directory. Where other
+	 * agents may have sessions there too, it is unavailable unless the turn the
+	 * agent reported is that session's.
+	 */
 	session(): Promise<{kind: 'session'; id: string} | Unavailable>;
 	call(
 		method: 'GET' | 'POST',
@@ -93,7 +125,7 @@ export type OpencodeService = {
 };
 
 export function opencodeService(
-	command: ChannelCommand,
+	{command, turn}: {command: ChannelCommand; turn: ReportedTurn | null},
 	run: ChannelRun = runChannelCommand,
 ): OpencodeService {
 	const opencode = async (...args: string[]) =>
@@ -123,12 +155,17 @@ export function opencodeService(
 				};
 			}
 
-			const id = await opencodeSessionFor(listing.stdout, command.cwd);
-			return id
-				? {kind: 'session', id}
+			const session = await lastViewedIn(listing.stdout, command.cwd);
+			if (!session)
+				return {
+					kind: 'unavailable',
+					reason: `no OpenCode session in ${command.cwd}`,
+				};
+			return turn === null || hadTurn(session, turn)
+				? {kind: 'session', id: session.id}
 				: {
 						kind: 'unavailable',
-						reason: `no OpenCode session in ${command.cwd}`,
+						reason: `the last OpenCode session viewed in ${command.cwd} may be another agent's`,
 					};
 		},
 		async call(method, route, data) {

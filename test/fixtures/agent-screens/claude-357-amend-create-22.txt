@@ -1,0 +1,34 @@
+[48;2;50;50;50m  [38;2;255;255;255me-1000/s/2958873739[39m 
+  [38;2;255;255;255m89/scratchpad/rig/r[39m 
+  [38;2;255;255;255mepo/settings-for-th[39m 
+  [38;2;255;255;255me-relay-watcher.md[39m  
+
+[38;2;168;168;168m[49m●[39m [1mWrite[0m(…he-relay-watc
+       her.md)
+
+[38;2;177;185;249m──────────────────────
+[39m [1m[38;2;177;185;249mCreate file
+[0m [2m│[0m [38;2;168;168;168msettings-for-the-r
+[39m [2m│[0m [38;2;168;168;168melay-watcher.md
+
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [2m 1 [0mhello
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to
+ create
+ [1msettings-for-the-rel
+[0m [1may-watcher.md[0m?
+ [38;2;177;185;249m❯[39m [38;2;168;168;168m1. [38;2;177;185;249mYes, [39mamend note[7m 
+[0m   [38;2;168;168;168m2. [39mYes, and switch
+      to [1maccept 
+[0m      [1medits 
+[0m      [1m(auto-approve 
+[0m      [1mfile edits and 
+[0m      [1mcommon file 
+[0m      [1mcommands)[0m for
+      this session
+      [1m(shift+tab)
+[0m   [38;2;168;168;168m3. [39mNo
+
+ [38;2;168;168;168mesc to cancel

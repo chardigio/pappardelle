@@ -1,13 +1,16 @@
 import {test, expect} from 'bun:test';
 import {Database} from 'bun:sqlite';
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import {stopPids} from '../test/helpers/processes.ts';
 import {testState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import type {HighlightRequest} from './highlight.ts';
+import {isPidAlive} from './file-lock.ts';
 
 const helper = path.join(import.meta.dir, '../scripts/state-cli.sh');
 const stateCli = path.join(import.meta.dir, 'state-cli.ts');
@@ -225,6 +228,64 @@ test('prepare-space --open lists the space as open, with the worktree it was giv
 	});
 });
 
+/** `prepare-space` for STA-1 of repo `repo`, with the state under `home`. */
+function prepareSta1(home: string, ...flags: string[]) {
+	return spawnSync(
+		process.execPath,
+		[
+			stateCli,
+			'prepare-space',
+			'--repo',
+			'repo',
+			'--worktree',
+			path.join(home, '.worktrees', 'repo', 'STA-1'),
+			'--main-root',
+			path.join(home, 'repo'),
+			...flags,
+			'STA-1',
+		],
+		{
+			encoding: 'utf8',
+			env: {
+				...process.env,
+				HOME: home,
+				PAPPARDELLE_STATE_DB: path.join(home, '.pappardelle', 'state.db'),
+			},
+		},
+	);
+}
+
+test("prepare-space --partner-parent records the space as the partner agent's child, before it is listed", async () => {
+	const home = tempDir('papp-state-cli-');
+	const {
+		daos: {registry, spaceParents},
+	} = await testState({stateDir: path.join(home, '.pappardelle')});
+	const prepared = prepareSta1(home, '--partner-parent', 'ops', '--open');
+	expect(prepared.status, `stderr: ${prepared.stderr}`).toBe(0);
+	expect(spaceParents.list()).toStrictEqual({
+		kind: 'parents',
+		parents: [{key: 'STA-1', parent: 'ops', kind: 'partner'}],
+	});
+	expect(registry.openSpaces()).toStrictEqual(['STA-1']);
+});
+
+test('prepare-space --station-chef marks the space a station chef, and a later run without it leaves the mark', async () => {
+	const home = tempDir('papp-state-cli-');
+	const stateDir = path.join(home, '.pappardelle');
+	const prepare = (...flags: string[]) => prepareSta1(home, ...flags);
+	const {
+		daos: {spaceState},
+	} = await testState({stateDir});
+	const unmarked = prepare('--title=Epic');
+	expect(unmarked.status, `stderr: ${unmarked.stderr}`).toBe(0);
+	expect(spaceState.read('STA-1')?.stationChef).toBeUndefined();
+	const marked = prepare('--station-chef');
+	expect(marked.status, `stderr: ${marked.stderr}`).toBe(0);
+	expect(spaceState.read('STA-1')?.stationChef).toBe(true);
+	expect(prepare('--title=Epic').status).toBe(0);
+	expect(spaceState.read('STA-1')?.stationChef).toBe(true);
+});
+
 test("launch-agent records the agent profile a space's agent session starts with", async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
@@ -257,7 +318,7 @@ test("launch-agent records the agent profile a space's agent session starts with
 	expect(launch().status).toBe(2);
 });
 
-test('check-config passes a valid or missing config and fails an invalid one with its errors', () => {
+test('check-config passes a config in any one layer and fails a missing or invalid one, saying why', () => {
 	const home = tempDir('papp-state-cli-');
 	const project = path.join(home, 'project');
 	fs.mkdirSync(project);
@@ -268,7 +329,18 @@ test('check-config passes a valid or missing config and fails an invalid one wit
 		);
 
 	const missing = check();
-	expect(missing.status, `stderr: ${missing.stderr}`).toBe(0);
+	expect(missing.status).toBe(1);
+	expect(missing.stderr).toContain('No .pappardelle.yml found for this repo');
+
+	const homeLayer = path.join(home, '.pappardelle', '.pappardelle.yml');
+	const localLayer = path.join(project, '.pappardelle.local.yml');
+	for (const layer of [homeLayer, localLayer]) {
+		fs.mkdirSync(path.dirname(layer), {recursive: true});
+		fs.writeFileSync(layer, 'version: 1\nprofiles: {}\n');
+		const alone = check();
+		expect(alone.status, `stderr: ${alone.stderr}`).toBe(0);
+		fs.rmSync(layer);
+	}
 
 	fs.writeFileSync(
 		path.join(project, '.pappardelle.yml'),
@@ -399,48 +471,56 @@ test('a highlight request made through the highlight verb reaches the TUI watchi
 	expect(seen).toStrictEqual([{issueKey: 'STA-1', mode: 'focus'}]);
 });
 
-test('resume-agent-profile names the agent profile an existing space relaunches on', async () => {
+/** `resume-agent-profile` for the `dev` workspace profile, under `config`. */
+async function resumeAgentProfileCli(config: string) {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
 	const project = path.join(home, 'linked');
 	const main = path.join(home, 'main');
 	fs.mkdirSync(project);
 	fs.mkdirSync(main);
-	fs.writeFileSync(
-		path.join(project, '.pappardelle.yml'),
-		'version: 1\nissue_tracker:\n  provider: beads\nagent_profile: codex\nagent_profiles:\n  codex:\n    command: codex\n  opus:\n    command: claude\nprofiles:\n  dev:\n    display_name: Dev\n',
-	);
-	const resume = (key: string) => {
-		const result = spawnSync(
-			process.execPath,
-			[
-				stateCli,
-				'resume-agent-profile',
-				'--project-root',
-				project,
-				'--main-root',
-				main,
-				'--repo',
-				'repo',
-				'--profile',
-				'dev',
-				key,
-			],
-			{
-				encoding: 'utf8',
-				env: {
-					...process.env,
-					HOME: home,
-					PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
-				},
-			},
-		);
-		expect(result.status, `stderr: ${result.stderr}`).toBe(0);
-		return JSON.parse(result.stdout) as unknown;
-	};
+	fs.writeFileSync(path.join(project, '.pappardelle.yml'), config);
 	const {
 		daos: {spaceState},
 	} = await testState({stateDir});
+	return {
+		spaceState,
+		resume(...args: string[]): unknown {
+			const result = spawnSync(
+				process.execPath,
+				[
+					stateCli,
+					'resume-agent-profile',
+					'--project-root',
+					project,
+					'--main-root',
+					main,
+					'--repo',
+					'repo',
+					'--profile',
+					'dev',
+					...args,
+				],
+				{
+					encoding: 'utf8',
+					env: {
+						...process.env,
+						HOME: home,
+						PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
+					},
+				},
+			);
+			expect(result.status, `stderr: ${result.stderr}`).toBe(0);
+			return JSON.parse(result.stdout);
+		},
+	};
+}
+
+const RESUME_CONFIG =
+	'version: 1\nissue_tracker:\n  provider: beads\nagent_profile: codex\nagent_profiles:\n  codex:\n    command: codex\n  opus:\n    command: claude\nprofiles:\n  dev:\n    display_name: Dev\n';
+
+test('resume-agent-profile names the agent profile an existing space relaunches on', async () => {
+	const {spaceState, resume} = await resumeAgentProfileCli(RESUME_CONFIG);
 	await spaceState.write('STA-1', {
 		agentProfile: {name: 'opus', isClaude: true},
 	});
@@ -459,6 +539,43 @@ test('resume-agent-profile names the agent profile an existing space relaunches 
 		name: 'codex',
 	});
 	expect(resume('STA-3')).toStrictEqual({kind: 'configured', name: 'codex'});
+});
+
+test('resume-agent-profile names station_chef.agent_profile for a station chef, marked in the store or by this open', async () => {
+	const {spaceState, resume} = await resumeAgentProfileCli(
+		`${RESUME_CONFIG}station_chef:\n  agent_profile: opus\n`,
+	);
+	await spaceState.write('STA-1', {stationChef: true});
+	await spaceState.write('STA-2', {
+		stationChef: true,
+		agentProfile: {name: 'codex', isClaude: false},
+	});
+
+	expect(resume('STA-1')).toStrictEqual({kind: 'configured', name: 'opus'});
+	expect(resume('STA-2')).toStrictEqual({
+		kind: 'last-run',
+		configured: 'opus',
+		name: 'codex',
+	});
+	expect(resume('STA-3')).toStrictEqual({kind: 'configured', name: 'codex'});
+	expect(resume('--station-chef', 'STA-3')).toStrictEqual({
+		kind: 'configured',
+		name: 'opus',
+	});
+});
+
+// A new issue's key can't own a conversation, so what was run under it
+// belonged to an earlier issue with the same key.
+test("resume-agent-profile --created-issue leaves out what the key's earlier issue ran", async () => {
+	const {spaceState, resume} = await resumeAgentProfileCli(RESUME_CONFIG);
+	await spaceState.write('STA-1', {
+		agentProfile: {name: 'opus', isClaude: true},
+	});
+
+	expect(resume('--created-issue', 'STA-1')).toStrictEqual({
+		kind: 'configured',
+		name: 'codex',
+	});
 });
 
 test("resume-agent-profile fails on a store it can't read rather than report no last run", () => {
@@ -494,6 +611,118 @@ test("resume-agent-profile fails on a store it can't read rather than report no 
 	expect(result.status).toBe(3);
 	expect(result.stdout).toBe('');
 });
+
+/** Runs `tracker-issue` with a stub `command` as the only tracker CLI. */
+function trackerIssue(
+	provider: string,
+	key: string,
+	stub?: {command: string; script: string},
+) {
+	const home = tempDir('papp-state-cli-');
+	const bin = path.join(home, 'bin');
+	fs.mkdirSync(bin);
+	if (stub)
+		fs.writeFileSync(
+			path.join(bin, stub.command),
+			`#!/bin/sh\n${stub.script}\n`,
+			{mode: 0o755},
+		);
+	return pappardelleState(
+		['tracker-issue', '--provider', provider, '--', key],
+		home,
+		{
+			PATH: [bin, '/usr/bin', '/bin'].join(':'),
+			PAPPARDELLE_BUN: process.execPath,
+		},
+	);
+}
+
+test("tracker-issue asks each tracker's CLI for the issue and prints its answer", () => {
+	const args = 'for arg in "$@"; do echo "$arg"; done';
+	const asked = (provider: string, command: string, key: string) => {
+		const result = trackerIssue(provider, key, {command, script: args});
+		expect(result.status, `stderr: ${result.stderr}`).toBe(0);
+		return result.stdout.trim().split('\n');
+	};
+
+	expect(asked('linear', 'linctl', 'STA-1')).toStrictEqual([
+		'issue',
+		'get',
+		'STA-1',
+		'--json',
+	]);
+	// acli's default fields leave out the project idow picks the profile by.
+	expect(asked('jira', 'acli', 'KAN-9')).toStrictEqual([
+		'jira',
+		'workitem',
+		'view',
+		'KAN-9',
+		'--fields',
+		'*all',
+		'--json',
+	]);
+	expect(asked('beads', 'bd', '-eird-xyz')).toStrictEqual([
+		'show',
+		'--id=-eird-xyz',
+		'--json',
+	]);
+});
+
+test('tracker-issue says why it has no issue', () => {
+	const refused = trackerIssue('beads', 'pap-1', {
+		command: 'bd',
+		script: 'echo "database is locked" >&2; echo "{}"; exit 4',
+	});
+	expect(refused.status).toBe(1);
+	expect(refused.stdout).toBe('');
+	expect(refused.stderr).toMatch(/database is locked/);
+
+	const missing = trackerIssue('linear', 'STA-1');
+	expect(missing.status).toBe(1);
+	expect(missing.stderr).toMatch(/not found.*linctl/);
+});
+
+// idow is cancelled by a signal to its process group, which the tracker CLI
+// is not in.
+test('tracker-issue takes a hung CLI along when it is signalled', async () => {
+	const home = tempDir('papp-state-cli-');
+	const pidFile = path.join(home, 'pids');
+	fs.writeFileSync(
+		path.join(home, 'bd'),
+		`#!/bin/sh
+sleep 300 &
+echo "$$ $!" > '${pidFile}.new'
+mv '${pidFile}.new' '${pidFile}'
+wait
+`,
+		{mode: 0o755},
+	);
+	const child = spawn(
+		process.execPath,
+		[stateCli, 'tracker-issue', '--provider', 'beads', '--', 'pap-1'],
+		{
+			env: {
+				...process.env,
+				HOME: home,
+				PATH: [home, process.env['PATH']].join(path.delimiter),
+			},
+			stdio: 'ignore',
+		},
+	);
+	teardown(() => child.kill('SIGKILL'));
+	const exited = once(child, 'exit');
+	await until(() => fs.existsSync(pidFile), {
+		what: 'the hung bd',
+		timeoutMs: 20_000,
+	});
+	const pids = fs.readFileSync(pidFile, 'utf8').trim().split(' ').map(Number);
+	teardown(async () => stopPids(pids, 0));
+	child.kill('SIGTERM');
+	expect(await exited).toStrictEqual([null, 'SIGTERM']);
+	await until(() => !pids.some(pid => isPidAlive(pid)), {
+		what: 'the hung bd to end',
+	});
+}, 30_000);
 
 test("prepare-space --fresh forgets the agent profile the key's earlier issue ran", async () => {
 	const home = tempDir('papp-state-cli-');

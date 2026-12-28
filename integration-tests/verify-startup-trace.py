@@ -8,6 +8,7 @@ from pathlib import Path
 import pty
 import runpy
 import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -15,11 +16,19 @@ import termios
 import time
 
 
+def require_tmux_guard():
+    """Stop unless tmux is the test tmux guard's, whose TMUX_TMPDIR this uses."""
+    guard = os.environ.get('PAPPARDELLE_TEST_TMUX_GUARD')
+    if not guard or shutil.which('tmux') != os.path.join(guard, 'bin', 'tmux'):
+        sys.exit('This check starts tmux. Run it through test/helpers/tmux-guard-run.sh.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=Path('dist/pappardelle'))
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    require_tmux_guard()
     binary = args.binary.resolve()
     harness = runpy.run_path(str(Path(__file__).resolve().parent.parent / 'scripts/benchmarks/workspace-ready.py'))
     with harness['fixture_directory']() as tmp:
@@ -29,8 +38,9 @@ def main():
             directory.mkdir()
         env = dict(HOME=str(home), SHELL='/bin/bash', TERM='xterm-256color',
                    PATH=str(bin_dir) + os.pathsep + os.environ['PATH'],
-                   TMUX_TMPDIR=str(root), PAPPARDELLE_TMUX_SOCKET='trace-inner',
-                   GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null')
+                   TMUX_TMPDIR=os.environ['TMUX_TMPDIR'], PAPPARDELLE_TMUX_SOCKET='trace-inner',
+                   GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
+                   PAPPARDELLE_TEST_TMUX_REFUSALS=os.environ['PAPPARDELLE_TEST_TMUX_REFUSALS'])
         # The TUI starts a status daemon that outlives it. The fixture's
         # teardown stops every process that carries this marker.
         env[harness['FIXTURE_MARKER']] = tmp

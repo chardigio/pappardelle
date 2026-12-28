@@ -3,17 +3,17 @@
 // hooks for the same space.
 
 import {
-	getMainRepoRoot,
-	getRepoName,
-	getRepoRoot,
 	matchProfileByProject,
 	matchProfiles,
-	readConfig,
 	type CommandConfig,
-	type ConfigLoad,
 	type PappardelleConfig,
 } from './config.ts';
+import type {Checkout} from './space-target.ts';
+import type {ConfigError} from './config-errors.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import type {TrackerIssue} from './providers/types.ts';
+import type {SpaceIdentityDao} from './space-identity.ts';
+import {getWorktreePath} from './tmux.ts';
 import {
 	runPreWorkspaceDeinit,
 	type DeinitContext,
@@ -74,12 +74,12 @@ export function shouldAttach(
 
 export type ClosingSpace = {
 	name: string;
-	worktreePath: string | null;
 	trackerIssue: TrackerIssue | null | undefined;
 };
 
 export type CloseHooksDeps = {
-	readConfig: () => Promise<ConfigLoad>;
+	config: Pick<ConfigRepository, 'current'>;
+	worktreePath: (key: string) => Promise<string | null>;
 	runDeinit: (
 		commands: CommandConfig[],
 		worktreePath: string,
@@ -88,20 +88,27 @@ export type CloseHooksDeps = {
 	context: () => Omit<DeinitContext, 'issueKey'>;
 };
 
-export const defaultCloseHooksDeps: CloseHooksDeps = {
-	readConfig: async () => readConfig(),
-	runDeinit: runPreWorkspaceDeinit,
-	context: () => ({
-		repoRoot: getRepoRoot(),
-		mainRepoRoot: getMainRepoRoot(),
-		repoName: getRepoName(),
-	}),
-};
+export function closeHooksDeps(
+	config: Pick<ConfigRepository, 'current'>,
+	checkout: Checkout,
+	identities: Pick<SpaceIdentityDao, 'get'>,
+): CloseHooksDeps {
+	return {
+		config,
+		worktreePath: async key => getWorktreePath(identities, key),
+		runDeinit: runPreWorkspaceDeinit,
+		context: () => ({
+			repoRoot: checkout.repoRoot,
+			mainRepoRoot: checkout.mainRoot,
+			repoName: checkout.repoName,
+		}),
+	};
+}
 
 export type CloseHooksOutcome =
 	| {kind: 'ran'}
 	| {kind: 'failed'; failedCommand?: string}
-	| {kind: 'config-invalid'; errors: string[]};
+	| {kind: 'config-invalid'; errors: ConfigError[]};
 
 export function deinitSkipped(key: string): string {
 	return `Skipped the deinit commands of ${key}: the config is invalid`;
@@ -113,15 +120,17 @@ export function deinitSkipped(key: string): string {
  */
 export async function runCloseHooks(
 	space: ClosingSpace,
-	deps: CloseHooksDeps = defaultCloseHooksDeps,
+	deps: CloseHooksDeps,
 ): Promise<CloseHooksOutcome> {
-	const load = await deps.readConfig();
+	const {load} = deps.config.current();
 	if (load.kind === 'invalid')
 		return {kind: 'config-invalid', errors: load.errors};
-	if (load.kind === 'missing' || !space.worktreePath) return {kind: 'ran'};
+	if (load.kind === 'missing') return {kind: 'ran'};
 	const commands = resolveDeinitCommands(load.config, space.trackerIssue);
 	if (commands.length === 0) return {kind: 'ran'};
-	const result = await deps.runDeinit(commands, space.worktreePath, {
+	const worktreePath = await deps.worktreePath(space.name);
+	if (!worktreePath) return {kind: 'ran'};
+	const result = await deps.runDeinit(commands, worktreePath, {
 		issueKey: space.name,
 		...deps.context(),
 	});

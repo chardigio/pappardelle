@@ -1,12 +1,9 @@
 import {test, expect} from 'bun:test';
 import {
 	ANSI_COLOR_NAMES,
-	getStateColorOverride,
-	initStateColorOverrides,
 	isValidStateColor,
 	lookupStateColorOverride,
 	resolveStateColor,
-	resetStateColorOverrides,
 } from './state-color-override.ts';
 
 // ============================================================================
@@ -97,64 +94,33 @@ test('lookupStateColorOverride ignores invalid color values', () => {
 });
 
 // ============================================================================
-// Module singleton
-// ============================================================================
-
-test('getStateColorOverride returns null before initialization', () => {
-	resetStateColorOverrides();
-	expect(getStateColorOverride('In Progress')).toBe(null);
-});
-
-test('initStateColorOverrides installs the map', () => {
-	initStateColorOverrides({'In Review': 'cyan'});
-	expect(getStateColorOverride('in review')).toBe('cyan');
-	expect(getStateColorOverride('Done')).toBe(null);
-	resetStateColorOverrides();
-});
-
-test('initStateColorOverrides with undefined clears the map', () => {
-	initStateColorOverrides({'In Review': 'cyan'});
-	initStateColorOverrides(undefined);
-	expect(getStateColorOverride('In Review')).toBe(null);
-	resetStateColorOverrides();
-});
-
-test('resetStateColorOverrides clears the map', () => {
-	initStateColorOverrides({Done: '#74d09f'});
-	resetStateColorOverrides();
-	expect(getStateColorOverride('Done')).toBe(null);
-});
-
-// ============================================================================
 // resolveStateColor — what the ticket rail calls
 // ============================================================================
 
 test('resolveStateColor returns the tracker color when nothing is configured', () => {
-	resetStateColorOverrides();
 	expect(resolveStateColor('In Progress', '#f2c94c')).toBe('#f2c94c');
 	expect(resolveStateColor('Done', '#74d09f')).toBe('#74d09f');
 });
 
 test('resolveStateColor paints In Review purple on any tracker by default', () => {
-	resetStateColorOverrides();
 	expect(resolveStateColor('In Review', '#4b9fea')).toBe('#a78bfa');
 	expect(resolveStateColor(' in review ', '#f2c94c')).toBe('#a78bfa');
 });
 
 test('resolveStateColor returns the override when one matches', () => {
-	initStateColorOverrides({'In Review': 'cyan'});
-	expect(resolveStateColor('In Review', '#f2c94c')).toBe('cyan');
-	resetStateColorOverrides();
+	expect(resolveStateColor('In Review', '#f2c94c', {'In Review': 'cyan'})).toBe(
+		'cyan',
+	);
 });
 
 test('resolveStateColor falls back to the tracker color for unlisted states', () => {
-	initStateColorOverrides({'In Review': 'cyan'});
-	expect(resolveStateColor('In Progress', '#f2c94c')).toBe('#f2c94c');
-	resetStateColorOverrides();
+	expect(
+		resolveStateColor('In Progress', '#f2c94c', {'In Review': 'cyan'}),
+	).toBe('#f2c94c');
 });
 
 test('resolveStateColor keeps the tracker color when the override is invalid', () => {
-	initStateColorOverrides({Done: 'chartreuse'});
-	expect(resolveStateColor('Done', '#74d09f')).toBe('#74d09f');
-	resetStateColorOverrides();
+	expect(resolveStateColor('Done', '#74d09f', {Done: 'chartreuse'})).toBe(
+		'#74d09f',
+	);
 });

@@ -136,11 +136,6 @@ if [[ -z "$CONFIG_PATH" ]]; then
     exit 1
 fi
 
-if [[ ! -f "$CONFIG_PATH" ]]; then
-    echo "Error: Config file not found: $CONFIG_PATH" >&2
-    exit 1
-fi
-
 # shellcheck source=SCRIPTDIR/provider-helpers.sh
 source "$(dirname "${BASH_SOURCE[0]}")/provider-helpers.sh"
 
@@ -148,6 +143,10 @@ LAYERS=()
 for layer in "$HOME_CONFIG_PATH" "$CONFIG_PATH" "$LOCAL_CONFIG_PATH"; do
     [[ -n "$layer" && -f "$layer" ]] && LAYERS+=("$layer")
 done
+if (( ${#LAYERS[@]} == 0 )); then
+    echo "Error: No config file found: $CONFIG_PATH" >&2
+    exit 1
+fi
 
 if [[ -n "$MERGED_CONFIG_PATH" ]]; then
     RESOLVED=$(<"$MERGED_CONFIG_PATH")

@@ -124,26 +124,21 @@ test('rapid dialog changes coalesce and only the final geometry becomes ready', 
 			throw error;
 		},
 	});
+	const opening = tasks.request(true);
+	await nextTurn();
+	expect(applies.map(apply => apply.zoomed)).toStrictEqual([true]);
+
 	let settled = false;
 	const all = Promise.all([
+		opening,
+		tasks.request(false),
 		tasks.request(true),
-		nextTurn().then(async () =>
-			Promise.all([
-				tasks.request(false),
-				tasks.request(true),
-				tasks.request(false),
-			]),
-		),
+		tasks.request(false),
 	]).then(() => {
 		settled = true;
 	});
-
-	await delay(0);
-	expect(applies.map(apply => apply.zoomed)).toStrictEqual([true]);
-	expect(settled).toBe(false);
-
 	applies[0]!.finish({cols: 200, rows: 50});
-	await delay(0);
+	await nextTurn();
 	expect(applies.map(apply => apply.zoomed)).toStrictEqual([true, false]);
 	expect(ready, 'superseded geometry never becomes ready').toStrictEqual([]);
 	expect(settled).toBe(false);
@@ -252,10 +247,12 @@ test('a request made while the queued rebuild waits behind an attachment is cove
 			throw error;
 		},
 	});
-	const attaching = queue.run(async () => delay(20));
+	const attachment = Promise.withResolvers<void>();
+	const attaching = queue.run(async () => attachment.promise);
 	const first = task.request(true);
 	await nextTurn();
 	const second = task.request(false);
+	attachment.resolve();
 	await Promise.all([attaching, first, second]);
 	expect(calls).toStrictEqual([false]);
 });

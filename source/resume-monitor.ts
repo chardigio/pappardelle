@@ -2,6 +2,7 @@
 // the pane runs, and decides what happens to them when the monitor stops.
 
 import type {Buffer} from 'node:buffer';
+import {isPidAlive} from './file-lock.ts';
 import {createLogger} from './logger.ts';
 import {
 	signalSession,
@@ -25,6 +26,7 @@ import {
 } from './resume-records-sqlite.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {openStateDb} from './state-db.ts';
+import type {StateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {runProcessSync, succeeded} from './subprocess.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
@@ -180,6 +182,7 @@ const inertWatcher: ResumeWatcher = {
 
 export async function watchResume(
 	args: ResumeWatchArgs,
+	settings: StateSettings,
 	deps: ResumeWatchDeps = {},
 ): Promise<ResumeWatcher> {
 	const label = `${args.key} ${resumePaneId(args.pane)}`;
@@ -188,7 +191,7 @@ export async function watchResume(
 	// it would make the database of a space that is gone.
 	if (!deps.dao) {
 		if (!(await Bun.file(args.dbPath).exists())) return inertWatcher;
-		await prepareStateDb({dbPath: args.dbPath});
+		await prepareStateDb({settings, dbPath: args.dbPath});
 	}
 
 	// A monitor attached again after its launch finds no token: it records
@@ -341,11 +344,7 @@ export function monitorResumePane(
 	// respawn-pane -k leaves the pipe open, so no EOF arrives for it.
 	const liveness = setInterval(() => {
 		watcher.tick();
-		try {
-			process.kill(panePid, 0);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'ESRCH') stop('eof');
-		}
+		if (!isPidAlive(panePid)) stop('eof');
 	}, LIVENESS_CHECK_MS);
 	process.stdin.on('data', (bytes: Buffer) => {
 		parser.feed(bytes);

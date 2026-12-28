@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
 import {named} from './agent-keys.ts';
 import type {SpaceRef, TerminalRuntime} from './backend-port.ts';
-import type {PartnerAgentAttach} from './partner-agents.ts';
+import type {PartnerAgentAttach} from './partner-agent-config.ts';
 import {withAttachPartners, type AttachLookup} from './partner-runtime.ts';
 import type {SendTmuxRunner} from './tmux.ts';
 

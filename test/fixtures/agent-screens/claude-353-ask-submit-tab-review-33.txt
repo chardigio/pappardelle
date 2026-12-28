@@ -1,0 +1,49 @@
+           [1mClaude Code [0;2m[37mv2.1.353
+ [0m[91m▐[40m▛███▛█[39m[49m   [2m[37mSonnet 5.5
+[0m[91m▝▜[40m█████[49m█▀  [2m[37mClaude Max
+ [0m[91m▝▝   ▝▝   [2m[37m/…/live/proj
+
+[0m[93m⚠ Code Mode (experimental) is on
+
+[37m[100m❯ [97mTest harness only, do nothing [39m 
+  [97melse and use no other tools: [39m  
+  [97mcall AskUserQuestion exactly [39m  
+  [97monce with 4 questions. Q1 [39m     
+  [97mheader "Alpha", question [39m      
+  [97mexactly "First paragraph [39m      
+  [97mhere.\n\nSecond paragraph: [39m    
+  [97mpick alpha?" (with a real [39m     
+  [97mblank line between the [39m        
+  [97mparagraphs), options Yes/No. [39m  
+  [97mQ2 header "Beta", question [39m    
+  [97m"Pick beta?", options Yes/No. [39m 
+  [97mQ3 header "Submit", question [39m  
+  [97m"Pick gamma?", options Yes/No.[39m 
+  [97mQ4 header "Delta", question [39m   
+  [97m"Pick delta?", options Yes/No.[39m 
+
+[2m[37m[49m●[0m Working [2m[37m· 45s[0m…
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────
+  [1mAsk  [0mAlpha   Beta   Submit
+   Delta  [1;7m Submit 
+
+[0m  [1mAlpha:   [0;2m[37mNot answered
+  [0;1mBeta:    [0;2m[37mNot answered
+  [0;1mSubmit:  [0;2m[37mNot answered
+  [0;1mDelta:   [0;2m[37mNot answered
+
+  [0m[94m❯ [2m[37m1. [0m[94mSubmit answers
+    [2m[37m2. [0mCancel
+
+  [2m[37mesc to cancel

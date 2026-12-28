@@ -4,9 +4,9 @@
 // alone can't be relied on to find it again.
 
 import {createLogger} from '../logger.ts';
-import {openStateDb, stateDbPath} from '../state-db.ts';
+import {openStateDb} from '../state-db.ts';
 import type {RexPlace} from './blocks.ts';
-import {isRealRexClient, type RexClient} from './client.ts';
+import {rexStateDb, type RexClient} from './client.ts';
 
 const log = createLogger('rex-repo-sessions');
 
@@ -23,11 +23,11 @@ export function recallRepoSession(
 	place: RexPlace,
 	client: RexClient,
 ): string | null {
-	if (!isRealRexClient(client))
-		return fakeSessions.get(client)?.get(repo) ?? null;
+	const stateDb = rexStateDb(client);
+	if (stateDb === undefined) return fakeSessions.get(client)?.get(repo) ?? null;
 	try {
 		return (
-			openStateDb(stateDbPath())
+			openStateDb(stateDb)
 				.db.query<
 					{session_id: string},
 					[string, string]
@@ -49,7 +49,8 @@ export async function rememberRepoSession(
 	client: RexClient,
 	sessionId: string,
 ): Promise<void> {
-	if (!isRealRexClient(client)) {
+	const stateDb = rexStateDb(client);
+	if (stateDb === undefined) {
 		let map = fakeSessions.get(client);
 		if (!map) {
 			map = new Map();
@@ -61,7 +62,7 @@ export async function rememberRepoSession(
 	}
 
 	try {
-		const state = openStateDb(stateDbPath());
+		const state = openStateDb(stateDb);
 		await state.write(() => {
 			state.db
 				.query(

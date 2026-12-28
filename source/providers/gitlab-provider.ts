@@ -386,6 +386,7 @@ export class GitLabProvider implements VcsHostProvider {
 					? await this.discover(
 							directory,
 							this.host ?? process.env['GITLAB_HOST'] ?? 'gitlab.com',
+							issueKey,
 						)
 					: [{project: await this.getProjectPath(), branch: issueKey}];
 				const keys = new Set<string>();

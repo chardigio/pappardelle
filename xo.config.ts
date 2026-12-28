@@ -45,7 +45,7 @@ const PACKAGE_BANS: RestrictedImport[] = [
 const RUNTIME_IMPORT_BANS: RestrictedImport[] = [
 	...nodeModule('child_process', {
 		message:
-			'Start processes with runProcess, readProcess, startProcess or startDetached from source/subprocess.ts.',
+			'Start processes with runProcess, runTiedProcess, readProcess, startProcess or startDetached from source/subprocess.ts.',
 	}),
 	...nodeModule('crypto', {
 		message: 'Use the global crypto or Bun.CryptoHasher.',

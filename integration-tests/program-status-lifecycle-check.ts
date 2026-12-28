@@ -51,7 +51,7 @@ try {
 		'--noprofile',
 		'--norc',
 	]);
-	const pane = await programStatus.attach(key, session);
+	const pane = await programStatus.attach(key, session, harness.socket);
 	assert.ok(pane);
 	await harness.fixture(session);
 	await harness.emit(session, 'state=working:app=fixture');
@@ -291,7 +291,7 @@ fs.writeFileSync(${JSON.stringify(ready)}, '');
 	);
 
 	await harness.tmux(['kill-pane', '-t', pane.id]);
-	assert.equal(await programStatus.attach(key, session), null);
+	assert.equal(await programStatus.attach(key, session, harness.socket), null);
 	evidence['missing-pin'] = 'surviving windows are not rebound as agent panes';
 	console.log('PASS missing pinned pane does not rebind another window');
 	await untilSeen(

@@ -12,6 +12,7 @@ import {
 	type AgentState,
 	type AgentStateReport,
 } from './agent-state.ts';
+import {sha256} from './sha256.ts';
 
 /**
  * What each space showed: its state, and for a prompt, question or dialog a
@@ -63,10 +64,7 @@ export function stateOf(seen: string): AgentState | null {
 }
 
 function shortHash(value: unknown): string {
-	return new Bun.CryptoHasher('sha256')
-		.update(JSON.stringify(value))
-		.digest('hex')
-		.slice(0, 8);
+	return sha256(JSON.stringify(value)).slice(0, 8);
 }
 
 /** The deferred-schedules fingerprint segment of a cursor entry, if present. */

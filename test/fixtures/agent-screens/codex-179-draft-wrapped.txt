@@ -1,0 +1,10 @@
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.179.0)
+[0m     [2m/tmp/claude-1000/s/…/q/repo
+[0m                                
+[38;2;128;128;128m────────────────────────────────────
+[1m[39m›[0m a draft that is long enough to
+  wrap in a narrow pane at least    
+  once or twice over                
+[38;2;128;128;128m────────────────────────────────────
+[39m  [38;2;246;226;183mgpt-6 default[39m · [38;2;171;223;167m/tmp/claude-1000/[39m 
+  [38;2;171;223;167ms/105639814341/scratchpad/q/repo

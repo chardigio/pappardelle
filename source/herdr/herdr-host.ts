@@ -193,6 +193,9 @@ export function herdrLayoutHost(deps: HerdrHostDeps): LayoutHost {
 			return 0;
 		},
 
+		// Its panes are sized by the terminal's own drags, which it does not override.
+		dropDraggedWidths() {},
+
 		companionWidth: windowCompanionWidth('herdr'),
 	};
 }

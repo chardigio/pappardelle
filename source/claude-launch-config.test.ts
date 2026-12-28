@@ -7,7 +7,7 @@ import {
 	sousChefLaunch,
 } from './config.ts';
 import {validateConfig} from './config-validation.ts';
-import {ConfigValidationError} from './config-errors.ts';
+import {configErrorText, ConfigValidationError} from './config-errors.ts';
 import {buildAgentResumeCommand} from './agent-launch.ts';
 import {DEFAULT_RESOLVED_AGENT_PROFILE} from './config.ts';
 
@@ -170,7 +170,9 @@ test('validateConfig rejects a non-string top-level model', () => {
 		validateConfig(config);
 	}, ConfigValidationError);
 	expect(
-		error!.errors.some(e => e.includes('claude.model: must be a string')),
+		error!.errors.some(e =>
+			configErrorText(e).includes('claude.model: must be a string'),
+		),
 	).toBe(true);
 });
 
@@ -182,7 +184,9 @@ test('validateConfig rejects a non-string top-level effort', () => {
 		validateConfig(config);
 	}, ConfigValidationError);
 	expect(
-		error!.errors.some(e => e.includes('claude.effort: must be a string')),
+		error!.errors.some(e =>
+			configErrorText(e).includes('claude.effort: must be a string'),
+		),
 	).toBe(true);
 });
 
@@ -199,12 +203,16 @@ test('validateConfig rejects a non-string per-profile model/effort', () => {
 	}, ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('profiles.backend.claude.model: must be a string'),
+			configErrorText(e).includes(
+				'profiles.backend.claude.model: must be a string',
+			),
 		),
 	).toBe(true);
 	expect(
 		error!.errors.some(e =>
-			e.includes('profiles.backend.claude.effort: must be a string'),
+			configErrorText(e).includes(
+				'profiles.backend.claude.effort: must be a string',
+			),
 		),
 	).toBe(true);
 });
@@ -218,7 +226,7 @@ test('buildAgentResumeCommand: no model/effort → byte-identical to master', ()
 	// produces; if a launch flag ever leaks in when nothing is configured,
 	// this test fails.
 	const expected =
-		"claude --name STA-1 --resume sess-1 || { printf '\\033[A\\033[2K'; false; } || claude --name STA-1";
+		"claude --name STA-1 --resume sess-1 || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --name STA-1";
 	expect(
 		buildAgentResumeCommand(
 			'STA-1',
@@ -247,13 +255,13 @@ test('buildAgentResumeCommand: a launch prompt starts both branches', () => {
 			{sousChef: true, prompt: '/sous-chef', rules: false},
 		),
 	).toBe(
-		"claude --name r-sous-chef --resume sess-1 '/sous-chef' || { printf '\\033[A\\033[2K'; false; } || claude --name r-sous-chef '/sous-chef'",
+		"claude --name r-sous-chef --resume sess-1 '/sous-chef' || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --name r-sous-chef '/sous-chef'",
 	);
 });
 
 test('buildAgentResumeCommand: skip-permissions only is unchanged', () => {
 	const expected =
-		"claude --dangerously-skip-permissions --name STA-1 --resume sess-1 || { printf '\\033[A\\033[2K'; false; } || claude --dangerously-skip-permissions --name STA-1";
+		"claude --dangerously-skip-permissions --name STA-1 --resume sess-1 || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --dangerously-skip-permissions --name STA-1";
 	expect(
 		buildAgentResumeCommand(
 			'STA-1',
@@ -448,12 +456,14 @@ test('validateConfig rejects extra_args that is not a list of strings', () => {
 	}, ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('claude.extra_args: must be a list of strings'),
+			configErrorText(e).includes(
+				'claude.extra_args: must be a list of strings',
+			),
 		),
 	).toBe(true);
 	expect(
 		error!.errors.some(e =>
-			e.includes(
+			configErrorText(e).includes(
 				'profiles.backend.claude.extra_args: must be a list of strings',
 			),
 		),
@@ -498,7 +508,7 @@ test('buildAgentResumeCommand: a minimal agy profile relaunches without a prompt
 		'agy --model gemini-4-argon-medium',
 	);
 	expect(buildAgentResumeCommand('STA-1', false, agentProfile, 'conv-1')).toBe(
-		"agy --model gemini-4-argon-medium --conversation conv-1 || { printf '\\033[A\\033[2K'; false; } || agy --model gemini-4-argon-medium",
+		"agy --model gemini-4-argon-medium --conversation conv-1 || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || agy --model gemini-4-argon-medium",
 	);
 });
 
@@ -518,7 +528,7 @@ test('sousChefLaunch uses the resolved agent skillPrefix and wires through agy a
 			sessionId: 'conv-1',
 			rules: true,
 			command:
-				"agy --model gemini-4-hydrogen-medium --mode plan --conversation conv-1 -i '/sous-chef' || { printf '\\033[A\\033[2K'; false; } || agy --model gemini-4-hydrogen-medium --mode plan -i '/sous-chef'",
+				"agy --model gemini-4-hydrogen-medium --mode plan --conversation conv-1 -i '/sous-chef' || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || agy --model gemini-4-hydrogen-medium --mode plan -i '/sous-chef'",
 		},
 		{
 			agent: {command: 'codex', args: '--yolo'},
@@ -526,7 +536,7 @@ test('sousChefLaunch uses the resolved agent skillPrefix and wires through agy a
 			sessionId: 'sess-1',
 			rules: false,
 			command:
-				"codex --yolo resume sess-1 '$sous-chef' || { printf '\\033[A\\033[2K'; false; } || codex --yolo '$sous-chef'",
+				"codex --yolo resume sess-1 '$sous-chef' || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || codex --yolo '$sous-chef'",
 		},
 		{
 			agent: undefined,
@@ -534,7 +544,7 @@ test('sousChefLaunch uses the resolved agent skillPrefix and wires through agy a
 			sessionId: 'sess-1',
 			rules: true,
 			command:
-				"claude --name r-sous-chef --resume sess-1 '/sous-chef' || { printf '\\033[A\\033[2K'; false; } || claude --name r-sous-chef '/sous-chef'",
+				"claude --name r-sous-chef --resume sess-1 '/sous-chef' || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --name r-sous-chef '/sous-chef'",
 		},
 		{
 			agent: {command: 'custom-cli', prompt_args: '--prompt {prompt}'},

@@ -4,7 +4,7 @@ import {execFile, execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {stringify} from 'yaml';
+import {parse, stringify} from 'yaml';
 import {teardown} from './teardown.ts';
 
 const scriptsDir = path.resolve(import.meta.dirname, '../../scripts');
@@ -38,6 +38,7 @@ export function setup(
 	const vcsCalls = path.join(root, 'vcs-calls');
 	const configCalls = path.join(root, 'config-calls');
 	const openCalls = path.join(root, 'open-calls');
+	const worktreeArgs = path.join(root, 'worktree-args');
 	const yq = execFileSync('which', ['yq'], {encoding: 'utf8'}).trim();
 	const launchers = path.join(root, 'launchers');
 	const runtimeCalls = path.join(root, 'runtime-calls');
@@ -59,6 +60,7 @@ export function setup(
 	for (const file of [
 		'idow',
 		'agent-helpers.sh',
+		'launch-command.sh',
 		'provider-helpers.sh',
 		'state-cli.sh',
 		'resolve-agent-config.sh',
@@ -67,6 +69,8 @@ export function setup(
 		'derive-title.sh',
 		'companion-rules.txt',
 		'messaging-rules.txt',
+		'report-to-rules.txt',
+		'station-chef-rules.txt',
 		'install-agent-rules.sh',
 	]) {
 		fs.copyFileSync(path.join(scriptsDir, file), path.join(scripts, file));
@@ -147,7 +151,8 @@ exec "$IDOW_TEST_YQ" "$@"`,
 	}
 	writeScript(
 		path.join(scripts, 'create-worktree.sh'),
-		`while [[ "$1" != --worktree ]]; do shift; done
+		`printf '%s\\n' "$@" > "$IDOW_TEST_WORKTREE_ARGS"
+while [[ "$1" != --worktree ]]; do shift; done
 mkdir -p "$2"
 jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 	);
@@ -210,6 +215,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 	);
 
 	return {
+		root,
 		main,
 		linked,
 		workspace,
@@ -217,6 +223,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 		vcsCalls,
 		configCalls,
 		openCalls,
+		worktreeArgs,
 		launchers,
 		runtimeCalls,
 		home,
@@ -229,7 +236,11 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			extraEnv = {},
 			profile,
 			agentProfile,
+			base,
+			stationChef = false,
+			partnerParent,
 			input,
+			issueKey = 'test-abc',
 			cwd,
 		}: {
 			open?: boolean;
@@ -240,8 +251,17 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			extraEnv?: Record<string, string>;
 			profile?: string;
 			agentProfile?: string;
+			/** The branch a new space's branch starts from. */
+			base?: string;
+			stationChef?: boolean;
+			/** The partner agent the space is recorded as a child of. */
+			partnerParent?: string;
 			input?: string;
+			/** The key handed over with --issue-key when there is no input. */
+			issueKey?: string;
 		} = {}): Promise<string> {
+			// A description is a new issue, which idow asks a profile for.
+			const workspaceProfile = profile ?? (input ? 'dev' : undefined);
 			const env = {...process.env};
 			delete env['PAPPARDELLE_PROJECT_ROOT'];
 			delete env['MAIN_REPO'];
@@ -259,11 +279,12 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 					[
 						path.join(scripts, 'idow'),
 						...(open ? ['--resume', '--open'] : []),
-						...(profile ? ['--profile', profile] : []),
+						...(workspaceProfile ? ['--profile', workspaceProfile] : []),
 						...(agentProfile ? ['--agent-profile', agentProfile] : []),
-						...(input
-							? ['--profile', 'dev', input]
-							: ['--issue-key', 'test-abc']),
+						...(base ? ['--base', base] : []),
+						...(stationChef ? ['--station-chef'] : []),
+						...(partnerParent ? ['--partner-parent', partnerParent] : []),
+						...(input ? [input] : ['--issue-key', issueKey]),
 					],
 					{
 						cwd: cwd ?? (projectRoot ? root : linked),
@@ -279,6 +300,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 							IDOW_TEST_VCS_CALLS: vcsCalls,
 							IDOW_TEST_CONFIG_CALLS: configCalls,
 							IDOW_TEST_OPEN_CALLS: openCalls,
+							IDOW_TEST_WORKTREE_ARGS: worktreeArgs,
 							IDOW_TEST_YQ: yq,
 							IDOW_TEST_LAUNCHERS: launchers,
 							IDOW_TEST_RUNTIME_CALLS: runtimeCalls,
@@ -295,5 +317,61 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 				child.once('exit', onExit);
 			});
 		},
+	};
+}
+
+/**
+ * Points a fixture's project config at Jira, with `issueTracker` added to its
+ * issue_tracker and `overrides` over its other top-level keys (undefined leaves
+ * one out). Its acli shows any issue it is
+ * asked for and files every new one as ENG-42; `acliCalls` is the argv of each
+ * call.
+ */
+export function useJira(
+	fixture: ReturnType<typeof setup>,
+	{
+		issue_tracker: issueTracker = {},
+		...overrides
+	}: {issue_tracker?: Record<string, unknown>; [key: string]: unknown} = {},
+) {
+	const calls = path.join(fixture.root, 'acli-calls');
+	fs.mkdirSync(calls);
+	writeScript(
+		path.join(fixture.bin, 'acli'),
+		`printf '%s\\n' "$@" > "$(mktemp ${JSON.stringify(path.join(calls, 'XXXXXX'))})"
+case "$3" in
+create) echo '✓ Work item ENG-42 created' ;;
+view) jq -n --arg key "$4" '{key: $key, fields: {summary: "Test issue", description: ""}}' ;;
+esac`,
+	);
+	// create_issue converts the description with the plugin's converter, which
+	// it finds beside the scripts.
+	const converter = 'plugins/pappardelle/hooks/markdown_to_adf.py';
+	fs.mkdirSync(path.dirname(path.join(fixture.root, converter)), {
+		recursive: true,
+	});
+	fs.copyFileSync(
+		path.join(scriptsDir, '..', converter),
+		path.join(fixture.root, converter),
+	);
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.yml'),
+		stringify({
+			...(parse(fixture.config('Main config')) as Record<string, unknown>),
+			issue_tracker: {
+				provider: 'jira',
+				base_url: 'https://example.atlassian.net',
+				...issueTracker,
+			},
+			...overrides,
+		}),
+	);
+	return {
+		acliCalls: () =>
+			fs
+				.readdirSync(calls)
+				.map(call =>
+					fs.readFileSync(path.join(calls, call), 'utf8').trimEnd().split('\n'),
+				),
 	};
 }

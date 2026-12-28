@@ -1,4 +1,8 @@
-import type {TerminalBackend} from './backend-port.ts';
+import type {
+	AgentListing,
+	RestartOutcome,
+	TerminalBackend,
+} from './backend-port.ts';
 import type {TerminalBackendName} from './backend.ts';
 import {listKnownRepos} from './state-db.ts';
 import {cliFilePath} from './runtime.ts';
@@ -6,10 +10,10 @@ import {homedir} from 'node:os';
 import {
 	attachOuterSession,
 	currentDefaultServerSession,
-	defaultInnerTmuxRunner,
 	defaultServerTmuxEnv,
 	defaultServerTmuxRunner,
 	innerTmuxArgs,
+	innerTmuxRunner,
 	isInTmux,
 	isOnInnerServer,
 	type OuterTmuxRunner,
@@ -27,13 +31,15 @@ import {
 	tuiLaunchCommand,
 	tuiListPane,
 } from './tui-sessions.ts';
-import type {RestoredSpacesDao} from './restored-spaces.ts';
+import {keysToBringBack, type RestoredSpacesDao} from './restored-spaces.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
 import {stateDaosByRepo} from './state-daos.ts';
+import type {StateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
-import {liveSpaceKeys} from './tmux-runtime.ts';
+import {liveSpaceKeys, reportedAgents} from './tmux-runtime.ts';
 import {DEFAULT_REPO_STATE_ROOT, type TuiMarkerDao} from './tui-marker.ts';
 import {confirm} from './confirm.ts';
+import {runStatusTmux} from './program-status-monitor.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 // `pappardelle restart` reruns this repo's TUI in its pane, on the build that
@@ -51,11 +57,14 @@ export type RestartCommandDeps = {
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
 	identities: (repo: string) => Pick<SpaceIdentityDao, 'list'>;
 	restoredSpaces: (repo: string) => Pick<RestoredSpacesDao, 'mark'>;
+	/** The repo's agents, listed before the kill. */
+	agents: (repo: string) => Promise<AgentListing>;
 	launchCommand: string;
 	cliPath: string;
 	timing?: Partial<RestartTiming>;
 	currentSession: () => Promise<string | null>;
 	onInnerServer: boolean;
+	innerSocket: string;
 	inTmux: boolean;
 	attach: (sessionName: string) => number;
 	runDetached: (steps: string[][]) => void;
@@ -85,13 +94,15 @@ export async function restartRail(
 	}
 
 	const restarted = await rail.railTools.restart();
-	return restarted.kind === 'restarted' ? 0 : 1;
+	if (restarted.kind === 'restarted') return 0;
+	print(restarted.reason);
+	return 1;
 }
 
 export async function restartRepo(
 	repoName: string,
 	deps: RestartCommandDeps,
-): Promise<number> {
+): Promise<RestartOutcome> {
 	const tui = listRunningTuis(deps.tmux, await deps.knownRepos()).find(
 		running => running.repo === repoName,
 	);
@@ -99,12 +110,24 @@ export async function restartRepo(
 		deps.print(
 			`No running Pappardelle TUI for ${repoName}. Start one with pappardelle.`,
 		);
-		return 0;
+		return {kind: 'restarted'};
 	}
 
-	if (!(await restartAndVerifyTui(tui, deps.launchCommand, deps.cliPath, deps)))
-		return 1;
-	return deps.inTmux || !deps.isTTY ? 0 : deps.attach(tui.session);
+	const restarted = await restartAndVerifyTui(
+		tui,
+		deps.launchCommand,
+		deps.cliPath,
+		deps,
+	);
+	if (restarted.kind === 'failed' || deps.inTmux || !deps.isTTY)
+		return restarted;
+	const status = deps.attach(tui.session);
+	return status === 0
+		? restarted
+		: {
+				kind: 'failed',
+				reason: `Restarted ${tui.session}, but tmux attach exited ${status}`,
+			};
 }
 
 export async function hardRestart(
@@ -167,7 +190,10 @@ export async function hardRestart(
 				'TUI',
 			)}...`,
 		);
-		deps.runDetached([innerTmuxArgs(['kill-server']), ...restarts]);
+		deps.runDetached([
+			innerTmuxArgs(['kill-server'], deps.innerSocket),
+			...restarts,
+		]);
 		return restarts.length === running.length ? 0 : 1;
 	}
 
@@ -181,7 +207,7 @@ async function markTakenDown(
 	live: ReadonlySet<string>,
 	deps: Pick<
 		RestartCommandDeps,
-		'knownRepos' | 'identities' | 'restoredSpaces' | 'print'
+		'knownRepos' | 'identities' | 'restoredSpaces' | 'agents' | 'print'
 	>,
 ): Promise<void> {
 	for (const repo of await deps.knownRepos()) {
@@ -195,23 +221,39 @@ async function markTakenDown(
 
 		await deps
 			.restoredSpaces(repo)
-			.mark([...liveSpaceKeys(listed.identities, live)]);
+			.mark(
+				keysToBringBack(
+					liveSpaceKeys(listed.identities, live),
+					listed.identities,
+					await deps.agents(repo),
+				),
+			);
 	}
 }
 
-export async function defaultRestartCommandDeps(): Promise<RestartCommandDeps> {
+export async function defaultRestartCommandDeps(
+	settings: StateSettings,
+): Promise<RestartCommandDeps> {
 	const cliPath = cliFilePath();
 	// A hard restart reaches every repo's TUI, from any directory.
-	await prepareStateDb();
-	const daosFor = stateDaosByRepo();
+	await prepareStateDb({settings});
+	const daosFor = stateDaosByRepo({settings});
 	return {
 		tmux: defaultServerTmuxRunner,
-		innerTmux: defaultInnerTmuxRunner,
+		innerTmux: innerTmuxRunner(settings.innerSocket),
+		innerSocket: settings.innerSocket,
 		repoStateRoot: DEFAULT_REPO_STATE_ROOT,
-		knownRepos: async () => listKnownRepos(),
+		knownRepos: async () => listKnownRepos(settings.dbPath),
 		tuiMarker: repo => daosFor(repo).tuiMarker,
 		identities: repo => daosFor(repo).spaceIdentities,
 		restoredSpaces: repo => daosFor(repo).restoredSpaces,
+		agents: async repo =>
+			reportedAgents({
+				identities: daosFor(repo).spaceIdentities,
+				snapshots: daosFor(repo).programStatus,
+				run: runStatusTmux,
+				innerSocket: settings.innerSocket,
+			}),
 		launchCommand: await tuiLaunchCommand({
 			execPath: process.execPath,
 			cliPath,
@@ -220,7 +262,7 @@ export async function defaultRestartCommandDeps(): Promise<RestartCommandDeps> {
 		}),
 		cliPath,
 		currentSession: async () => currentDefaultServerSession(process.env),
-		onInnerServer: await isOnInnerServer(process.env),
+		onInnerServer: await isOnInnerServer(process.env, settings.innerSocket),
 		inTmux: isInTmux(),
 		attach(sessionName) {
 			return exitCode(attachOuterSession(sessionName)) ?? 1;

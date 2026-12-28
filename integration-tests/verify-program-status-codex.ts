@@ -129,7 +129,7 @@ try {
 		'/bin/bash',
 		'-l',
 	]);
-	await harness.programStatus(repo).attach(key, session);
+	await harness.programStatus(repo).attach(key, session, harness.socket);
 	statuses = await harness.mount(repo, key, session);
 	console.log(`Fixture ${harness.root}; ${version}`);
 	await launch();

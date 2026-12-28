@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {testConfig} from '../test/helpers/config-fixtures.ts';
 import {recordAgentSessions, testTmuxState} from '../test/helpers/state.ts';
 import type {PappardelleConfig} from './config.ts';
 import {stateDbPath} from './state-db.ts';
@@ -18,9 +19,9 @@ test('a space runs the agent profile of the profile saved for it', async () => {
 		agent_profiles: {codex: {command: 'codex'}},
 		profiles: {other: {display_name: 'Other', agent_profile: 'codex'}},
 	};
-	expect(runningAgentProfile(config, KEY).name).toBe('claude');
+	expect(runningAgentProfile(daos.spaceState, config, KEY).name).toBe('claude');
 	await daos.spaceState.write(KEY, {profile: 'other'});
-	expect(runningAgentProfile(config, KEY).name).toBe('codex');
+	expect(runningAgentProfile(daos.spaceState, config, KEY).name).toBe('codex');
 });
 
 test('a space runs the agent profile its agent session was last started with', async () => {
@@ -34,21 +35,19 @@ test('a space runs the agent profile its agent session was last started with', a
 		profile: 'other',
 		agentProfile: {name: 'pi', isClaude: false},
 	});
-	expect(runningAgentProfile(config, KEY).name).toBe('pi');
+	expect(runningAgentProfile(daos.spaceState, config, KEY).name).toBe('pi');
 	// The config no longer defines it, so the profile's own runs.
 	await daos.spaceState.write(KEY, {
 		agentProfile: {name: 'gone', isClaude: false},
 	});
-	expect(runningAgentProfile(config, KEY).name).toBe('codex');
+	expect(runningAgentProfile(daos.spaceState, config, KEY).name).toBe('codex');
 });
 
 test('an agent launched before its space stored the agent profile gets the one that started last', async () => {
 	const {daos, repo, stateDir} = await testTmuxState();
-	const config: PappardelleConfig = {
-		version: 1,
+	const config = testConfig({
 		agent_profiles: {codex: {command: 'codex'}, pi: {command: 'pi'}},
-		profiles: {},
-	};
+	});
 	/** Sessions as the session hook records them. */
 	const record = (key: string, started: Record<string, string>) => {
 		recordAgentSessions(
@@ -89,15 +88,23 @@ test('an agent launched before its space stored the agent profile gets the one t
 
 test('the agent frame names the agent a space runs, claude without a config, and agent with an invalid one', async () => {
 	const {daos} = await testTmuxState();
-	const config: PappardelleConfig = {
-		version: 1,
+	const config = testConfig({
 		agent_profiles: {custom: {command: 'env X=1 my-agent'}},
-		profiles: {},
-	};
+	});
 	await daos.spaceState.write(KEY, {
 		agentProfile: {name: 'custom', isClaude: false},
 	});
-	expect(spaceAgentName({kind: 'valid', config}, KEY)).toBe('my-agent');
-	expect(spaceAgentName({kind: 'missing'}, KEY)).toBe('claude');
-	expect(spaceAgentName({kind: 'invalid', errors: ['bad']}, KEY)).toBe('agent');
+	expect(spaceAgentName(daos.spaceState, {kind: 'valid', config}, KEY)).toBe(
+		'my-agent',
+	);
+	expect(spaceAgentName(daos.spaceState, {kind: 'missing'}, KEY)).toBe(
+		'claude',
+	);
+	expect(
+		spaceAgentName(
+			daos.spaceState,
+			{kind: 'invalid', errors: [{path: [], message: 'bad'}]},
+			KEY,
+		),
+	).toBe('agent');
 });

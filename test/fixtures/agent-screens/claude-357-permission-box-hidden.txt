@@ -1,0 +1,4 @@
+ Do you want to proceed?
+ [38;2;177;185;249m❯[39m [38;2;168;168;168m1. [38;2;177;185;249mYes[39m
+[38;2;255;193;7m ↑ 7 more lines [39m
+ [38;2;168;168;168mtab to amend · esc to cancel[39m

@@ -169,8 +169,8 @@ class TestStatusDetermination:
         """A permission_prompt Notification sets 'waiting_for_approval' and keeps the tool name.
 
         STA-3151: the plugin has no PermissionRequest hook, because Claude Code ignores
-        CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS while one exists. The
-        Notification event carries the tool only inside its message text.
+        CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS while one exists.
+        Claude before 2.1.331 names the tool in the message.
         """
         input_data = self._create_hook_input(
             hook_event="Notification",
@@ -374,6 +374,80 @@ class TestStatusDetermination:
         assert bash["input"] == {"command": "touch f.txt", "description": "Create empty file f.txt"}
         assert bash["cwd"] == SPACE_999
         assert isinstance(bash["at"], int)
+
+    def test_a_question_s_notification_names_no_tool_so_it_comes_from_the_pending_call(self):
+        """The rail tells a question from a permission by currentTool == 'AskUserQuestion'."""
+        self._run_hook_with_input(self._recorded("claude-pre-ask-user-question.json"))
+
+        result = self._run_hook_with_input(self._recorded("claude-notification-permission.json"))
+
+        assert result is not None
+        assert result["status"] == "waiting_for_approval"
+        assert result["currentTool"] == "AskUserQuestion"
+
+    def test_calls_to_different_tools_leave_the_prompting_one_out(self):
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
+        self._run_hook_with_input(self._recorded("claude-pre-edit.json"))
+
+        result = self._run_hook_with_input(self._recorded("claude-notification-permission.json"))
+
+        assert result is not None
+        assert result["status"] == "waiting_for_approval"
+        assert "currentTool" not in result
+
+    def _transcript(self, directory: Path, *declined: dict) -> str:
+        """A transcript holding the results of the declined calls."""
+        transcript = directory / "transcript.jsonl"
+        results = [{"type": "tool_result", "is_error": True, "tool_use_id": call["tool_use_id"]} for call in declined]
+        transcript.write_text(json.dumps({"message": {"content": results}}, separators=(",", ":")) + "\n")
+        return str(transcript)
+
+    def test_a_script_s_calls_are_told_from_the_script_and_the_wait_for_it(self, tmp_path: Path):
+        for tool in ("REPL", "Poll"):
+            self._run_hook_with_input(self._recorded("claude-pre-bash.json", tool_name=tool, tool_use_id=f"toolu_{tool}"))
+        self._run_hook_with_input(self._recorded("claude-pre-ask-user-question.json", tool_use_id="repl_1"))
+
+        result = self._run_hook_with_input(
+            self._recorded("claude-notification-permission.json", transcript_path=self._transcript(tmp_path))
+        )
+
+        assert result is not None
+        assert result["currentTool"] == "AskUserQuestion"
+
+    def test_a_call_declined_earlier_in_the_turn_is_not_taken_for_the_prompting_one(self, tmp_path: Path):
+        """Declined with a note, Claude's turn goes on, and no event tells of it."""
+        bash = self._recorded("claude-pre-bash.json")
+        self._run_hook_with_input(bash)
+        self._run_hook_with_input(self._recorded("claude-pre-ask-user-question.json"))
+
+        result = self._run_hook_with_input(
+            self._recorded("claude-notification-permission.json", transcript_path=self._transcript(tmp_path, bash))
+        )
+
+        assert result is not None
+        assert result["currentTool"] == "AskUserQuestion"
+
+    def test_a_declined_question_is_not_taken_for_the_script_s_own_prompt(self, tmp_path: Path):
+        question = self._recorded("claude-pre-ask-user-question.json")
+        self._run_hook_with_input(question)
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json", tool_name="REPL", tool_use_id="toolu_REPL"))
+
+        result = self._run_hook_with_input(
+            self._recorded("claude-notification-permission.json", transcript_path=self._transcript(tmp_path, question))
+        )
+
+        assert result is not None
+        assert result["status"] == "waiting_for_approval"
+        assert result.get("currentTool") is None
+
+    def test_calls_to_one_tool_name_it(self):
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json", tool_use_id="toolu_2"))
+
+        result = self._run_hook_with_input(self._recorded("claude-notification-permission.json"))
+
+        assert result is not None
+        assert result["currentTool"] == "Bash"
 
     def test_a_finished_call_is_no_longer_pending(self):
         self._run_hook_with_input(self._recorded("claude-pre-edit.json"))

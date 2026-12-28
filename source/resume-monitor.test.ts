@@ -9,6 +9,7 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import type {ProcessInfo} from './process-tree.ts';
 import type {ResumeState} from './program-resume.ts';
 import {watchResume, type ResumeWatchDeps} from './resume-monitor.ts';
+import {readStateSettings} from './state-env.ts';
 
 const NOW = 1_795_543_200;
 const agent = {kind: 'agent'} as const;
@@ -45,6 +46,7 @@ async function setup(
 			monitorTokenFile: tokenFile,
 			dbPath: '',
 		},
+		readStateSettings({}),
 		{
 			dao,
 			uid: 501,

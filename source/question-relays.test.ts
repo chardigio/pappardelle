@@ -1,16 +1,27 @@
 import {readFileSync} from 'node:fs';
+import path from 'node:path';
 import {stripVTControlCharacters} from 'node:util';
+import {Database} from 'bun:sqlite';
 import {expect, test} from 'bun:test';
 import {
 	questionScreen,
 	recordedReportOf,
 	reportOf,
 } from '../test/helpers/relay-screens.ts';
+import {
+	openBareStateDb,
+	SPACE_PARENTS_BEFORE_PARTNERS,
+} from '../test/helpers/state-db.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
+import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import {answerInClaudeTranscript} from './claude-prompts.ts';
 import {mergePrompt} from './pending-prompt.ts';
+import {SqliteQuestionRelayDao} from './question-relays-sqlite.ts';
+import {closeStateDb} from './state-db.ts';
 import {
+	isOpenRelay,
 	relayDialog,
 	relayedPrompt,
 	relayHeader,
@@ -39,6 +50,7 @@ function relayOf(
 		key,
 		group: 'r1',
 		header: relayHeader(key),
+		relayer: 'main',
 		state: {kind: 'open'},
 		createdAt: '2026-12-02T12:00:00.000Z',
 		dialogEndedAt: null,
@@ -400,4 +412,73 @@ storeTest('a relay moves only from the state it was read in', async state => {
 			{kind: 'open'},
 		),
 	).toBe(false);
+});
+
+test('a relay is open until it is answered, ends in its space or expires', () => {
+	const now = new Date('2026-12-02T12:05:00.000Z');
+	const relay = relayOf('STA-1', questionScreen(toppings));
+	expect(isOpenRelay(relay, now)).toBe(true);
+	expect(
+		isOpenRelay(
+			{...relay, state: {kind: 'answering', since: '2026-12-02T12:04:59.000Z'}},
+			now,
+		),
+	).toBe(true);
+	expect(isOpenRelay({...relay, state: {kind: 'answered'}}, now)).toBe(false);
+	expect(
+		isOpenRelay(
+			{...relay, state: {kind: 'resolved', outcome: 'closed', told: false}},
+			now,
+		),
+	).toBe(false);
+	expect(
+		isOpenRelay({...relay, createdAt: '2026-12-01T12:00:00.000Z'}, now),
+	).toBe(false);
+});
+
+storeTest('a relay keeps the space that relayed it', async state => {
+	const store = state.daos.questionRelays;
+	const relay = relayOf('KID-1', questionScreen(toppings), {
+		relayer: 'EPIC-1',
+	});
+	await store.save([relay]);
+	expect(store.get('KID-1')).toStrictEqual(relay);
+	expect(store.group('r1')[0]?.relayer).toBe('EPIC-1');
+});
+
+test("a relay stored before relays named their relayer is main's", async () => {
+	const dbPath = path.join(tempDir('relay-migrate-'), 'state.sqlite');
+	const raw = new Database(dbPath, {create: true});
+	raw.run(`CREATE TABLE question_relays (
+		repo TEXT NOT NULL,
+		key TEXT NOT NULL,
+		group_id TEXT NOT NULL,
+		header TEXT NOT NULL,
+		fingerprint TEXT NOT NULL,
+		question TEXT NOT NULL,
+		state TEXT NOT NULL CHECK (state IN ('open', 'answering', 'answered', 'resolved')),
+		since TEXT,
+		outcome TEXT CHECK (outcome IN ('closed', 'exited')),
+		told INTEGER CHECK (told IN (0, 1)),
+		created_at TEXT NOT NULL,
+		dialog_ended_at TEXT,
+		PRIMARY KEY (repo, key)
+	) STRICT`);
+	raw.run(
+		`INSERT INTO question_relays
+			(repo, key, group_id, header, fingerprint, question, state, created_at)
+		VALUES ('repo', 'STA-1', 'r1', '1', 'f', 'Which crust?', 'open', '2026-12-02T12:00:00.000Z')`,
+	);
+	raw.run(SPACE_PARENTS_BEFORE_PARTNERS);
+	// The migrations that follow rename space_state's line_cook column.
+	raw.run('CREATE TABLE space_state (repo TEXT, key TEXT, line_cook INTEGER)');
+	raw.run('PRAGMA user_version = 18');
+	raw.close();
+
+	const stateDb = await openBareStateDb(dbPath);
+	teardown(async () => {
+		await closeStateDb(dbPath);
+	});
+	const store = new SqliteQuestionRelayDao(() => stateDb, 'repo');
+	expect(store.get('STA-1')?.relayer).toBe('main');
 });

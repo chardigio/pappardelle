@@ -113,7 +113,7 @@ export function fakeTuiTmux(options: {
 			case 'display-message': {
 				return {
 					status: 0,
-					stdout: behaviorOf(args[3]!) === 'exits' ? '1\n' : '0\n',
+					stdout: behaviorOf(args[3]!) === 'exits' ? '\n' : '0\n',
 				};
 			}
 

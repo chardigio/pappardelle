@@ -36,6 +36,41 @@ is_agy_command() {
     [[ "$(agent_command_name "$1")" == "agy" ]]
 }
 
+# agy_home <agent command> <worktree> [NAME=VALUE]...: the HOME agy runs with,
+# set by the command, else by the profile's env given after it, else this one's.
+# A relative one is under the worktree, where agy starts. Fails when it holds a
+# variable only the pane's shell can expand. Mirrors unwrapCommand
+# (source/config-launch-flags.ts), profileSideCommand and agentHome
+# (source/side-command.ts).
+agy_home() {
+    local home="$HOME" worktree="$2" token
+    # A leading ~ or $HOME, which the pane's shell expands.
+    # shellcheck disable=SC2016
+    local leading_home='^(~|"?\$(HOME|\{HOME\}))(["/].*)?$'
+    local -a tokens
+    read -ra tokens <<< "$1"
+    shift 2
+    for token in "$@"; do
+        [[ "$token" == HOME=?* ]] && home="${token#HOME=}"
+    done
+    for token in "${tokens[@]}"; do
+        if [[ "$token" == HOME=?* ]]; then
+            token="${token#HOME=}"
+            if [[ "$token" =~ $leading_home ]]; then
+                home="$home${BASH_REMATCH[3]//\"/}"
+            else
+                token="${token#[\"\']}"
+                home="${token%[\"\']}"
+            fi
+        elif [[ "$token" != *=* && "${token##*/}" == agy ]]; then
+            break
+        fi
+    done
+    [[ "$home" != *\$* ]] || return 1
+    [[ "$home" == /* ]] || home="$worktree/$home"
+    printf '%s\n' "$home"
+}
+
 is_codex_command() {
     [[ "$(agent_command_name "$1")" == "codex" ]]
 }

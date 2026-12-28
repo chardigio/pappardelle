@@ -13,7 +13,6 @@ import {tmuxOn} from '../test/helpers/tmux-test.ts';
 import {
 	TEST_TMUX_GUARD,
 	TEST_TMUX_REFUSALS,
-	TEST_TMUX_SHARED_START,
 } from '../test/helpers/test-run-env.ts';
 
 const guardScript = path.resolve('test/helpers/tmux-guard.sh');
@@ -269,7 +268,10 @@ const guarded = Boolean(process.env[TEST_TMUX_REFUSALS]);
 /** Where the live tmux directories setup has recorded are, for those that exist. */
 function liveBases(): string[] {
 	return fs
-		.readFileSync(path.join(process.env[TEST_TMUX_GUARD]!, 'live-dirs'), 'utf8')
+		.readFileSync(
+			path.join(path.dirname(process.env[TEST_TMUX_GUARD]!), 'live-dirs'),
+			'utf8',
+		)
 		.split('\n')
 		.filter(Boolean)
 		.map(live => path.dirname(live))
@@ -305,6 +307,188 @@ function liveBases(): string[] {
 		}
 	},
 );
+
+type SetupOptions = {script?: string; env?: Record<string, string>};
+
+/**
+ * Sets up runs under a made-up user name, which a stub `id` prints, so they
+ * get a guard root of their own.
+ */
+function otherUser() {
+	const root = tempDir('tmux-guard-user-');
+	const user = path.basename(root);
+	const guardRoot = `/tmp/pappardelle-test-tmux-${user}`;
+	teardown(() => {
+		fs.rmSync(guardRoot, {recursive: true, force: true});
+	});
+	const live = path.join(root, 'live');
+	fs.mkdirSync(live);
+	const executable = (name: string, script: string) => {
+		const bin = fs.mkdtempSync(path.join(root, 'bin-'));
+		fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, {
+			mode: 0o755,
+		});
+		return bin;
+	};
+	// The system's own directories can hold a tmux.
+	const system = executable('id', `echo '${user}'`);
+	for (const tool of [
+		'bash',
+		'cat',
+		'chmod',
+		'cksum',
+		'cp',
+		'dirname',
+		'env',
+		'grep',
+		'mkdir',
+		'mktemp',
+		'mv',
+		'rm',
+		'tail',
+		'tr',
+		'wc',
+	]) {
+		fs.symlinkSync(Bun.which(tool)!, path.join(system, tool));
+	}
+
+	const spawnSetup = (
+		bins: string[],
+		{script = setupScript, env = {}}: SetupOptions = {},
+	) =>
+		spawnSync(script, {
+			encoding: 'utf8',
+			env: {
+				HOME: root,
+				PATH: [...bins, system].join(':'),
+				TMUX_TMPDIR: live,
+				...env,
+			},
+		});
+	const startRun = (bins: string[], options?: SetupOptions) => {
+		const result = spawnSetup(bins, options);
+		expect(result.status, result.stderr).toBe(0);
+		const env = Object.fromEntries(
+			[...result.stdout.matchAll(/^export (\w+)='(.*)'$/gm)].map(
+				([, name, value]) => [name!, value!],
+			),
+		);
+		teardown(() => {
+			fs.rmSync(env['TMUX_TMPDIR']!, {recursive: true, force: true});
+		});
+		const wrapper = path.join(env[TEST_TMUX_GUARD]!, 'bin', 'tmux');
+		return {
+			env,
+			tmux: (extra: Record<string, string> = {}) =>
+				spawnSync(wrapper, ['ls'], {
+					encoding: 'utf8',
+					env: {...env, ...extra},
+				}),
+			tmuxWithoutRunEnv: () =>
+				spawnSync(wrapper, ['ls'], {
+					encoding: 'utf8',
+					env: {TMUX_TMPDIR: live},
+				}),
+			finish: (extra: Record<string, string> = {}) =>
+				spawnSync(setupScript, ['--finish', env[TEST_TMUX_REFUSALS]!], {
+					encoding: 'utf8',
+					env: {...env, ...extra},
+				}),
+		};
+	};
+
+	return {
+		live,
+		sharedLog: path.join(guardRoot, 'refusals.log'),
+		tmux: (name: string) => executable('tmux', `echo ${name}`),
+		// Finds its config through HOME, as a version manager's does.
+		shim: () => executable('tmux', '[ -d "$HOME" ] && echo shim'),
+		spawnSetup,
+		startRun,
+	};
+}
+
+test('runs with different tmuxes keep their own, and each refuses the live directory', () => {
+	const user = otherUser();
+	const first = user.startRun([user.tmux('first')]);
+	const second = user.startRun([user.tmux('second')]);
+	expect(first.tmux().stdout).toBe('first\n');
+	expect(second.tmux().stdout).toBe('second\n');
+	for (const run of [first, second]) {
+		const refused = run.tmux({TMUX_TMPDIR: user.live});
+		expect(refused.status).toBe(1);
+		expect(refused.stdout).toBe('');
+		expect(refused.stderr).toMatch(
+			/^refusing to run tmux against the live tmux directory/,
+		);
+	}
+});
+
+test("setup passes over a version manager's shim, and fails when PATH has no other tmux", () => {
+	const user = otherUser();
+	const shim = user.shim();
+	expect(user.startRun([shim, user.tmux('real')]).tmux().stdout).toBe('real\n');
+	const result = user.spawnSetup([shim]);
+	expect(result.status).toBe(1);
+	expect(result.stdout).toBe('');
+	expect(result.stderr).toContain('No tmux on PATH runs without your HOME');
+});
+
+test('runs with different versions of the guard keep their own', () => {
+	const user = otherUser();
+	const tmux = user.tmux('real');
+	const changed = tempDir('tmux-guard-changed-');
+	for (const script of [setupScript, guardScript]) {
+		fs.copyFileSync(script, path.join(changed, path.basename(script)));
+	}
+	fs.appendFileSync(path.join(changed, path.basename(guardScript)), '# new\n');
+	const run = user.startRun([tmux]);
+	const other = user.startRun([tmux], {
+		script: path.join(changed, path.basename(setupScript)),
+	});
+	expect(other.env[TEST_TMUX_GUARD]).not.toBe(run.env[TEST_TMUX_GUARD]);
+});
+
+test('a run started inside a test run whose PATH lost the guard keeps the outer one', () => {
+	const user = otherUser();
+	const outer = user.startRun([user.tmux('first')]);
+	const nested = user.startRun([user.tmux('second')], {
+		env: {
+			TMUX_TMPDIR: outer.env['TMUX_TMPDIR']!,
+			[TEST_TMUX_GUARD]: outer.env[TEST_TMUX_GUARD]!,
+		},
+	});
+	expect(nested.env[TEST_TMUX_GUARD]).toBe(outer.env[TEST_TMUX_GUARD]);
+});
+
+test("finishing a run refuses with another run's guard on PATH", () => {
+	const user = otherUser();
+	const run = user.startRun([user.tmux('first')]);
+	const other = user.startRun([user.tmux('second')]);
+	const refused = run.finish({PATH: other.env['PATH']!});
+	expect(refused.status).toBe(1);
+	expect(refused.stderr).toContain('not the test tmux guard');
+	const finished = run.finish();
+	expect(finished.status, finished.stderr).toBe(0);
+});
+
+test("a refusal by a process that lost the run's environment fails the run, and an earlier run's doesn't", () => {
+	const user = otherUser();
+	const first = user.tmux('first');
+	user.startRun([first]);
+	fs.writeFileSync(user.sharedLog, 'refusal from an earlier run\n');
+	const passing = user.startRun([first]).finish();
+	expect(passing.status, passing.stdout).toBe(0);
+
+	const run = user.startRun([first]);
+	expect(run.tmuxWithoutRunEnv().status).toBe(1);
+	const failing = run.finish();
+	expect(failing.status).toBe(1);
+	expect(failing.stdout).toContain(
+		'refusing to run tmux against the live tmux directory',
+	);
+	expect(failing.stdout).not.toContain('earlier run');
+});
 
 const runScript = path.resolve('test/helpers/tmux-guard-run.sh');
 
@@ -382,46 +566,6 @@ function finishablePrivateDir(): string {
 }
 
 (guarded ? test : test.skip)(
-	'finishing a run fails on a refusal the shared log gained during the run, and only on those',
-	() => {
-		const guardHome = tempDir('finish-guard-home-');
-		const sharedLog = path.join(guardHome, 'refusals.log');
-		fs.writeFileSync(sharedLog, 'refusal from an earlier run\n');
-		const start = String(fs.statSync(sharedLog).size);
-		// --finish sweeps only with the guard home's own wrapper first on PATH.
-		fs.mkdirSync(path.join(guardHome, 'bin'));
-		fs.copyFileSync(
-			path.join(process.env[TEST_TMUX_GUARD]!, 'bin', 'tmux'),
-			path.join(guardHome, 'bin', 'tmux'),
-		);
-		const finish = () =>
-			spawnSync(
-				setupScript,
-				['--finish', path.join(finishablePrivateDir(), 'refusals.log')],
-				{
-					encoding: 'utf8',
-					env: {
-						...process.env,
-						PATH: `${path.join(guardHome, 'bin')}:${process.env['PATH']}`,
-						[TEST_TMUX_GUARD]: guardHome,
-						[TEST_TMUX_SHARED_START]: start,
-					},
-				},
-			);
-
-		const before = finish();
-		expect(before.status, before.stdout).toBe(0);
-		expect(before.stdout).not.toContain('earlier run');
-
-		fs.appendFileSync(sharedLog, 'refusal from a timer of this run\n');
-		const after = finish();
-		expect(after.status).toBe(1);
-		expect(after.stdout).toContain('refusal from a timer of this run');
-		expect(after.stdout).not.toContain('earlier run');
-	},
-);
-
-(guarded ? test : test.skip)(
 	'finishing a run stops a server under an extra directory and leaves the directory',
 	() => {
 		const extra = tempDir('finish-extra-');
@@ -460,7 +604,6 @@ function finishablePrivateDir(): string {
 			tmux('kill-server');
 		});
 		expect(tmux('new-session', '-d', 'sleep 60').status).toBe(0);
-		// As a version manager's shim does under a throwaway HOME.
 		const guardHome = tempDir('finish-broken-guard-');
 		fs.mkdirSync(path.join(guardHome, 'bin'));
 		fs.writeFileSync(

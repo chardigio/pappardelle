@@ -1,18 +1,16 @@
 import {execFile, spawn, spawnSync} from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {untilValue} from '../test/helpers/wait.ts';
 import {PANE_FRAME_SIZE, PANE_TITLE_OPTION} from './pane-frame-options.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {
 	defaultOuterTmuxRunner,
 	focusHookIndex,
-	INNER_SOCKET,
 	readTerminalFocus,
 	SYNC_TERMINAL_FEATURE,
 	reconcilePaneLayout,
@@ -20,26 +18,20 @@ import {
 	statusResyncChannel,
 	terminalFocusChannel,
 	watchStatusResync,
-	type AsyncTmuxRunner,
+	tmuxViewer,
 } from './tmux.ts';
 import {closeTuiLayout} from './tui-sessions.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
+import {INNER_SOCKET} from './state-env.ts';
 
 const exec = promisify(execFile);
 
 // The setup runs tmux through the process environment, as the TUI does from
 // inside its pane, so each case points that environment at a server of its own.
 async function isolatedPane(width: number) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-setup-'));
+	const dir = tempDir('papp-setup-');
 	const socket = path.join(dir, 'outer');
-	const tmuxRun: AsyncTmuxRunner = async args =>
-		tmuxResult(
-			await runProcess('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeoutMs: 5000,
-			}),
-		);
+	const tmuxRun = tmuxRunnerOn(socket);
 	const run = async (args: string[]) =>
 		tmuxStdout(args, await tmuxRun(args)).trim();
 	const saved = {
@@ -47,7 +39,7 @@ async function isolatedPane(width: number) {
 		TMUX_PANE: process.env['TMUX_PANE'],
 		TMUX_TMPDIR: process.env['TMUX_TMPDIR'],
 	};
-	await testTmuxState();
+	const {spaces} = await testTmuxState();
 	teardown(async () => {
 		for (const [name, value] of Object.entries(saved)) {
 			if (value === undefined) Reflect.deleteProperty(process.env, name);
@@ -57,8 +49,6 @@ async function isolatedPane(width: number) {
 		try {
 			await exec('tmux', ['-S', socket, 'kill-server']);
 		} catch {}
-
-		fs.rmSync(dir, {recursive: true, force: true});
 	});
 	await run([
 		'-f',
@@ -82,7 +72,13 @@ async function isolatedPane(width: number) {
 	process.env['TMUX_PANE'] = listPaneId;
 	// The inner socket is addressed by name, which resolves under this directory.
 	process.env['TMUX_TMPDIR'] = dir;
-	return {run, tmuxRun, listPaneId, tmuxTmpdir: dir};
+	return {
+		viewer: tmuxViewer(spaces),
+		run,
+		tmuxRun,
+		listPaneId,
+		tmuxTmpdir: dir,
+	};
 }
 
 // Unit tests run without the TUI's control clients, which start the inner
@@ -138,8 +134,8 @@ async function viewerInnerSize(
 tmuxTest(
 	'a wide window is split into rail, agent and companion from left to right',
 	async () => {
-		const {run, listPaneId} = await isolatedPane(200);
-		const layout = await setupPappardellLayout();
+		const {viewer, run, listPaneId} = await isolatedPane(200);
+		const layout = await setupPappardellLayout(viewer);
 		expect(layout).toBeTruthy();
 		const {agentViewerPaneId, companionViewerPaneId} = layout!;
 		const panes = await run([
@@ -179,8 +175,8 @@ tmuxTest(
 tmuxTest(
 	"the rail's passthrough and hooks are set with the layout, a client arriving asks for a resync, and both are cleared when it closes in the user's session",
 	async () => {
-		const {run, tmuxRun, listPaneId} = await isolatedPane(200);
-		const layout = await setupPappardellLayout();
+		const {viewer, run, tmuxRun, listPaneId} = await isolatedPane(200);
+		const layout = await setupPappardellLayout(viewer);
 		expect(layout).toBeTruthy();
 		const passthrough = async () =>
 			run(['show-options', '-pqv', '-t', listPaneId, 'allow-passthrough']);
@@ -255,8 +251,8 @@ tmuxTest(
 tmuxTest(
 	'a client that arrives before the watcher waits still leaves it a resync',
 	async () => {
-		const {run, listPaneId} = await isolatedPane(200);
-		expect(await setupPappardellLayout()).toBeTruthy();
+		const {viewer, run, listPaneId} = await isolatedPane(200);
+		expect(await setupPappardellLayout(viewer)).toBeTruthy();
 		const control = spawn(
 			'tmux',
 			[
@@ -297,8 +293,8 @@ tmuxTest(
 tmuxTest(
 	'a narrow window puts the agent below the rail with no companion',
 	async () => {
-		const {run, listPaneId} = await isolatedPane(80);
-		const layout = await setupPappardellLayout();
+		const {viewer, run, listPaneId} = await isolatedPane(80);
+		const layout = await setupPappardellLayout(viewer);
 		expect(layout?.companionViewerPaneId).toBe('');
 		const panes = await run([
 			'list-panes',
@@ -317,9 +313,9 @@ tmuxTest(
 tmuxTest(
 	"a session created after layout while not viewed starts at the agent viewer's inner size",
 	async () => {
-		const {run, tmuxTmpdir} = await isolatedPane(200);
+		const {viewer, run, tmuxTmpdir} = await isolatedPane(200);
 		const sizeOfNewSession = await innerServer(tmuxTmpdir);
-		const layout = await setupPappardellLayout();
+		const layout = await setupPappardellLayout(viewer);
 		expect(await sizeOfNewSession('unviewed')).toBe(
 			await viewerInnerSize(run, layout!.agentViewerPaneId),
 		);
@@ -327,12 +323,12 @@ tmuxTest(
 );
 
 tmuxTest('a relayout moves later sessions to the new viewer size', async () => {
-	const {run, tmuxTmpdir} = await isolatedPane(200);
+	const {viewer, run, tmuxTmpdir} = await isolatedPane(200);
 	const sizeOfNewSession = await innerServer(tmuxTmpdir);
-	const layout = await setupPappardellLayout();
+	const layout = await setupPappardellLayout(viewer);
 	const before = await viewerInnerSize(run, layout!.agentViewerPaneId);
 	await run(['resize-window', '-t', 'fixture', '-x', '240', '-y', '60']);
-	await reconcilePaneLayout(layout!, false);
+	await reconcilePaneLayout(viewer, layout!, false);
 	const after = await viewerInnerSize(run, layout!.agentViewerPaneId);
 	expect(after).not.toBe(before);
 	expect(await sizeOfNewSession('unviewed')).toBe(after);

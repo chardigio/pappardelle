@@ -13,10 +13,17 @@
  */
 
 import {
-	loadConfig,
+	configPathsOf,
 	getIssueWatchlist,
 	type IssueWatchlistConfig,
 } from '../source/config.ts';
+import {
+	fileConfigSource,
+	providerSettings,
+	requireConfig,
+	readConfigOnce,
+} from '../source/config-repository.ts';
+import {readCheckout} from '../source/space-target.ts';
 import {LinearProvider} from '../source/providers/linear-provider.ts';
 import {JiraProvider} from '../source/providers/jira-provider.ts';
 import type {
@@ -65,7 +72,11 @@ async function main(): Promise<number> {
 	header('Step 1: Load config + get watchlist');
 	let watchlist: IssueWatchlistConfig | undefined;
 	try {
-		const config = await loadConfig();
+		const config = requireConfig(
+			await readConfigOnce(
+				fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+			),
+		);
 		pass('Config loaded successfully');
 		watchlist = getIssueWatchlist(config);
 	} catch (err) {
@@ -90,8 +101,11 @@ async function main(): Promise<number> {
 
 	// Detect which provider is configured
 	try {
-		const {loadProviderConfigs} = await import('../source/config.ts');
-		const providerConfigs = await loadProviderConfigs();
+		const providerConfigs = providerSettings(
+			await readConfigOnce(
+				fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+			),
+		);
 		if (providerConfigs.issue_tracker?.provider === 'jira') {
 			const baseUrl = providerConfigs.issue_tracker.base_url;
 			if (!baseUrl) {

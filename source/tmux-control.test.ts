@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
@@ -191,6 +191,105 @@ tmuxTest(
 	},
 );
 
+/** A server of its own with one session, and a control client on it. */
+function controlledServer() {
+	const dir = tempDir('papp-control-');
+	const socket = path.join(dir, 'server');
+	const tmux = tmuxOn(socket);
+	tmux('new-session', '-d', '-s', 'fixture', '-x', '100', '-y', '20');
+	const client = new TmuxControlClient(
+		[
+			'-S',
+			socket,
+			'-C',
+			'attach-session',
+			'-f',
+			'ignore-size,no-output',
+			'-t',
+			'fixture',
+		],
+		{cwd: dir},
+	);
+	teardown(() => {
+		client.stop();
+		tmux('kill-server');
+	});
+	const answer = async (...args: string[]) =>
+		client.run(controlCommandLine(args)!);
+	return {tmux, client, answer};
+}
+
+// Such a failure doesn't stop the list, so its other answers still come.
+tmuxTest(
+	"a failure in a conditional's branch fails its own list and leaves the commands queued behind it their answers",
+	async () => {
+		const {answer} = controlledServer();
+		const [failed, behind, last] = await Promise.all([
+			answer(
+				'if-shell',
+				'-F',
+				'1',
+				'has-session -t =no-such-session:',
+				';',
+				'display-message',
+				'-p',
+				'rest of the failed list',
+			),
+			answer('display-message', '-p', 'behind it'),
+			answer('display-message', '-p', 'last'),
+		]);
+		expect(failed.status).toBe(1);
+		expect(behind).toStrictEqual({status: 0, stdout: 'behind it\n'});
+		expect(last).toStrictEqual({status: 0, stdout: 'last\n'});
+	},
+);
+
+tmuxTest(
+	"a subscription reports a pane's size and its changes, follows the pane it is moved to, and stops",
+	async () => {
+		const {tmux, client, answer} = controlledServer();
+		const split = (flag: string) =>
+			tmux(
+				'split-window',
+				flag,
+				'-t',
+				'fixture',
+				'-l',
+				'10',
+				'-P',
+				'-F',
+				'#{pane_id}',
+			).stdout.trim();
+		const right = split('-h');
+		const below = split('-v');
+
+		const seen: string[] = [];
+		const last = async (value: string) =>
+			until(() => seen.at(-1) === value, {
+				what: value,
+				frame: () => seen.join('\n'),
+			});
+		client.onSubscription('size', value => seen.push(value));
+		const subscribe = async (pane: string) =>
+			answer('refresh-client', '-B', `size:${pane}:w : #{pane_width}`);
+		await subscribe(right);
+		await last('w : 10');
+		tmux('resize-pane', '-t', right, '-x', '30');
+		await last('w : 30');
+
+		tmux('resize-pane', '-t', right, '-x', '40');
+		await subscribe(below);
+		await last('w : 40');
+
+		client.onSubscription('size', null);
+		const reported = seen.length;
+		tmux('resize-pane', '-t', right, '-x', '50');
+		await Bun.sleep(1500);
+		expect(seen.length).toBe(reported);
+	},
+	15_000,
+);
+
 test('an idle client does not keep its process alive', async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-control-'));
 	teardown(() => {
@@ -225,6 +324,7 @@ test('a command waiting on a client that another command timed out answers timed
 		path.join(dir, 'tmux'),
 		[
 			'#!/bin/sh',
+			'for arg do [ "$arg" = "#{version}" ] && echo 3.8 && exit; done',
 			'for arg do [ "$arg" = -C ] && break; done',
 			'[ "$arg" = -C ] || exit 1',
 			String.raw`printf '%%begin 1 1 0\n%%end 1 1 0\n%%begin 1 2 0\n%%end 1 2 0\n'`,
@@ -238,9 +338,9 @@ test('a command waiting on a client that another command timed out answers timed
 		[
 			`import {enableTmuxControlClients, innerKillSession} from ${JSON.stringify(path.join(import.meta.dir, 'tmux.ts'))};`,
 			'enableTmuxControlClients();',
-			"const first = innerKillSession('first');",
+			"const first = innerKillSession('first', 'pappardelle_inner');",
 			'await Bun.sleep(500);',
-			"const second = innerKillSession('second');",
+			"const second = innerKillSession('second', 'pappardelle_inner');",
 			'console.log(JSON.stringify(await Promise.all([first, second])));',
 			'process.exit(0);',
 		].join('\n'),

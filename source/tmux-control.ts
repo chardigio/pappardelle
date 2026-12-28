@@ -7,14 +7,17 @@ import {tmuxArgv} from './tmux-argv.ts';
 // milliseconds, and the attach path chains a dozen of them.
 
 type Pending = {
+	end: string;
 	resolve: (result: TmuxResult) => void;
 	reject: (error: Error) => void;
 	output: string[];
 };
 
 // tmux answers each command of a list separately and drops the rest of a
-// list at the first failure, so every list sent ends by printing this: its
-// reply, or a failure before it, is where the list's answer ends.
+// list at the first failure, so every list sent ends by printing this with its
+// own number: its reply, or a failure before it, is where the list's answer
+// ends. A failure inside `if-shell` or `run-shell -C` drops nothing, so the
+// failed list's remaining replies still come, up to its own end.
 const REPLY_END = 'pappardelle-control-reply-end';
 
 /** One argument as tmux's command parser reads it back unchanged. */
@@ -78,6 +81,7 @@ export class ControlClientTimedOut extends Error {}
 
 export class TmuxControlClient {
 	private readonly pending: Pending[] = [];
+	private sent = 0;
 	private buffer = '';
 	private block: string[] | undefined;
 	private blockNumber = '';
@@ -85,6 +89,7 @@ export class TmuxControlClient {
 	// reply for each command in it.
 	private startReplies: number;
 	private closed = false;
+	private readonly subscriptions = new Map<string, (value: string) => void>();
 	private readonly child: Bun.Subprocess<'pipe', 'pipe', 'ignore'> | undefined;
 
 	constructor(tmuxArgs: string[], options: {cwd: string}) {
@@ -138,15 +143,29 @@ export class TmuxControlClient {
 		const {child} = this;
 		if (this.closed || !child) throw new Error('tmux control client closed');
 		return new Promise((resolve, reject) => {
-			this.pending.push({resolve, reject, output: []});
+			const end = `${REPLY_END}-${++this.sent}`;
+			this.pending.push({end, resolve, reject, output: []});
 			this.hold(true);
 			void writeStdin(
 				child.stdin,
-				`${command} ; display-message -p ${quoteTmuxArgument(REPLY_END)}\n`,
+				`${command} ; display-message -p ${quoteTmuxArgument(end)}\n`,
 			).then(written => {
 				if (written.kind === 'closed') this.lost();
 			});
 		});
+	}
+
+	/**
+	 * Hands `onValue` what tmux reports for the `refresh-client -B`
+	 * subscription `name`: its value soon after subscribing, then at most once
+	 * a second when it changed. Null stops that.
+	 */
+	onSubscription(
+		name: string,
+		onValue: ((value: string) => void) | null,
+	): void {
+		if (onValue) this.subscriptions.set(name, onValue);
+		else this.subscriptions.delete(name);
 	}
 
 	stop(reason = new Error('tmux control client stopped')): void {
@@ -178,13 +197,16 @@ export class TmuxControlClient {
 
 	private line(line: string): void {
 		if (this.block === undefined) {
-			// Anything else outside a reply is a notification nobody asked for.
 			const begin = /^%begin \d+ (\d+) \d+$/.exec(line);
 			if (begin) {
 				this.block = [];
 				this.blockNumber = begin[1]!;
+				return;
 			}
 
+			// Any other notification is one nobody asked for.
+			const changed = /^%subscription-changed (\S+) .*? : (.*)$/.exec(line);
+			if (changed) this.subscriptions.get(changed[1]!)?.(changed[2]!);
 			return;
 		}
 
@@ -207,8 +229,12 @@ export class TmuxControlClient {
 		const reply = this.pending[0];
 		if (!reply) return;
 		const failed = end[1] === 'error';
-		if (!failed && !(output.length === 1 && output[0] === REPLY_END)) {
-			reply.output.push(...output);
+		if (!failed && !(output.length === 1 && output[0] === reply.end)) {
+			// What came before the end of a list that already failed is that
+			// list's, not this one's.
+			if (output.length === 1 && output[0]!.startsWith(REPLY_END))
+				reply.output.length = 0;
+			else reply.output.push(...output);
 			return;
 		}
 

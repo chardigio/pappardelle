@@ -7,7 +7,7 @@
 // clipped to a sane character cap so a runaway error can't fill the TUI even
 // after sanitization.
 
-import {ProcessError} from './subprocess.ts';
+import {isTimeout, ProcessError} from './subprocess.ts';
 
 export const MAX_CHARS = 500;
 
@@ -17,7 +17,7 @@ export function sanitizeSubprocessError(err: unknown): Error {
 	}
 
 	// What a command that ran out of time wrote is not why it failed.
-	if (err instanceof ProcessError && err.outcome.kind === 'timed-out') {
+	if (isTimeout(err)) {
 		return cloneError(err, clip(err.message.split('\n', 1)[0]!));
 	}
 
@@ -44,7 +44,7 @@ function clip(text: string): string {
 	if (text.length <= MAX_CHARS) return text;
 	// Keep the tail — the most recent stderr lines are usually the load-bearing
 	// ones. Reserve one char for the leading ellipsis so total length is exactly
-	// MAX_CHARS (matches the convention in clip-error-text.ts).
+	// MAX_CHARS.
 	return '…' + text.slice(text.length - (MAX_CHARS - 1));
 }
 

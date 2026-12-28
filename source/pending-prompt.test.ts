@@ -1,3 +1,4 @@
+import {stripVTControlCharacters} from 'node:util';
 import {expect, test} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import type {ShownPrompt} from './agent-prompts.ts';
@@ -8,6 +9,7 @@ import {
 	mergePrompt,
 	newestShown,
 	promptFromScreen,
+	screenReadings,
 	type AskedQuestion,
 	type PendingPrompt,
 	type PromptSource,
@@ -190,7 +192,7 @@ test('the screen reads a plan approval and its plan file', () => {
 	});
 });
 
-test('the screen reads the open question, its header only when it is the only tab', () => {
+test('the screen reads the open question, headed by the tab it shows', () => {
 	expect(promptFromScreen(shown('claude-question-one'), 'x')).toEqual({
 		kind: 'question',
 		source: screen('x'),
@@ -211,18 +213,60 @@ test('the screen reads the open question, its header only when it is the only ta
 	expect(promptFromScreen(shown('claude-341-ask-tab2'), 'x')).toMatchObject({
 		questions: [
 			{
-				header: '',
+				header: 'Effort',
 				question: effort.question,
 				options: [{label: 'medium'}, {label: 'high'}, {label: 'xhigh'}],
 			},
 		],
 	});
+	// Without styles a question tab doesn't say which it is.
+	const plain = parseAgentScreen(
+		stripVTControlCharacters(agentScreenFixture('claude-341-ask-tab2')),
+		new Date(0),
+		{styled: false},
+	);
+	expect(
+		promptFromScreen({permission: null, question: plain.question}, 'x'),
+	).toMatchObject({questions: [{header: '', question: effort.question}]});
 	expect(promptFromScreen(shown('claude-341-ask-review'), 'x')).toEqual({
 		kind: 'question',
 		source: screen('x'),
 		questions: [],
 	});
 	expect(promptFromScreen(nothing, 'x')).toBe(null);
+});
+
+const question = (header: string, text: string): AskedQuestion => ({
+	header,
+	question: text,
+	options: [{label: 'Yes'}, {label: 'No'}],
+	multiSelect: false,
+	other: true,
+});
+
+test('recorded questions fit a dialog whose tabs Claude cut short or headed Submit', () => {
+	const long = asked([
+		question(
+			'Configuration reload behaviour for partners',
+			'Reload partners on config change?',
+		),
+		question('Ok', 'Is this ok?'),
+		question('Viewer', 'Attach the viewer?'),
+	]);
+	expect(fitsScreen(long, shown('claude-353-ask-long-header-30'))).toBe(true);
+	const other = asked([
+		question('Cache policy for partners', 'Reload partners on config change?'),
+		question('Ok', 'Is this ok?'),
+		question('Viewer', 'Attach the viewer?'),
+	]);
+	expect(fitsScreen(other, shown('claude-353-ask-long-header-30'))).toBe(false);
+	const submit = asked([
+		question('Alpha', 'First paragraph here.\n\nSecond paragraph: pick alpha?'),
+		question('Beta', 'Pick beta?'),
+		question('Submit', 'Pick gamma?'),
+		question('Delta', 'Pick delta?'),
+	]);
+	expect(fitsScreen(submit, shown('claude-353-ask-submit-tab-80'))).toBe(true);
 });
 
 test('a recorded command fits the screen however it wraps, and a cut-off one by the lines that show', () => {
@@ -533,4 +577,57 @@ test('only prompts from a Codex daemon or an OpenCode server are answered by API
 		answersByApi(from({kind: 'structured', from: 'agy-hook', id: '1'})),
 	).toBe(false);
 	expect(answersByApi(from(screen('x')))).toBe(false);
+});
+
+test('a break the pane could have made is read as a break, a space and nothing', () => {
+	const {permission} = shown('claude-permission-bash');
+	const readings = (
+		command: string,
+		more: {width?: number; drawn?: string[]},
+	) => screenReadings({...permission!, width: undefined, ...more, command});
+
+	// A .. and a path segment, each split where the line ran out of room.
+	expect(readings('rm -rf /tmp/q-a/.\n./../home', {width: 25})).toStrictEqual([
+		'rm -rf /tmp/q-a/.\n./../home',
+		'rm -rf /tmp/q-a/. ./../home',
+		'rm -rf /tmp/q-a/../../home',
+	]);
+	expect(readings('rm -rf /tmp/q-a/lo\nng/x', {width: 20})).toContain(
+		'rm -rf /tmp/q-a/long/x',
+	);
+	// Claude would have put a word this short on a line of its own.
+	expect(readings('git push origin sd-x\nls', {width: 25})).toStrictEqual([
+		'git push origin sd-x\nls',
+		'git push origin sd-x ls',
+	]);
+	// A shell may run what comes before a heredoc with no end, so it is judged.
+	expect(readings('cat <<EOF\nrm -rf /tmp/q-a/x', {width: 25})).toContain(
+		'cat <<EOF\nrm -rf /tmp/q-a/x',
+	);
+	// bash runs the lines before one it can't read, and no more.
+	expect(
+		readings('echo pppppppp #\nrm -rf /tmp/q-a\n)', {width: 25}),
+	).toContain('echo pppppppp #\nrm -rf /tmp/q-a');
+	expect(readings('cat /tmp/q-a/log.txt\n| head', {width: 25})).toStrictEqual([
+		'cat /tmp/q-a/log.txt',
+		'cat /tmp/q-a/log.txt | head',
+		'cat /tmp/q-a/log.txt| head',
+	]);
+	// There was room for the next word, so the command has this break.
+	expect(readings('cd /tmp/q-a\nrm -rf x', {width: 80})).toStrictEqual([
+		'cd /tmp/q-a\nrm -rf x',
+	]);
+	// With no width, the longest line says how much room there was at least.
+	expect(readings('ls\ncat a-longer-line\nls', {})).toStrictEqual([
+		'ls\ncat a-longer-line\nls',
+		'ls\ncat a-longer-line ls',
+		'ls\ncat a-longer-linels',
+	]);
+	// Codex's indent is taken off the command, but it took up room.
+	expect(
+		readings('a b\nccccccccccc', {drawn: ['  $ a b', '    ccccccccccc']}),
+	).toHaveLength(3);
+	expect(
+		readings(Array.from({length: 9}, () => 'abc').join('\n'), {}),
+	).toBeNull();
 });

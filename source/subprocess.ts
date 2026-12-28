@@ -52,10 +52,53 @@ export type ProcessOptions = {
 	 * child left behind holding its output. Both leave stdout and stderr ''.
 	 */
 	output?: 'collect' | 'discard' | 'ignore';
+	/** Called with the child's pid once it has started. */
+	onStarted?: (pid: number) => void;
 };
 
 // A child that cleans up on SIGTERM (git drops its lock files) gets this long.
-const KILL_GRACE_MS = 1000;
+export const KILL_GRACE_MS = 1000;
+
+/**
+ * Signals a child started with `detached`, and everything it started, as one
+ * process group; the child alone when it has no group of its own.
+ */
+export function signalGroup(
+	child: {pid: number; kill(signal?: NodeJS.Signals): void},
+	signal: NodeJS.Signals,
+): void {
+	try {
+		process.kill(-child.pid, signal);
+	} catch {
+		child.kill(signal);
+	}
+}
+
+/**
+ * Ends the process group a `detached` child leads, by the child's pid:
+ * SIGTERM, then SIGKILL for what is left after the grace. The leader can go
+ * at once and leave behind something that ignores SIGTERM, so it is the
+ * group that is waited for.
+ */
+export async function endGroup(pid: number): Promise<void> {
+	const signal = (name: NodeJS.Signals | 0) => {
+		try {
+			process.kill(-pid, name);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+
+	if (!signal('SIGTERM')) return;
+	const deadline = performance.now() + KILL_GRACE_MS;
+	while (performance.now() < deadline) {
+		await Bun.sleep(20);
+		if (!signal(0)) return;
+	}
+
+	signal('SIGKILL');
+}
 
 /**
  * Runs `command` with no stdin and resolves once it has exited and its
@@ -89,20 +132,43 @@ export async function runProcess(
 		return spawnFailure(error, command, env, options.cwd);
 	}
 
+	options.onStarted?.(child.pid);
 	let hasExited = false;
 	let stopped: 'timed-out' | 'output-too-large' | undefined;
 	let overflowed: 'stdout' | 'stderr' = 'stdout';
 	let killTimer: ReturnType<typeof setTimeout> | undefined;
-	const stop = (why: 'timed-out' | 'output-too-large') => {
-		// Something the child started can hold its pipes open after it is gone.
-		void stdout?.cancel();
-		void stderr?.cancel();
-		if (hasExited && why === 'timed-out') return;
-		stopped ??= why;
+	let groupEnding: Promise<void> | undefined;
+	const end = () => {
+		if (options.detached) {
+			groupEnding ??= endGroup(child.pid);
+			return;
+		}
+
 		child.kill('SIGTERM');
 		killTimer ??= setTimeout(() => {
 			child.kill('SIGKILL');
 		}, KILL_GRACE_MS);
+	};
+
+	// Bun's own abort ends only the child, not what it started.
+	const abortGroup = () => {
+		void stdout?.cancel();
+		void stderr?.cancel();
+		end();
+	};
+
+	if (options.detached) options.signal?.addEventListener('abort', abortGroup);
+	const stop = (why: 'timed-out' | 'output-too-large') => {
+		// Something the child started can hold its pipes open after it is gone.
+		void stdout?.cancel();
+		void stderr?.cancel();
+		if (hasExited && why === 'timed-out') {
+			if (options.detached) end();
+			return;
+		}
+
+		stopped ??= why;
+		end();
 	};
 
 	const read = (
@@ -132,6 +198,8 @@ export async function runProcess(
 		stdout: (await stdout?.text) ?? '',
 		stderr: (await stderr?.text) ?? '',
 	};
+	options.signal?.removeEventListener('abort', abortGroup);
+	await groupEnding;
 	clearTimeout(timer);
 	clearTimeout(killTimer);
 	if (stopped === 'output-too-large')
@@ -141,6 +209,70 @@ export async function runProcess(
 	return child.exitCode === null
 		? {kind: 'signaled', signal: child.signalCode!, ...written}
 		: {kind: 'exited', code: child.exitCode, ...written};
+}
+
+const DEADLY_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+const tiedCalls = new Set<{
+	abort: AbortController;
+	ended: Promise<ProcessOutcome>;
+}>();
+/** Set while a signal waits for the tied calls to end. */
+let dying: Promise<void> | undefined;
+
+/**
+ * Runs a command as `runProcess` does, in a process group of its own that
+ * doesn't outlive this process: a signal this process would die of ends the
+ * group first. The call doesn't return meanwhile, so its caller can't take the
+ * outcome for the command's own and carry on.
+ */
+export async function runTiedProcess(
+	command: string,
+	args: readonly string[],
+	options: Omit<ProcessOptions, 'detached' | 'signal'> = {},
+): Promise<ProcessOutcome> {
+	if (dying) await dying;
+	const abort = new AbortController();
+	const call = {
+		abort,
+		ended: runProcess(command, args, {
+			...options,
+			detached: true,
+			signal: abort.signal,
+		}),
+	};
+	if (tiedCalls.size === 0)
+		for (const signal of DEADLY_SIGNALS) process.on(signal, endTiedCalls);
+	tiedCalls.add(call);
+	const outcome = await call.ended;
+	if (dying) await dying;
+	tiedCalls.delete(call);
+	if (tiedCalls.size === 0) stopListening();
+	return outcome;
+}
+
+function stopListening(): void {
+	for (const signal of DEADLY_SIGNALS) process.off(signal, endTiedCalls);
+}
+
+function endTiedCalls(signal: NodeJS.Signals): void {
+	// With another listener, this process doesn't die of the signal. The
+	// logger's is no such listener: it has removed itself by now.
+	if (dying || process.listenerCount(signal) > 1) return;
+	dying = (async () => {
+		await Promise.all(
+			[...tiedCalls].map(async ({abort, ended}) => {
+				abort.abort();
+				await ended;
+			}),
+		);
+		// Not before: a second signal would kill this process while a command
+		// that ignores SIGTERM still waits for its SIGKILL.
+		stopListening();
+		tiedCalls.clear();
+		dying = undefined;
+		process.kill(process.pid, signal);
+	})();
 }
 
 export type SyncProcessOptions = {
@@ -280,6 +412,11 @@ export class ProcessError extends Error {
 	}
 }
 
+/** Whether an error is a command that was stopped at its timeout. */
+export function isTimeout(error: unknown): boolean {
+	return error instanceof ProcessError && error.outcome.kind === 'timed-out';
+}
+
 /** The stdout of a command that exited 0. Anything else throws a ProcessError. */
 export async function readProcess(
 	command: string,
@@ -337,11 +474,18 @@ export function commandFailedMessage(
 	}
 }
 
-/** A piped stream's text as it arrives. */
+/**
+ * A piped stream's text as it arrives, until it ends or `signal` aborts. A
+ * read still waiting holds this process up.
+ */
 export async function* textChunks(
 	stream: ReadableStream<Uint8Array>,
+	signal?: AbortSignal,
 ): AsyncGenerator<string> {
 	const reader = stream.getReader();
+	signal?.addEventListener('abort', () => {
+		void reader.cancel().catch(() => {});
+	});
 	const decoder = new TextDecoder();
 	try {
 		for (;;) {

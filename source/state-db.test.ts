@@ -18,9 +18,6 @@ import {
 	listKnownRepos,
 	openStateDb,
 	prepareConnection,
-	stateDbPath,
-	statusSocketPath,
-	DEFAULT_STATE_DIR,
 	type StateDb,
 } from './state-db.ts';
 
@@ -30,17 +27,24 @@ test('a database moved into a directory of its own keeps that directory as it wa
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-state-db-'));
 	fs.chmodSync(dir, 0o755);
 	const dbPath = path.join(dir, 'state.db');
-	const before = process.env['PAPPARDELLE_STATE_DB'];
-	process.env['PAPPARDELLE_STATE_DB'] = dbPath;
 	teardown(async () => {
-		if (before === undefined) delete process.env['PAPPARDELLE_STATE_DB'];
-		else process.env['PAPPARDELLE_STATE_DB'] = before;
 		await closeStateDb(dbPath);
 		fs.rmSync(dir, {recursive: true, force: true});
 	});
-	await openBareStateDb(dbPath);
+	await openBareStateDb(dbPath, dbPath);
 	expect(fs.statSync(dir).mode & 0o777).toBe(0o755);
 	expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
+});
+
+test('a database other than the moved one has its directory made private', async () => {
+	const dir = tempDir('papp-state-own-');
+	const dbPath = path.join(dir, 'state.db');
+	teardown(async () => {
+		await closeStateDb(dbPath);
+	});
+	fs.chmodSync(dir, 0o755);
+	await openBareStateDb(dbPath, '/moved/state.db');
+	expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
 });
 
 test('a database is opened only once the process has prepared it', async () => {
@@ -54,7 +58,7 @@ test('a database is opened only once the process has prepared it', async () => {
 	expect(fs.existsSync(dbPath)).toBe(false);
 	const seen: string[] = [];
 	expect(
-		await prepareConnection(dbPath, async state => {
+		await prepareConnection({dbPath, movedDbPath: undefined}, async state => {
 			seen.push(state.path);
 		}),
 	).toStrictEqual({kind: 'prepared'});
@@ -70,7 +74,10 @@ test('a database that could not be prepared is prepared again by the reads after
 	});
 	fs.writeFileSync(dbPath, 'not a database '.repeat(600));
 
-	const failed = await prepareConnection(dbPath, async () => {});
+	const failed = await prepareConnection(
+		{dbPath, movedDbPath: undefined},
+		async () => {},
+	);
 	expect(failed.kind).toBe('failed');
 	expect(() => openStateDb(dbPath)).toThrow('file is not a database');
 
@@ -143,7 +150,7 @@ test('two processes opening a new database at once both end up with the schema',
 	const dbPath = path.join(dir, 'state.db');
 	const script = `
 		import {openStateDb, prepareConnection} from ${JSON.stringify(new URL('state-db.ts', import.meta.url).href)};
-		await prepareConnection(${JSON.stringify(dbPath)}, async () => {});
+		await prepareConnection({dbPath: ${JSON.stringify(dbPath)}}, async () => {});
 		const {db} = openStateDb(${JSON.stringify(dbPath)});
 		console.log(JSON.stringify({
 			tables: db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name),
@@ -189,31 +196,6 @@ test('a connection that checkpoints outside its writes never checkpoints in a co
 
 	checkpoint(deferred.state);
 	expect(size(deferred.dbPath) > 1500 * 4000).toBe(true);
-});
-
-test('the status socket is beside the database, unless the variable or a state directory names another place', () => {
-	const moved = {PAPPARDELLE_STATE_DB: '/moved/state.db'};
-	const named = {...moved, PAPPARDELLE_STATUS_SOCKET: '/named/daemon.sock'};
-
-	expect(statusSocketPath(undefined, moved)).toBe('/moved/status-1.sock');
-	expect(statusSocketPath(undefined, named)).toBe('/named/daemon.sock');
-	expect(statusSocketPath('/explicit', named)).toBe('/explicit/status-1.sock');
-});
-
-test('a test run has its status socket with its database, outside the user’s state directory', () => {
-	const directory = path.dirname(statusSocketPath(undefined, {}));
-
-	expect(directory).toBe(path.dirname(stateDbPath(undefined, {})));
-	expect(directory).not.toBe(DEFAULT_STATE_DIR);
-});
-
-test('an empty variable is the default database and socket, not a temporary database', () => {
-	const empty = {PAPPARDELLE_STATE_DB: '', PAPPARDELLE_STATUS_SOCKET: ''};
-
-	expect(stateDbPath(undefined, empty)).toBe(stateDbPath(undefined, {}));
-	expect(statusSocketPath(undefined, empty)).toBe(
-		statusSocketPath(undefined, {}),
-	);
 });
 
 test('a repo is known by its rows in the database or by its directory under repos', async () => {

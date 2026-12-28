@@ -1,0 +1,40 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.179.0)[0m  
+     [2m/tmp/claude-1000/s/105639814341/scratchpad/q/repo
+[0m                              
+[2m• [0mNo previous message to edit.
+ 
+[2m• [0mNo previous message to edit.
+                             
+[2m• [0mNo previous message to edit.         
+ 
+                                                                                                            
+                                                       
+                                                                
+                                                                   
+                                                                                                              
+                                                                     
+                                                                     
+                                                                      
+                                                                       
+                                                                       
+                                                                                                              
+                                                                                                              
+                                                                                          
+                                                                                            
+  [1mExperimental features[0m                                            
+  [2mChecked features are configured on. Some experimental features take effect only in new tasks or after
+[0m  [2mrestarting the Codex server.[0m                                  
+                                                               
+                                                                           
+[1;7m› [ ] Analytics plan history         [0;7mPreview five-hour and weekly allowance history for consumer accounts in /
+[1m                                     [0;7manalytics.[1m                                                               
+[0m  [ ] Bundled tools in login shells  [2mKeep bundled tools such as ripgrep available when login shell startup
+[0m                                     [2mresets PATH.[0m 
+  [ ] Network proxy                  [2mApply network proxy restrictions to sandboxed sessions that already have
+[0m                                     [2mnetwork access.[0m                                                          
+  [ ] System proxy                   [2mUse macOS or Windows system proxy settings for Codex requests.[0m           
+  [ ] Prevent sleep while running    [2mKeep your computer awake while Codex is running a thread.[0m                
+                                                                                                              
+                                                                                                              
+  [1mspace[0;2m toggle · [0;1menter[0;2m save · [0;1mesc[0;2m cancel                                                                      

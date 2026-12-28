@@ -10,6 +10,7 @@
 // which the recipient reads at its next turn or between steps. It is agy's
 // internal format, and a drop doesn't wake an idle agent, so an idle agy with
 // an empty input box is typed into instead.
+// integration-tests/verify-inbox-agy.ts checks the format against a real agy.
 
 import {stripVTControlCharacters} from 'node:util';
 import {mkdir, rename, writeFile} from 'node:fs/promises';
@@ -106,11 +107,11 @@ export function codexQueueChannel(
 const OPENCODE_HOME_SCREEN = '█▀▀█ █▀▀█ █▀▀█ █▀▀▄';
 
 export function opencodeApiChannel(
-	command: ChannelCommand,
+	endpoint: AgentEndpoint & {kind: 'opencode'},
 	sender: string,
 	run: ChannelRun = runChannelCommand,
 ): NativeChannel {
-	const service = opencodeService(command, run);
+	const service = opencodeService(endpoint, run);
 	return {
 		name: 'opencode-api',
 		async deliver(body, report) {
@@ -217,9 +218,9 @@ export function channelFor(
 ): NativeChannel | null {
 	switch (endpoint.kind) {
 		case 'opencode': {
-			return endpoint.ownServer
-				? null
-				: opencodeApiChannel(endpoint.command, sender, run);
+			return endpoint.unreachable === null
+				? opencodeApiChannel(endpoint, sender, run)
+				: null;
 		}
 
 		case 'codex': {

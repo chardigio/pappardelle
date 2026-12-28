@@ -116,6 +116,20 @@ storeTest(
 );
 
 storeTest(
+	'the station-chef mark is read back, and kept through a rail poll',
+	async s => {
+		const {spaceState} = s.daos;
+		await spaceState.write('STA-340', {stationChef: true});
+		await spaceState.writeMany([
+			{key: 'STA-340', patch: {pipeline: 'passing'}},
+		]);
+		expect(spaceState.read('STA-340')?.stationChef).toBe(true);
+		await spaceState.write('STA-340', {stationChef: false});
+		expect(spaceState.read('STA-340')?.stationChef).toBe(false);
+	},
+);
+
+storeTest(
 	'a patch key with no value removes the field, and a recap replaces the whole recap',
 	async s => {
 		const {spaceState} = s.daos;

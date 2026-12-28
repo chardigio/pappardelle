@@ -1,9 +1,10 @@
 // The space registry as rows.
 //
 // A space is `starting` from the moment idow knows its key until its
-// sessions exist, and `closing` from before its sessions are killed until its
-// row is gone. Neither is listed as open, and both keep the reaper away, so a
-// write that fails partway never leaves live sessions that belong to nothing.
+// sessions exist, a child space from the moment its idow runs, and `closing`
+// from before its sessions are killed until its row is gone. Neither is listed
+// as open, and both keep the reaper away, so a write that fails partway never
+// leaves live sessions that belong to nothing.
 //
 // Watchlist reservations are rows too, changed in the same transaction as the
 // spaces they are counted against.
@@ -104,13 +105,15 @@ export class SqliteSpaceRegistryDao implements SpaceRegistryDao {
 
 	async remove(key: string): Promise<void> {
 		await this.openDb().write(() => {
-			this.delete(key);
-			this.dropReservation(key);
+			this.drop(key);
 		});
 	}
 
 	async reserveStart(key: string, ownerPid: number): Promise<void> {
 		await this.openDb().write(() => {
+			// Left as it is, a dead start would be settled away while this one runs.
+			const row = this.row(key);
+			if (row?.state === 'starting' && !this.ownerRuns(row)) this.delete(key);
 			this.openDb()
 				.db.query(
 					`INSERT INTO spaces (repo, key, state, owner_pid)
@@ -145,8 +148,22 @@ export class SqliteSpaceRegistryDao implements SpaceRegistryDao {
 					return row.state === 'closing' && !deps.closing.has(row.key);
 				}
 
-				return row.owner_pid === null || !this.isPidAlive(row.owner_pid);
+				return !this.ownerRuns(row);
 			});
+		// A start with no names has no sessions, whatever is running:
+		// prepare-space stores the names before any session exists.
+		const nameless = () =>
+			unsettled().filter(
+				row =>
+					row.state === 'starting' &&
+					this.identities.get(row.key).kind === 'unknown',
+			);
+		if (nameless().length > 0) {
+			await this.openDb().write(() => {
+				for (const row of nameless()) this.drop(row.key);
+			});
+		}
+
 		if (unsettled().length === 0) return;
 		// Without its names a space's sessions can't be told apart from none,
 		// and dropping its row would hand them to the reaper.
@@ -163,8 +180,7 @@ export class SqliteSpaceRegistryDao implements SpaceRegistryDao {
 				if (live.keys.has(row.key)) {
 					this.setOpen(row.key);
 				} else {
-					this.delete(row.key);
-					this.dropReservation(row.key);
+					this.drop(row.key);
 				}
 			}
 		});
@@ -196,6 +212,15 @@ export class SqliteSpaceRegistryDao implements SpaceRegistryDao {
 			if (this.row(key)?.state === 'open') return;
 			this.dropReservation(key);
 		});
+	}
+
+	private drop(key: string): void {
+		this.delete(key);
+		this.dropReservation(key);
+	}
+
+	private ownerRuns({owner_pid: pid}: SpaceRow): boolean {
+		return pid !== null && this.isPidAlive(pid);
 	}
 
 	private reservations(): Map<string, WatchlistReservation> {

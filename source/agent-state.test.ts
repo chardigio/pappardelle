@@ -1,6 +1,6 @@
 import {agentScreenFixture as fixture} from '../test/helpers/agent-screens.ts';
 import {snapshotOf} from '../test/helpers/program-status.ts';
-import {idowIdentities} from '../test/helpers/state.ts';
+import {idowIdentities, spacesNamedBy} from '../test/helpers/state.ts';
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {test, expect} from 'bun:test';
 import {thrownBy} from '../test/helpers/thrown.ts';
@@ -18,7 +18,6 @@ import type {PendingPrompt} from './pending-prompt.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {
 	parseStatusPane,
-	statusSocket,
 	type ProgramStatusSnapshot,
 } from './program-status-monitor.ts';
 import {
@@ -27,6 +26,7 @@ import {
 	type OuterTmuxRunner,
 } from './tmux.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
+import {INNER_SOCKET} from './state-env.ts';
 
 /** One live agent session, `agent-repo-STA-1`, showing `screen`. */
 function runner(screen: string | null, paneListing?: string): OuterTmuxRunner {
@@ -48,7 +48,7 @@ function runner(screen: string | null, paneListing?: string): OuterTmuxRunner {
 function tmuxOver(tmux: OuterTmuxRunner, snapshot?: ProgramStatusSnapshot) {
 	return {
 		runtime: tmuxRuntime({
-			identities: idowIdentities('repo', () => ['STA-1']),
+			spaces: spacesNamedBy(idowIdentities('repo', () => ['STA-1'])),
 			runners: {
 				inner: innerServerOver(tmux),
 				outer: () => ({status: 1, stdout: ''}),
@@ -107,6 +107,28 @@ test("a blocked hook is a prompt even when the screen doesn't parse one", async 
 	});
 	expect(await stateOf('❯ ', blocked('Write'))).toBe('permission');
 	expect(await stateOf('❯ ', blocked('AskUserQuestion'))).toBe('question');
+});
+
+test("Claude's hook says nothing when a prompt ends, so its blocked is stale once the input box is back", async () => {
+	const blocked: Partial<ClaudeStatusInfo> = {
+		status: 'waiting_for_approval',
+		tool: 'Bash',
+	};
+	// The command it asked about was approved and still runs.
+	const running = await state(fixture('claude-357-approved-running'), blocked);
+	expect(running.state).toBe('working');
+	expect(running.prompt).toBe(null);
+	// Its question was dismissed with Escape.
+	expect(
+		await stateOf(fixture('claude-idle'), {
+			...blocked,
+			tool: 'AskUserQuestion',
+		}),
+	).toBe('idle');
+	// A dialog the parser doesn't know has taken the box's place.
+	expect(await stateOf(fixture('claude-357-model-picker'), blocked)).toBe(
+		'permission',
+	);
 });
 
 test("the agent's record of a prompt says what it asks, and the screen's view stays", async () => {
@@ -270,7 +292,7 @@ test('dead pane and exited-to-shell panes classify as exited, not idle or permis
 	expect(unmonitoredDead.permission).toBe(null);
 
 	// Alive pane back at login shell after OSC 133;A cleared idle classifies as exited.
-	const pane = parseStatusPane('%1\t42\t0\t1\t42.marker', statusSocket())!;
+	const pane = parseStatusPane('%1\t42\t0\t1\t42.marker', INNER_SOCKET)!;
 	const target = {repo: 'repo', key: 'STA-1', pane};
 	const shellAfterOsc = await state(
 		'[user@host qa-a1]$ ',
@@ -326,7 +348,7 @@ test('dead pane and exited-to-shell panes classify as exited, not idle or permis
 });
 
 test("a pane back at the shell after the wrapper's exit mark is exited, whatever the agent left on screen", async () => {
-	const pane = parseStatusPane('%1\t42\t0\t1\t42.marker', statusSocket())!;
+	const pane = parseStatusPane('%1\t42\t0\t1\t42.marker', INNER_SOCKET)!;
 	const target = {repo: 'repo', key: 'STA-1', pane};
 	// agy's /quit leaves its last frame, its `>` composer included, above the
 	// shell prompt.
@@ -468,9 +490,10 @@ test('agy trust, /artifact review, and plan-approval OSC blocked states classify
 });
 
 test('the supervision runners refuse to end any tmux session', () => {
+	const inner = supervisedInnerTmuxRunner('pappardelle_inner');
 	for (const verb of ['kill-server', 'kill-session', 'kill-pane']) {
 		{
-			const error = thrownBy(() => supervisedInnerTmuxRunner([verb]));
+			const error = thrownBy(() => inner([verb]));
 			expect(error.message).toBe(`Supervision never runs tmux ${verb}`);
 		}
 		expect(() => supervisedServerTmuxRunner([verb, '-t', 'x'])).toThrow();

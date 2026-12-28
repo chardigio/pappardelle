@@ -3,6 +3,7 @@ import type React from 'react';
 import {flushSync} from '@opentui/react';
 import xterm from '@xterm/headless';
 import {renderTui} from '../../source/render-tui.ts';
+import type {TuiServices} from '../../source/tui-services.tsx';
 
 /**
  * Renders into a headless xterm, so tests see what a real terminal shows
@@ -15,11 +16,13 @@ export async function terminalView(
 		rows = 12,
 		typedAhead = '',
 		ready,
+		services,
 	}: {
 		columns?: number;
 		rows?: number;
 		typedAhead?: string;
 		ready?: Promise<void>;
+		services?: TuiServices;
 	} = {},
 ) {
 	const stdout = Object.assign(new PassThrough(), {
@@ -44,18 +47,17 @@ export async function terminalView(
 	});
 	// Input that is waiting when the renderer starts reading.
 	if (typedAhead) stdin.write(typedAhead);
-	const view = await renderTui(
-		node,
-		{
+	const view = await renderTui(node, {
+		renderer: {
 			stdout: stdout as unknown as NodeJS.WriteStream,
 			stdin: stdin as unknown as NodeJS.ReadStream,
 			exitOnCtrlC: false,
 			exitSignals: [],
 			useMouse: false,
 		},
-		undefined,
+		services,
 		ready,
-	);
+	});
 	const flush = async () => {
 		await Bun.sleep(30);
 		await view.renderer.idle();
@@ -66,16 +68,19 @@ export async function terminalView(
 		});
 		return bytes;
 	};
-	await flush();
+	const update = async (next: React.ReactNode) => {
+		flushSync(() => view.rerender(next));
+		return flush();
+	};
+	// React commits a first render from a task of its own, which on a busy
+	// machine can come after the wait in flush() is over.
+	await update(node);
 	return {
 		...view,
 		terminal,
 		stdin,
 		flush,
-		async update(next: React.ReactNode) {
-			flushSync(() => view.rerender(next));
-			return flush();
-		},
+		update,
 		line: (row: number) =>
 			terminal.buffer.active.getLine(row)?.translateToString(true).trimEnd(),
 		async dispose() {

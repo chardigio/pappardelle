@@ -1,10 +1,11 @@
 import {test, expect} from 'bun:test';
-import {stripSkinTones} from './emoji-rail-width.ts';
+import {stripSkinTones, stripSplitSkinTones} from './emoji-rail-width.ts';
 import {
 	maybeStripSkinTones,
 	resolveTmuxSkinTone,
 	setTmuxVersionProbeForTests,
-	tmuxDrawsSkinToneWide,
+	tmuxWideSkinTones,
+	type WideSkinTones,
 } from './tmux-skin-tone.ts';
 
 async function withTmux(
@@ -23,10 +24,10 @@ async function withTmux(
 	}
 }
 
-async function drawsWide(version: string | null): Promise<boolean> {
+async function drawsWide(version: string | null): Promise<WideSkinTones> {
 	setTmuxVersionProbeForTests(async () => version);
 	await resolveTmuxSkinTone();
-	return tmuxDrawsSkinToneWide();
+	return tmuxWideSkinTones();
 }
 
 test('stripSkinTones removes every Fitzpatrick modifier and keeps other text', () => {
@@ -38,21 +39,37 @@ test('stripSkinTones removes every Fitzpatrick modifier and keeps other text', (
 	expect(stripSkinTones('no emoji here')).toBe('no emoji here');
 });
 
-test('only a bare 3.6 draws skin-tone modifiers wide', async () => {
-	await withTmux(async () => {
-		expect(await drawsWide('3.6')).toBe(true);
-	});
-	for (const version of ['3.5', '3.6a', '3.6b', '3.7c', '3.8', 'next-3.9']) {
+test('an emoji that is text by default keeps its two cells without its skin tone', () => {
+	expect(stripSkinTones('✌🏽 🕵🏿‍♀️')).toBe('✌\uFE0F 🕵\uFE0F‍♀️');
+	expect(stripSplitSkinTones('✌🏽')).toBe('✌\uFE0F');
+});
+
+test('stripSplitSkinTones keeps the skin tones tmux joins', () => {
+	expect(stripSplitSkinTones('👍🏽 👊🏽 🏃🏽‍♀️ 👨🏽‍🍳 🕵🏽')).toBe('👍🏽 👊 🏃‍♀️ 👨🏽‍🍳 🕵🏽');
+});
+
+test('a bare 3.6 draws every skin tone wide, and later releases some', async () => {
+	const expected: Array<[string, WideSkinTones]> = [
+		['3.4', 'none'],
+		['3.5a', 'none'],
+		['3.6', 'all'],
+		['3.6a', 'some'],
+		['3.7c', 'some'],
+		['3.8', 'some'],
+		['next-3.9', 'some'],
+		['4.0', 'some'],
+		['master', 'none'],
+	];
+	for (const [version, wide] of expected)
 		await withTmux(async () => {
-			expect(await drawsWide(version), `version ${version}`).toBe(false);
+			expect(await drawsWide(version), `version ${version}`).toBe(wide);
 		});
-	}
 });
 
 test('an unreadable version inside tmux does not strip', async () => {
 	await withTmux(async () => {
-		expect(await drawsWide(null)).toBe(false);
-		expect(maybeStripSkinTones('💪🏼', tmuxDrawsSkinToneWide())).toBe('💪🏼');
+		expect(await drawsWide(null)).toBe('none');
+		expect(maybeStripSkinTones('💪🏼', tmuxWideSkinTones())).toBe('💪🏼');
 	});
 });
 
@@ -64,7 +81,7 @@ test('outside tmux the version is never probed', async () => {
 			return '3.6';
 		});
 		await resolveTmuxSkinTone();
-		expect(tmuxDrawsSkinToneWide()).toBe(false);
+		expect(tmuxWideSkinTones()).toBe('none');
 		expect(calls).toBe(0);
 	}, false);
 });
@@ -79,21 +96,21 @@ test('a stalled probe leaves the modifiers in place until the version is known',
 				finish = resolve;
 			});
 		});
-		expect(tmuxDrawsSkinToneWide()).toBe(false);
+		expect(tmuxWideSkinTones()).toBe('none');
 		expect(calls, 'reading the flag must not start a probe').toBe(0);
 		const resolved = resolveTmuxSkinTone();
-		expect(tmuxDrawsSkinToneWide()).toBe(false);
+		expect(tmuxWideSkinTones()).toBe('none');
 		finish('3.6');
 		await resolved;
-		expect(tmuxDrawsSkinToneWide()).toBe(true);
+		expect(tmuxWideSkinTones()).toBe('all');
 	});
 });
 
-test('maybeStripSkinTones strips only when told tmux mis-draws them', () => {
-	expect(maybeStripSkinTones('💪🏼', true)).toBe('💪');
-	expect(maybeStripSkinTones('Ship 👍🏽 fixes', true)).toBe('Ship 👍 fixes');
-	expect(maybeStripSkinTones(undefined, true)).toBe(undefined);
-	expect(maybeStripSkinTones('💪🏼', false)).toBe('💪🏼');
+test('maybeStripSkinTones strips only the skin tones tmux mis-draws', () => {
+	expect(maybeStripSkinTones('👍🏽 👊🏽', 'all')).toBe('👍 👊');
+	expect(maybeStripSkinTones('👍🏽 👊🏽', 'some')).toBe('👍🏽 👊');
+	expect(maybeStripSkinTones('👍🏽 👊🏽', 'none')).toBe('👍🏽 👊🏽');
+	expect(maybeStripSkinTones(undefined, 'all')).toBe(undefined);
 });
 
 test('the version query runs once per process', async () => {

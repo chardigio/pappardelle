@@ -8,6 +8,11 @@ import path from 'node:path';
 import {unwrapCommand} from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
 
+/** The home an agent started in `cwd` with `env` keeps its files in. */
+export function agentHome(env: NodeJS.ProcessEnv, cwd: string): string {
+	return path.resolve(cwd, env['HOME'] || homedir());
+}
+
 /** A profile's command word with the environment its command line sets. */
 export type SideCommandTarget = {
 	command: string;
@@ -17,8 +22,12 @@ export type SideCommandTarget = {
 
 export function profileSideCommand(
 	profile: Pick<ResolvedAgentProfile, 'command' | 'env'>,
+	baseEnv: NodeJS.ProcessEnv = process.env,
 ): SideCommandTarget | null {
-	const unwrapped = unwrapCommand(profile.command);
+	const unwrapped = unwrapCommand(
+		profile.command,
+		profile.env?.['HOME'] || baseEnv['HOME'] || homedir(),
+	);
 	return unwrapped
 		? {
 				command: unwrapped.word,
@@ -57,11 +66,5 @@ export function sideCommandSpawn(
 			([name]) => !dropped.has(name),
 		),
 	);
-	return {executable: expandLeadingTilde(target.command, env), env};
-}
-
-function expandLeadingTilde(command: string, env: NodeJS.ProcessEnv): string {
-	if (!command.startsWith('~/')) return command;
-	const home = env['HOME'] || homedir();
-	return path.join(home, command.slice(2));
+	return {executable: target.command, env};
 }

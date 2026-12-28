@@ -19,6 +19,7 @@
 // is showing.
 
 import {rm} from 'node:fs/promises';
+import {isRecord} from '../is-record.ts';
 import {runJsonCli, type CliOutput} from './cli.ts';
 import {
 	failed,
@@ -143,10 +144,6 @@ export async function listSpaces(
 
 /** What one listing field held, or why it is not what `ls` prints. */
 type Parsed<T> = T | string;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function stringOrNull(value: unknown): value is string | null | undefined {
 	return value === undefined || value === null || typeof value === 'string';

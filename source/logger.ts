@@ -539,6 +539,22 @@ export function dismissRecentErrors(
 	}
 }
 
+/** The errors and notices of this process that the rail lists. */
+export type ErrorLog = {
+	current: () => LogEntry[];
+	/** Calls `listener` with the list now and on each change, until the returned function is called. */
+	subscribe: (listener: (errors: LogEntry[]) => void) => () => void;
+	clear: () => void;
+	dismiss: (predicate: (entry: LogEntry) => boolean) => void;
+};
+
+export const errorLog: ErrorLog = {
+	current: getRecentErrors,
+	subscribe: subscribeToErrors,
+	clear: clearRecentErrors,
+	dismiss: dismissRecentErrors,
+};
+
 // Prune errors older than ERROR_TTL_MS from the in-memory buffer.
 // Errors remain in log files — this only affects the TUI display.
 // Accepts an optional `now` timestamp (ms) for testing; defaults to Date.now().

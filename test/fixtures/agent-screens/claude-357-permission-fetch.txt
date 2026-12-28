@@ -1,0 +1,33 @@
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude Code[0m [38;2;168;168;168mv2.1.357
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;168;168;168mOpus 5.6 · API Usage Billing
+[38;2;215;119;87m ▝▝   ▝▝ [39m  [38;2;168;168;168m/tmp/claude-1000/s/295887373989/scratchpad/rig/repo
+
+
+[48;2;50;50;50m❯ [38;2;255;255;255mRUNTOOL WebFetch {"url":"https://example.com/x","prompt":"summarise"}[39m                   
+
+[38;2;168;168;168m[49m●[39m [1mFetch[0m(https://example.com/x)
+
+
+
+
+
+
+
+
+
+
+[38;2;177;185;249m──────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;2;177;185;249mFetch
+[0m [38;2;168;168;168mClaude wants to fetch content from example.com
+
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m url: https://example.com/x
+ prompt: summarise
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to allow Claude to fetch this content?
+ [38;2;177;185;249m❯[39m [38;2;168;168;168m1. [38;2;177;185;249mYes[39m                                                                               
+   [38;2;168;168;168m2. [39mYes, and don't ask again for [1mexample.com[0m                                            
+   [38;2;168;168;168m3. [39mNo, and tell Claude what to do differently                        
+
+ [38;2;168;168;168menter to confirm · esc to cancel[39m

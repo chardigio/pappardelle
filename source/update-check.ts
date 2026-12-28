@@ -1,6 +1,7 @@
 import {bunForChildren} from './runtime.ts';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {isRecord} from './is-record.ts';
 import {readJsonFile} from './json-file.ts';
 import {createLogger} from './logger.ts';
 import {exitCode, runProcess, runProcessSync, succeeded} from './subprocess.ts';
@@ -57,11 +58,8 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 {
 export async function readInstalledVersion(
 	pkgJsonPath: string,
 ): Promise<string | null> {
-	const parsed = (await readJsonFile(pkgJsonPath)) as
-		| {version?: unknown}
-		| null
-		| undefined;
-	const version = parsed?.version;
+	const parsed = await readJsonFile(pkgJsonPath);
+	const version = isRecord(parsed) ? parsed['version'] : undefined;
 	return typeof version === 'string' && version.length > 0 ? version : null;
 }
 

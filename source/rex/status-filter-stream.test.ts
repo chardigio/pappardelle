@@ -1,12 +1,14 @@
 import {Buffer} from 'node:buffer';
 import {createHash} from 'node:crypto';
+import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
-import {teardown} from '../../test/helpers/teardown.ts';
+import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
-import {until} from '../../test/helpers/wait.ts';
+import {until, untilValue} from '../../test/helpers/wait.ts';
+import {submitPrompt} from '../agent-send.ts';
 import {createProgramStatusDao} from '../program-status-daemon.ts';
 import {StatusClient} from '../status-client.ts';
 import {serveStatusDaemon} from '../status-daemon.ts';
@@ -131,38 +133,46 @@ test('rexStatusPane produces a deterministic 32-hex generation from blockId', ()
 	);
 });
 
-(process.env[TEST_REAL_REX] ? test : test.skip)(
+/** A Rex runtime with the status filter on, its server and its status daemon all of the test's own. */
+async function filteredRex() {
+	const iso = await startIsolatedRex();
+	const dir = tempDir('rex-status-filter-');
+	const socketPath = path.join(dir, 'status.sock');
+	const startedDaemon = await serveStatusDaemon(socketPath);
+	if (startedDaemon.kind !== 'serving') {
+		throw new Error(`status daemon failed: ${startedDaemon.kind}`);
+	}
+
+	const statusClient = new StatusClient(socketPath, {repo: 'filter-repo'});
+	teardown(async () => {
+		statusClient.close();
+		await startedDaemon.daemon.close();
+	});
+
+	const programStatus = createProgramStatusDao({
+		repo: 'filter-repo',
+		stateDir: dir,
+		socketPath,
+		statusClient,
+		dbPath: path.join(dir, 'state.db'),
+	});
+	const place = {server: iso.server, sessionId: null, blockId: null};
+	const runtime = rexRuntime({
+		client: iso.client,
+		place,
+		launch: {backend: 'rex', mainRepoRoot: () => dir},
+		programStatus,
+		statusFilter: true,
+	});
+	return {iso, dir, socketPath, place, runtime};
+}
+
+const rexTest = process.env[TEST_REAL_REX] ? test : test.skip;
+
+rexTest(
 	'isolated Rex agent block with statusFilter strips OSC 7501 from Rex while publishing to status daemon',
 	async () => {
-		const iso = await startIsolatedRex();
-		const dir = tempDir('rex-status-filter-');
-		const socketPath = path.join(dir, 'status.sock');
-		const startedDaemon = await serveStatusDaemon(socketPath);
-		if (startedDaemon.kind !== 'serving') {
-			throw new Error(`status daemon failed: ${startedDaemon.kind}`);
-		}
-
-		const statusClient = new StatusClient(socketPath, {repo: 'filter-repo'});
-		teardown(async () => {
-			statusClient.close();
-			await startedDaemon.daemon.close();
-		});
-
-		const programStatus = createProgramStatusDao({
-			repo: 'filter-repo',
-			stateDir: dir,
-			socketPath,
-			statusClient,
-			dbPath: path.join(dir, 'state.db'),
-		});
-		const place = {server: iso.server, sessionId: null, blockId: null};
-		const runtime = rexRuntime({
-			client: iso.client,
-			place,
-			launch: {backend: 'rex', mainRepoRoot: () => dir},
-			programStatus,
-			statusFilter: true,
-		});
+		const {iso, dir, socketPath, place, runtime} = await filteredRex();
 
 		const space = {repo: 'filter-repo', key: 'FILT-1'};
 		const started = await runtime.ensureAgent(space, {
@@ -214,4 +224,63 @@ test('rexStatusPane produces a deterministic 32-hex generation from blockId', ()
 
 		await runtime.kill(space);
 	},
+);
+
+rexTest(
+	'an agent started again from the shell of its Rex block is seen to end again',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const {dir, socketPath, runtime} = await filteredRex();
+		const space = {repo: 'filter-repo', key: 'FILT-2'};
+		const agent = path.join(dir, 'agent');
+		const quit = path.join(dir, 'quit');
+		writeFileSync(
+			agent,
+			String.raw`#!/bin/sh
+printf '\033]7501;state=idle:app=fixture\007'
+until [ -e '${quit}' ]; do sleep 0.1; done
+rm '${quit}'
+`,
+			{mode: 0o755},
+		);
+		const reaches = async (what: string, status: string, atShell: boolean) =>
+			untilValue(
+				async () => {
+					const lookup = await runtime.agentFacts(space);
+					return lookup.kind === 'agent' ? lookup.facts.reported : null;
+				},
+				reported =>
+					reported?.info.status === status && reported.atShell === atShell,
+				{what, timeoutMs: 15_000, intervalMs: 100},
+			);
+
+		await runtime.ensureAgent(space, {
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {
+					cwd: dir,
+					env: {PAPPARDELLE_STATUS_SOCKET: socketPath},
+					command: agent,
+					reportExit: true,
+				},
+			}),
+		});
+		await reaches('the agent to report', 'idle', false);
+		writeFileSync(quit, '');
+		await reaches('the exit mark', 'unknown', true);
+
+		await runtime.submitText(space, agent);
+		await reaches('the agent started by hand to report', 'idle', false);
+		writeFileSync(quit, '');
+		await reaches('its end to be seen', 'unknown', true);
+		expect(
+			await submitPrompt(runtime, space, 'hello', {
+				lock: {dir: path.join(dir, 'locks')},
+			}),
+		).toBe('exited');
+
+		await runtime.kill(space);
+	},
+	60_000,
 );

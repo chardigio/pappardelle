@@ -2,9 +2,12 @@ import type {ProgramStatusInfo} from './program-status.ts';
 import {isDeepStrictEqual} from './deep-equal.ts';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {applyStatusUpdates, type StatusReader} from './workspace-status.ts';
+import type {StationsLookup} from './space-parents-sqlite.ts';
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
+import {parentOf} from './station.ts';
 import {pLimit} from './providers/concurrency.ts';
 import type {SpaceData, TrackerIssue} from './types.ts';
+import type {PartnerAgentRow} from './partner-agents.ts';
 
 class RefreshLoop {
 	private pending = false;
@@ -34,15 +37,10 @@ class RefreshLoop {
 
 type MainWorktree = {path: string; branch: string};
 
-export type PartnerAgentRow = {
-	name: string;
-	worktreePath: string | null;
-	emoji?: string;
-};
-
 export interface WorkspaceRefreshDeps {
 	detailReady?: Promise<void>;
 	readRegistry: () => Promise<string[]>;
+	readStations: () => StationsLookup;
 	/** A reader whose reads share one tmux listing. */
 	statusReader: () => StatusReader;
 	readWorktreePath: (key: string) => Promise<string | null>;
@@ -53,11 +51,13 @@ export interface WorkspaceRefreshDeps {
 	/** The configured partner agents, in rail order. Absent ⇒ none. */
 	readPartnerAgents?: () => PartnerAgentRow[];
 	getCachedIssue: (key: string) => TrackerIssue | null;
+	forgetIssue: (key: string) => void;
 	fetchIssues: (keys: string[]) => Promise<unknown>;
 	readEmoji: (
-		key: string | undefined,
+		key: string,
 		issue: TrackerIssue | null,
 	) => Promise<string | undefined>;
+	readMainEmoji: () => string | undefined;
 	setSpaces: (update: (spaces: SpaceData[]) => SpaceData[]) => void;
 	onLoaded: () => void;
 	onError: (error: unknown) => void;
@@ -85,6 +85,13 @@ export class WorkspaceRefresh {
 	private stopped = false;
 	private listGeneration = 0;
 	private names: string[] = [];
+	/** Names that left the list and are not back. */
+	private readonly left = new Set<string>();
+	/**
+	 * Names back on the list whose cached issue may be from before they left,
+	 * such as the done issue of an auto-removed space since reopened.
+	 */
+	private readonly returned = new Set<string>();
 	private readonly statusVersions = new Map<string, number>();
 	private readStatus: StatusReader;
 	private readonly list: RefreshLoop;
@@ -181,10 +188,27 @@ export class WorkspaceRefresh {
 		const partnerNames = new Set(
 			(this.deps.readPartnerAgents?.() ?? []).map(agent => agent.name),
 		);
+		const read = this.deps.readStations();
+		if (read.kind === 'unreadable') {
+			this.report(read.error);
+			return;
+		}
+
+		const {stations} = read;
+		const previousNames = this.names;
 		this.names = [...new Set(names)]
 			.filter(name => name !== MAIN_WORKTREE_KEY && !partnerNames.has(name))
 			.sort(compareSpaceNames);
 		const orderedNames = this.names;
+		for (const name of previousNames)
+			if (!orderedNames.includes(name)) {
+				this.left.add(name);
+				// Also here, since a config reload starts a new WorkspaceRefresh.
+				this.deps.forgetIssue(name);
+			}
+
+		for (const name of orderedNames)
+			if (this.left.delete(name)) this.returned.add(name);
 		const statusKeys = new Map(
 			await Promise.all(
 				orderedNames.map(
@@ -201,15 +225,19 @@ export class WorkspaceRefresh {
 			);
 			for (const name of orderedNames) {
 				const existing = byName.get(name);
+				const parent = parentOf(stations, name) ?? undefined;
 				next.push(
 					existing && !existing.isPending
-						? existing
+						? patchSpace(existing, {parent})
 						: {
 								name,
 								statusKey: statusKeys.get(name),
 								worktreePath: null,
 								programStatus: {status: 'unknown'},
-								linearIssue: this.deps.getCachedIssue(name) ?? undefined,
+								linearIssue: this.returned.has(name)
+									? undefined
+									: (this.deps.getCachedIssue(name) ?? undefined),
+								parent,
 							},
 				);
 			}
@@ -279,6 +307,8 @@ export class WorkspaceRefresh {
 		if (this.deps.detailReady) await this.deps.detailReady;
 		if (this.stopped || this.names.length === 0) return;
 		const {names} = this;
+		for (const name of this.returned) this.deps.forgetIssue(name);
+		this.returned.clear();
 		await this.publishIssues(names);
 		if (this.stopped) return;
 		await this.deps.fetchIssues(names);
@@ -288,7 +318,7 @@ export class WorkspaceRefresh {
 	private async publishIssues(names: string[]): Promise<void> {
 		const results = await pLimit(
 			names.map(key => async () => {
-				if (this.stopped) return undefined;
+				if (this.stopped || this.returned.has(key)) return undefined;
 				const issue = this.deps.getCachedIssue(key);
 				const [emoji] = await Promise.allSettled([
 					this.deps.readEmoji(key, issue),
@@ -363,6 +393,7 @@ export class WorkspaceRefresh {
 						worktreePath: agent.worktreePath,
 						statusKey: agent.statusKey,
 						profileEmoji: agent.emoji,
+						removedPartner: agent.removed,
 					},
 				),
 			);
@@ -424,7 +455,11 @@ export class WorkspaceRefresh {
 				isMainWorktree: true,
 				programStatus: {status: 'unknown'},
 			};
-			const main = patchSpace(base, {worktreePath: info.path, statusKey});
+			const main = patchSpace(base, {
+				worktreePath: info.path,
+				statusKey,
+				profileEmoji: this.deps.readMainEmoji(),
+			});
 			return reuseArray(previous, [
 				main,
 				...previous.filter(space => !space.isMainWorktree),
@@ -456,9 +491,6 @@ export class WorkspaceRefresh {
 			}),
 			this.deps.readDirty(info.path).then(isDirty => {
 				if (isDirty !== null) update({isDirty});
-			}),
-			this.deps.readEmoji(undefined, null).then(profileEmoji => {
-				update({profileEmoji});
 			}),
 		]);
 	}

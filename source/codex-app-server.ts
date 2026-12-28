@@ -3,9 +3,9 @@
 // resumes a thread is sent the requests still pending on it, and may answer
 // them in place of the TUI.
 
-import {homedir} from 'node:os';
 import path from 'node:path';
 import type {Unavailable} from './backend-port.ts';
+import {codexHome} from './codex-config.ts';
 import {pathExists} from './path-exists.ts';
 
 /** A request the daemon is waiting on an answer to, as sent to this client. */
@@ -29,9 +29,11 @@ export type ThreadConnection = {
 const WAITING_FLAGS = new Set(['waitingOnApproval', 'waitingOnUserInput']);
 
 export function codexControlSocket(env: NodeJS.ProcessEnv): string {
-	const home =
-		env['CODEX_HOME'] || path.join(env['HOME'] || homedir(), '.codex');
-	return path.join(home, 'app-server-control', 'app-server-control.sock');
+	return path.join(
+		codexHome(env),
+		'app-server-control',
+		'app-server-control.sock',
+	);
 }
 
 type Frame = {

@@ -12,8 +12,8 @@
 // reports to Rex in its stead.
 
 import {Buffer} from 'node:buffer';
-import {sha256} from '../program-resume.ts';
 import type {StatusPane} from '../program-status-monitor.ts';
+import {sha256} from '../sha256.ts';
 
 const ESC = 0x1b;
 const BEL = 0x07;

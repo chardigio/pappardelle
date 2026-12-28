@@ -10,10 +10,15 @@ import {GRAPHICS_FILES} from './companion-graphics-env.ts';
 import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
-import {loadPty, PtyProcess, setTerminalModes, windowSize} from './pty.ts';
+import {
+	loadPty,
+	PtyProcess,
+	setTerminalModes,
+	windowSize,
+	writeTerminal,
+} from './pty.ts';
 import {runProcess} from './subprocess.ts';
 import {createLogger} from './logger.ts';
-import {inOrder} from './in-order.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('graphics-proxy');
@@ -27,14 +32,11 @@ process.on('exit', () => files?.dispose());
 const stream = files
 	? new GraphicsStream(new FileTransfers(files.write))
 	: undefined;
-const inTurn = inOrder();
-let written: Promise<unknown> = Promise.resolve();
 
 // The hangup handlers below go in before the program starts.
 const started: {program?: PtyProcess} = {};
 
 async function finish(status: number): Promise<void> {
-	await written;
 	await started.program?.close();
 	process.stdin.pause();
 	setTerminalModes('sane');
@@ -107,16 +109,7 @@ function runProgram(): void {
 	const program = new PtyProcess(
 		command,
 		windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
-		bytes => {
-			if (!stream) {
-				process.stdout.write(bytes);
-				return;
-			}
-
-			written = inTurn(async () =>
-				process.stdout.write(await rewrite(stream, bytes)),
-			);
-		},
+		async bytes => writeTerminal(stream ? await rewrite(stream, bytes) : bytes),
 	);
 	started.program = program;
 	if (process.env['TMUX_PANE'])

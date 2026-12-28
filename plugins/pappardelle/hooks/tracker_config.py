@@ -10,7 +10,13 @@ _MAX_PARENT_WALK = 20
 
 _MAIN_REPO_ROOT_CACHE: dict[str, Optional[str]] = {}
 
-_PROVIDER_RE = re.compile(r"issue_tracker:\s*\n(?:\s*#[^\n]*\n)*\s+provider:\s*(\w+)")
+# The provider under a top-level issue_tracker, past its other keys, comments
+# and blank lines, as a block or in braces.
+_PROVIDER_RE = re.compile(
+    r"^issue_tracker:(?:[ \t]*\{(?:[^}\n]*[ ,])?|[^\n]*\n(?:(?:[ \t][^\n]*|#[^\n]*)?\n)*?[ \t]+)"
+    r"provider:[ \t]*[\"']?(\w+)",
+    re.MULTILINE,
+)
 
 
 def find_up(filename: str, start: Optional[str] = None) -> Optional[str]:
@@ -78,9 +84,23 @@ def find_repo_config(filename: str, start: Optional[str] = None) -> Optional[str
 
 
 def get_tracker_provider(start: Optional[str] = None) -> str:
-    """Read issue_tracker.provider from .pappardelle.yml. Defaults to "linear"."""
-    match = _PROVIDER_RE.search(_read(find_repo_config(".pappardelle.yml", start)))
-    return match.group(1).strip() if match else "linear"
+    """issue_tracker.provider from the most specific config layer that sets it:
+    local, project, then home. Defaults to "linear"."""
+    for layer in (
+        lambda: find_repo_config(".pappardelle.local.yml", start),
+        lambda: find_repo_config(".pappardelle.yml", start),
+        _home_config,
+    ):
+        match = _PROVIDER_RE.search(_read(layer()))
+        if match:
+            return match.group(1)
+    return "linear"
+
+
+def _home_config() -> str:
+    # An agent profile that sets HOME leaves the user's own in PAPPARDELLE_USER_HOME.
+    home = os.environ.get("PAPPARDELLE_USER_HOME") or os.path.expanduser("~")
+    return os.path.join(home, ".pappardelle", ".pappardelle.yml")
 
 
 def get_main_repo_root(start: Optional[str] = None) -> Optional[str]:

@@ -133,6 +133,7 @@ function harness(
 		}),
 		policy: async () => ({
 			worktree: null,
+			mainRoot: '/repo',
 			roots: [],
 			reserved: [],
 			shared: [],

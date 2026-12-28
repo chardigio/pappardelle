@@ -15,18 +15,19 @@
 // The whole fix is one option, and getting `-ga` wrong silently reintroduces
 // the bug or destroys the user's config.
 import {execFile} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	SYNC_TERMINAL_FEATURE,
 	enableInnerSynchronizedOutput,
 	synchronizedOutputArgs,
 } from './tmux.ts';
+import {tmuxStdout} from './tmux-result.ts';
 import {answering} from '../test/helpers/process-outcome.ts';
 
 const exec = promisify(execFile);
@@ -49,6 +50,7 @@ test('appends rather than assigns, so user-configured features survive', () => {
 test('the inner-socket call keeps the -L flag', async () => {
 	const calls: string[][] = [];
 	await enableInnerSynchronizedOutput(
+		'pappardelle_inner',
 		answering(async args => {
 			calls.push(args);
 			return '';
@@ -65,7 +67,7 @@ test('a failing tmux never breaks layout setup', async () => {
 	// nicety; an old tmux that rejects the option must not cost the user their
 	// panes.
 	expect(
-		await enableInnerSynchronizedOutput(async () => {
+		await enableInnerSynchronizedOutput('pappardelle_inner', async () => {
 			throw new Error('tmux not found');
 		}),
 	).toBeUndefined();
@@ -79,21 +81,14 @@ tmuxTest(
 		// entries were observed on a live pappardelle_inner socket. `*:Sync` must
 		// match a whole array entry, because `foo*:Sync` is the same feature on a
 		// different terminal pattern.
-		const dir = mkdtempSync(join(tmpdir(), 'papp-sync-'));
+		const dir = tempDir('papp-sync-');
 		const socket = join(dir, 'server');
-		const run = async (args: string[]) => {
-			const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeout: 5000,
-			});
-			return stdout;
-		};
+		const tmuxRun = tmuxRunnerOn(socket);
+		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 		teardown(async () => {
 			try {
 				await exec('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
-
-			rmSync(dir, {recursive: true, force: true});
 		});
 		await run(['-f', '/dev/null', 'new-session', '-d', '-s', 'fixture']);
 		await run([
@@ -127,7 +122,7 @@ test('setupPappardellLayout enables synchronized output on both sockets', () => 
 	);
 	for (const call of [
 		'...synchronizedOutputArgs()',
-		'enableInnerSynchronizedOutput()',
+		'enableInnerSynchronizedOutput(viewer.spaces.innerSocket)',
 	])
 		expect(layoutBody.indexOf(call)).not.toBe(-1);
 });

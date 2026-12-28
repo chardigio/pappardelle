@@ -20,6 +20,10 @@ const CHECKS = [
 	'popup-close',
 	'status-report',
 	'rail-boxes',
+	'rail-tap',
+	'auto-remove',
+	'partner-reconcile',
+	'partner-restore',
 ];
 
 const repoRoot = path.resolve(import.meta.dir, '..');

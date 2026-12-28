@@ -1,8 +1,12 @@
 import {Buffer} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
-import {closeSync, createReadStream, writeSync} from 'node:fs';
+import {closeSync, createReadStream, openSync, writeSync} from 'node:fs';
+import {open} from 'node:fs/promises';
+import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {until, untilValue} from '../test/helpers/wait.ts';
 import {
 	exitStatus,
 	loadPty,
@@ -27,22 +31,24 @@ async function run(pty: Pty, argv: string[], input?: string) {
 		output += Buffer.from(chunk).toString();
 	});
 	reader.on('error', () => undefined);
-	const pid = spawnOnPty(pty, argv);
-	if (input !== undefined) {
-		await delay(300);
-		writeSync(pty.master, input);
-	}
+	try {
+		const pid = spawnOnPty(pty, argv);
+		if (input !== undefined) {
+			await delay(300);
+			writeSync(pty.master, input);
+		}
 
-	let status: number | undefined;
-	for (let attempt = 0; attempt < 100 && status === undefined; attempt++) {
-		await delay(50);
-		status = exitStatus(pid);
+		const status = await untilValue(
+			() => exitStatus(pid),
+			value => value !== undefined,
+			{what: 'the program to exit', frame: () => output, intervalMs: 50},
+		);
+		await delay(100);
+		return {output, status};
+	} finally {
+		reader.destroy();
+		closeSync(pty.slave);
 	}
-
-	await delay(100);
-	reader.destroy();
-	closeSync(pty.slave);
-	return {output, status};
 }
 
 test('a pty carries the pixel size it was opened with, and a resize', () => {
@@ -111,6 +117,125 @@ test("input a program isn't reading doesn't stop its output being read", () => {
 	expect(Number(stdout)).toBeGreaterThan(0);
 });
 
+/**
+ * Starts a program in raw mode, so its output comes as it wrote it, and ends
+ * it with the block it is used in: two open at once hang on 2 CPUs.
+ */
+function start(
+	script: string,
+	onData: (bytes: Buffer) => Promise<void> | void,
+) {
+	const program = new PtyProcess(
+		['/bin/sh', '-c', `stty raw -echo; ${script}`],
+		size,
+		onData,
+	);
+	return Object.assign(program, {
+		async [Symbol.asyncDispose]() {
+			await program.kill('SIGKILL');
+			await program.close();
+		},
+	});
+}
+
+test('a program that exits leaves none of its output behind, however slowly it is taken', async () => {
+	let output = '';
+	const take = (bytes: Buffer) => {
+		output += bytes.toString();
+	};
+
+	// A write to a terminal blocks this process, one to a pipe is waited for.
+	const terminals: Array<(bytes: Buffer) => Promise<void> | void> = [
+		bytes => {
+			Bun.sleepSync(60);
+			take(bytes);
+		},
+		async bytes => {
+			await delay(60);
+			take(bytes);
+		},
+	];
+	for (const terminal of terminals) {
+		output = '';
+		await using program = start(
+			"head -c 60000 /dev/zero | tr '\\0' x; printf END; exit 3",
+			terminal,
+		);
+		expect(await program.exited).toBe(3);
+		expect(output).toHaveLength(60_003);
+		expect(output.endsWith('END')).toBe(true);
+	}
+});
+
+/**
+ * Keeps every thread that reads files busy until the function it returns is
+ * called, as a loaded machine does to a read that gets no turn.
+ */
+function blockFileThreads(): () => Promise<void> {
+	const fifo = path.join(tempDir('pty-fifo-'), 'fifo');
+	spawnSync('mkfifo', [fifo]);
+	// Opening a fifo to read waits for something to open it to write.
+	const opens = Array.from(
+		{length: 2 * navigator.hardwareConcurrency},
+		async () => open(fifo, 'r'),
+	);
+	return async () => {
+		const writer = openSync(fifo, 'r+');
+		for (const reader of await Promise.all(opens)) await reader.close();
+		closeSync(writer);
+	};
+}
+
+// The second byte ends the read that was waiting when the threads were blocked,
+// and the pty has room for the rest, so the program exits with it unread.
+test('output still in the pty when a program exits is read, however late the reads get their turn', async () => {
+	for (const leftRunning of ['', 'sleep 30 & ']) {
+		let read = 0;
+		await using program = start(
+			`${leftRunning}printf 1; sleep 0.3; printf 2; sleep 0.2; head -c 12000 /dev/zero; exit 3`,
+			bytes => {
+				read += bytes.length;
+			},
+		);
+		const readAtExit = program.exited.then(() => read);
+		await until(() => read > 0);
+		const unblock = blockFileThreads();
+		await delay(1000);
+		await unblock();
+		expect(await readAtExit).toBe(12_002);
+	}
+});
+
+test('something left running in the background does not hold up the exit', async () => {
+	for (const background of [
+		'while :; do echo tick; sleep 0.02; done',
+		'exec yes',
+	]) {
+		await using program = start(
+			`(${background}) & sleep 0.3; exit 3`,
+			async () => delay(5),
+		);
+		const startedAt = performance.now();
+		expect(await program.exited).toBe(3);
+		expect(performance.now() - startedAt).toBeLessThan(5000);
+	}
+});
+
+test('no more output is read while what was read is still being taken', async () => {
+	let read = 0;
+	const taken = Promise.withResolvers<void>();
+	await using _program = start('exec yes', async bytes => {
+		read += bytes.length;
+		return taken.promise;
+	});
+	await until(() => read > 0);
+	const first = read;
+	await delay(300);
+	expect(read).toBe(first);
+	taken.resolve();
+	await until(() => read > first + 1_000_000);
+});
+
 test("the pty is the program's controlling terminal, so Ctrl-C interrupts it", async () => {
 	const {status} = await run(
 		openPty(size),
@@ -135,14 +260,18 @@ test('a hangup reaches every process of the program, an interactive shell in a j
 		size,
 		() => undefined,
 	);
-	for (let attempt = 0; attempt < 100 && loops() === ''; attempt++)
-		await delay(50);
-	expect(loops()).not.toBe('');
+	await until(() => loops() !== '', {
+		what: 'the loop to start',
+		intervalMs: 50,
+	});
 	program.kill('SIGHUP');
 	await program.exited;
-	for (let attempt = 0; attempt < 40 && loops() !== ''; attempt++)
-		await delay(50);
-	expect(loops()).toBe('');
+	const left = await untilValue(loops, pids => pids === '', {
+		what: 'the loop to end',
+		intervalMs: 50,
+	});
+	expect(left).toBe('');
+	await program.close();
 });
 
 // Bun keeps a variable deleted from process.env in the environment a
@@ -164,6 +293,45 @@ test('a program on the pty gets the environment it is given, without what was de
 		env: {...process.env, PTY_TEST_SECRET: 'leaked'},
 	});
 	expect(stdout).toContain('[gone] [given]');
+});
+
+test('a program that exits with input it never read keeps nothing running', () => {
+	const script = `
+		import {loadPty, PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		await loadPty();
+		const raw = Promise.withResolvers();
+		const program = new PtyProcess(['/bin/sh', '-c', 'stty raw -echo; echo raw; sleep 0.5; exit 7'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, () => raw.resolve());
+		await raw.promise;
+		for (let paste = 0; paste < 3; paste++) void program.write('x'.repeat(200_000));
+		const status = await program.exited;
+		await program.close();
+		process.exitCode = status;
+	`;
+	const {status} = spawnSync(process.execPath, ['-e', script], {
+		timeout: 10_000,
+		killSignal: 'SIGKILL',
+	});
+	expect(status).toBe(7);
+});
+
+test('a program that exits with its output stopped by Ctrl-S keeps nothing running', () => {
+	const script = `
+		import {loadPty, PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		await loadPty();
+		const ready = Promise.withResolvers();
+		const program = new PtyProcess(['/bin/sh', '-c', 'stty -echo; echo ready; read _; exit 7'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, () => ready.resolve());
+		await ready.promise;
+		await program.write('\\x13');
+		await program.write('\\n');
+		const status = await program.exited;
+		await program.close();
+		process.exitCode = status;
+	`;
+	const {status} = spawnSync(process.execPath, ['-e', script], {
+		timeout: 10_000,
+		killSignal: 'SIGKILL',
+	});
+	expect(status).toBe(7);
 });
 
 test('a closed program that outlived its hangup keeps nothing running', () => {

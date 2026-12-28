@@ -67,10 +67,10 @@ jobs:
           PAPPARDELLE_TEST_STANDALONE: '1'
         run: bun run test:unit source/open-space-command.test.ts
 
-      # Linux has no osascript.
-      - name: Launcher session names through osascript (macOS)
+      # The launchers run under macOS's bash 3.2.
+      - name: Workspace launchers (macOS)
         if: runner.os == 'macOS'
-        run: ./scripts/test-session-name-encoding.sh
+        run: ./scripts/test-workspace-launchers.sh
 
       - name: Integration checks
         run: bun run test:integration
@@ -120,6 +120,12 @@ jobs:
 
       - name: Verify status reports reach the terminal through tmux
         run: bun run test:integration status-report
+
+      - name: Verify sessions start at the viewer's size
+        run: bun run test:unit source/tmux-session-size.test.ts
+
+      - name: Verify the sessions idow starts
+        run: ./scripts/test-start-agent-session.sh
 
   shell-tests:
     name: Shell Tests
@@ -175,9 +181,7 @@ jobs:
       - name: Terminal launcher resolution
         run: ./scripts/test-terminal-launcher.sh
 
-      # Only the portable quoting and viewer rebuild tests run here; the parity
-      # half needs osascript.
-      - name: Workspace launcher quoting and viewer rebuild
+      - name: Workspace launchers
         run: ./scripts/test-workspace-launchers.sh
 
       # The resume case needs the executable.

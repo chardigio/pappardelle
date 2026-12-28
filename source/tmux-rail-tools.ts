@@ -2,15 +2,15 @@
 // watching the panes of every `pappardelle-<repo>` session on the user's
 // tmux server.
 
-import type {RailTools} from './backend-port.ts';
+import type {RailTools, RestartOutcome} from './backend-port.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 import {answeredStdout, tmuxFailure} from './tmux-result.ts';
 
 export type TmuxRailToolsDeps = {
 	/** The user's own tmux server, where the rails' sessions are. */
 	server: OuterTmuxRunner;
-	/** `pappardelle restart` for this repo, as its exit status. */
-	restart: () => Promise<number>;
+	/** `pappardelle restart` for this repo. */
+	restart: () => Promise<RestartOutcome>;
 	/** `pappardelle restart --hard`, as its exit status. */
 	hardRestart?: (yes: boolean) => Promise<number>;
 	now: () => Date;
@@ -31,12 +31,7 @@ export function tmuxRailTools(deps: TmuxRailToolsDeps): RailTools {
 	const read = (args: string[]) => answeredStdout(deps.server(args));
 
 	return {
-		async restart() {
-			const status = await deps.restart();
-			return status === 0
-				? {kind: 'restarted'}
-				: {kind: 'failed', reason: `restart exited ${status}`};
-		},
+		restart: deps.restart,
 
 		async hardRestart(yes) {
 			if (!deps.hardRestart) {

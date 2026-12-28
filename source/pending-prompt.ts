@@ -6,10 +6,12 @@
 import path from 'node:path';
 import type {PromptLookup, ShownPrompt} from './agent-prompts.ts';
 import {
+	FILE_QUESTION,
 	onReviewStep,
 	type PermissionPrompt,
 	type QuestionDialog,
 } from './agent-screen.ts';
+import {couldRun} from './shell-parser.ts';
 
 export type StructuredFrom =
 	| 'claude-hook'
@@ -67,8 +69,6 @@ export const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
 
 const FILE_HEADER =
 	/^(?:Edit|Create|Write|Overwrite|Read) file$|^Edit notebook$|^File access$/;
-// What a file prompt asks when its header is off the screen.
-const FILE_QUESTION = /^Do you want to (?:create|make this edit to|overwrite) /;
 // agy's mark for the lines it folds out of a tall command.
 const AGY_HIDDEN_LINES = /^⋯ \(\d+ lines? hidden\)$/;
 
@@ -82,6 +82,11 @@ export function screenAction(permission: PermissionPrompt): ApprovalAction {
 				? "part of the command is hidden on screen, so the call can't be read"
 				: "the top of the prompt is off the screen, so the call can't be read",
 		};
+	if (permission.unclear)
+		return {
+			kind: 'unreadable',
+			reason: "the command's own lines look like the prompt's options",
+		};
 	if (permission.files)
 		return permission.files.length === 0
 			? {kind: 'unreadable', reason: "the files this edit writes can't be read"}
@@ -92,6 +97,7 @@ export function screenAction(permission: PermissionPrompt): ApprovalAction {
 			files: [permission.filePath],
 			reading: permission.tool === 'Read file',
 		};
+	// A tall file prompt's header is off the screen, its question on it.
 	if (
 		FILE_HEADER.test(permission.tool) ||
 		(!permission.tool && FILE_QUESTION.test(permission.question))
@@ -118,12 +124,74 @@ export function screenAction(permission: PermissionPrompt): ApprovalAction {
 	return {kind: 'call', input: permission.command};
 }
 
+// More breaks than this that may be wraps make too many readings to check.
+const MAX_UNCERTAIN_BREAKS = 6;
+/** At most what the margins around a command take from the pane's width. */
+const MARGINS = 8;
+
+/**
+ * Every command the lines on screen may be, as far as a shell would run it. An
+ * agent wraps a line where the next word, or the next piece of one, didn't
+ * fit, with nothing to show it. So a break is one the command has unless the
+ * word after it could have run past the room for a line, which is no less than
+ * its longest line takes; then it may also stand for a space, or for nothing.
+ * Null when there are too many to check.
+ */
+export function screenReadings(permission: PermissionPrompt): string[] | null {
+	const lines = permission.command.split('\n');
+	const drawn = permission.drawn ?? lines;
+	const ends = drawn.map(line => Bun.stringWidth(line));
+	const indents = drawn.map(line => /^\s*/.exec(line)![0].length);
+	const margin = Math.min(...indents.slice(1));
+	const least = (permission.width ?? 0) - MARGINS;
+	const room = Math.max(...ends, least);
+	// Claude breaks a word only when it is too long for a line of its own.
+	const breaksWords = permission.source === 'agy' || least <= 0 ? 0 : least;
+	let readings = [lines[0]!];
+	let uncertain = 0;
+	for (const [index, line] of lines.slice(1).entries()) {
+		const [lead = '', word = ''] = /^(\s*)(\S*)/.exec(line)!.slice(1);
+		const next = Bun.stringWidth(lead + word);
+		// A wide character that doesn't fit leaves a column empty.
+		const mayWrap = line !== '' && ends[index]! + 1 + next >= room;
+		if (mayWrap && ++uncertain > MAX_UNCERTAIN_BREAKS) return null;
+		const tail = /\S*$/.exec(lines[index]!)![0];
+		const gaps = mayWrap ? ['\n', ' '] : ['\n'];
+		// The rest of a broken word starts where the lines do.
+		const mayBreak =
+			indents[index + 1] === margin &&
+			Bun.stringWidth(tail + word) >= breaksWords;
+		if (mayWrap && mayBreak) gaps.push('');
+		readings = readings.flatMap(reading =>
+			gaps.map(gap => reading + gap + (gap === '' ? line.trimStart() : line)),
+		);
+	}
+
+	const run = readings.flatMap(reading => runnable(reading) ?? []);
+	return run.length > 0 ? run : readings;
+}
+
+/** What a shell runs of a command: bash runs the lines before a syntax error. */
+function runnable(command: string): string | null {
+	const lines = command.split('\n');
+	for (let end = lines.length; end > 0; end--) {
+		const part = lines.slice(0, end).join('\n');
+		if (couldRun(part)) return part;
+	}
+
+	return null;
+}
+
 function screenQuestions(question: QuestionDialog): AskedQuestion[] {
 	if (onReviewStep(question.options)) return [];
 	return [
 		{
-			// Which tab is open isn't drawn in a way the screen can read.
-			header: question.tabs.length === 1 ? question.tabs[0]! : '',
+			header:
+				question.tabs.length === 1
+					? question.tabs[0]!
+					: typeof question.step === 'number'
+						? question.tabs[question.step]!
+						: '',
 			question: question.question,
 			options: question.options
 				.filter(option => option.number !== question.textOption?.number)
@@ -261,6 +329,11 @@ function showsApproval(
 	}
 }
 
+/** Claude cuts a title too long for the pane short with `…`. */
+const showsHeader = (tab: string, header: string) =>
+	tab === header ||
+	(tab.endsWith('…') && header.startsWith(tab.slice(0, -1).trimEnd()));
+
 function showsQuestions(
 	question: QuestionDialog,
 	questions: readonly AskedQuestion[],
@@ -268,7 +341,11 @@ function showsQuestions(
 	if (question.tabs.length > 0) {
 		const headers = questions.map(asked => flat(asked.header));
 		const tabs = question.tabs.map(tab => flat(tab));
-		if (JSON.stringify(headers) !== JSON.stringify(tabs)) return false;
+		if (
+			tabs.length !== headers.length ||
+			!tabs.every((tab, index) => showsHeader(tab, headers[index]!))
+		)
+			return false;
 		if (onReviewStep(question.options)) return true;
 	}
 

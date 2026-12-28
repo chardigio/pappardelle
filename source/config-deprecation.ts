@@ -1,4 +1,5 @@
 import type {AgentProfileConfig} from './config.ts';
+import {formatKeyPath, type ConfigError} from './config-errors.ts';
 import {builtinPromptFlag, LAUNCH_FIELDS} from './config-launch-flags.ts';
 import {dismissRecentErrors, logger} from './logger.ts';
 
@@ -57,23 +58,25 @@ function configContainers(layer: Record<string, unknown>): Array<{
 }
 
 /**
- * Same-file both-spellings conflicts, top-level and per-profile, labeled with
- * the layer's file name. Runs on a single raw layer before merging.
+ * Same-file both-spellings conflicts, top-level and per-profile. Runs on a
+ * single raw layer before merging.
  */
 export function initializationCommandConflictErrors(
 	layer: Record<string, unknown>,
 	file: string,
-): string[] {
-	const errors: string[] = [];
-	for (const {container, label} of configContainers(layer)) {
+): ConfigError[] {
+	return configContainers(layer).flatMap(({container, profileName}) => {
 		const {newKey, oldKey} = initCommandSpellings(container);
-		if (newKey && oldKey) {
-			errors.push(
-				`${file}: ${label}initialization_command and ${label}claude.initialization_command cannot both be specified (use initialization_command)`,
-			);
-		}
-	}
-	return errors;
+		if (!newKey || !oldKey) return [];
+		const prefix = profileName === undefined ? [] : ['profiles', profileName];
+		return [
+			{
+				file,
+				path: [...prefix, 'initialization_command'],
+				message: `cannot be specified together with ${formatKeyPath([...prefix, 'claude', 'initialization_command'])} (use initialization_command)`,
+			},
+		];
+	});
 }
 
 /**

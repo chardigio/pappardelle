@@ -196,7 +196,11 @@ realTest(
 	'a client with calls in flight when the Rex server restarts reaches the new server',
 	async () => {
 		const rex = await startIsolatedRex({restore: true});
-		const client = rexCliClient({server: rex.server, env: rex.env});
+		const client = rexCliClient({
+			stateDb: '/unused/state.db',
+			server: rex.server,
+			env: rex.env,
+		});
 		const warm = await client.call('server.version');
 		expect(warm.ok).toBe(true);
 		await rex.restart();
@@ -229,6 +233,7 @@ realTest(
 			}),
 			client: rex.client,
 			tuiMarker: {read: () => null},
+			stateDb: '/state.db',
 			print() {},
 		});
 		const launch = {

@@ -26,7 +26,7 @@ async function fixture(repo?: string) {
 	const state = await testState({
 		...(repo === undefined ? {} : {repo}),
 		home,
-		env: {PAPPARDELLE_TMUX_SOCKET: SOCKET},
+		innerSocket: SOCKET,
 		mainRoot: () => mainRoot,
 	});
 	const identity = (key: string): SpaceIdentity =>
@@ -214,7 +214,7 @@ test('open spaces of another repo do not make an unrelated checkout their main',
 	const state = await testState({
 		repo: 'target-repo',
 		home,
-		env: {PAPPARDELLE_TMUX_SOCKET: SOCKET},
+		innerSocket: SOCKET,
 		mainRoot: () => otherRepo,
 	});
 	await state.daos.registry.add('STA-1');
@@ -236,7 +236,7 @@ test('open spaces read outside a git checkout still seed main on a later read in
 	const state = await testState({
 		repo: 'repo',
 		home,
-		env: {PAPPARDELLE_TMUX_SOCKET: SOCKET},
+		innerSocket: SOCKET,
 		mainRoot() {
 			if (!inCheckout) throw new Error('Not in a git repository');
 			return mainRoot;
@@ -393,9 +393,15 @@ test("a respelled name another repo's space already holds is left as it is, and 
 	});
 });
 
-test('main follows its checkout when a TUI starts there, not when a space is opened', async () => {
+test('main follows its checkout when a TUI starts there, not when a space is opened, and partners follow main', async () => {
 	const f = await fixture();
 	const first = await f.open('main');
+	const space = await f.open('STA-1');
+	await f.state.daos.spaceIdentities.record({
+		...first,
+		key: 'bot',
+		tmux: {...first.tmux, agentSession: 'agent-bot'},
+	});
 	const moved = {
 		...first,
 		worktreePath: '/moved/repo',
@@ -406,10 +412,20 @@ test('main follows its checkout when a TUI starts there, not when a space is ope
 		kind: 'identity',
 		identity: first,
 	});
-	await f.state.daos.spaceIdentities.moveMain(moved);
+	await f.state.daos.spaceIdentities.moveCheckout(moved);
 	expect(f.state.daos.spaceIdentities.get('main')).toStrictEqual({
 		kind: 'identity',
 		identity: moved,
+	});
+	expect(f.state.daos.spaceIdentities.get('bot')).toMatchObject({
+		identity: {
+			worktreePath: '/moved/repo',
+			tmux: {socket: 'another-socket', agentSession: 'agent-bot'},
+		},
+	});
+	expect(f.state.daos.spaceIdentities.get('STA-1')).toStrictEqual({
+		kind: 'identity',
+		identity: space,
 	});
 });
 

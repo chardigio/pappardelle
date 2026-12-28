@@ -5,6 +5,7 @@ import {rexCliClient, type RexClient} from '../../source/rex/client.ts';
 import {teardown} from './teardown.ts';
 import {tempDir} from './temp-dir.ts';
 import {until} from './wait.ts';
+import {readStateSettings} from '../../source/state-env.ts';
 
 export type IsolatedRex = {
 	server: string;
@@ -54,7 +55,11 @@ export async function startIsolatedRex(
 		...process.env,
 		REX_SERVER: server,
 	};
-	const client = rexCliClient({server, env});
+	const client = rexCliClient({
+		server,
+		env,
+		stateDb: readStateSettings(process.env).dbPath,
+	});
 
 	const run = async (): Promise<ChildProcess> => {
 		const proc = spawn(

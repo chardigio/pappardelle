@@ -76,7 +76,7 @@ One tmux call costs about 2.2 ms of wall time here, 0.5 ms of it blocking the TU
 
 ### Control-mode clients
 
-A `tmux` process per command costs about 2.1 ms here; the same command over a long-lived `tmux -C` client costs 0.06 ms. The TUI now keeps one such client per server and sends its asynchronous commands through it. Commands that would hold the client's queue (`wait-for` without a signal flag, anything that attaches or prompts), arguments containing a newline, and every one-shot subcommand still run as processes, and a client that closes or stops answering is not used again.
+A `tmux` process per command costs about 2.1 ms here; the same command over a long-lived `tmux -C` client costs 0.06 ms. The TUI now keeps one such client per server, on tmux 3.7 and later, and sends its asynchronous commands through it. Older servers can crash while one connects, so there every command runs as a process. Commands that would hold the client's queue (`wait-for` without a signal flag, anything that attaches or prompts), arguments containing a newline, and every one-shot subcommand still run as processes, and a client that closes or stops answering is not used again.
 
 On the rail's own server the client joins the rail's session with `ignore-size,no-output`, so `tmux list-clients` shows one more client there. On the inner server it creates a session named `pappardelle-control-<pid>` running `tail -f /dev/null`, marked `destroy-unattached`; it is gone as soon as the TUI exits. tmux answers each command of a list separately and drops the rest of a list at its first failure, so every list sent ends with a `display-message` whose reply marks the end.
 

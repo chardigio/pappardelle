@@ -52,7 +52,7 @@ test("another process's write reaches a listener well inside the poll interval",
 		'--input-type=module',
 		'-e',
 		`import {openStateDb, prepareConnection} from ${moduleUrl('state-db.ts')};
-		await prepareConnection(${JSON.stringify(dbPath)}, async () => {});
+		await prepareConnection({dbPath: ${JSON.stringify(dbPath)}}, async () => {});
 		const state = openStateDb(${JSON.stringify(dbPath)});
 		await state.write(() => state.db.run("INSERT INTO marks VALUES ('child')"));`,
 	]);

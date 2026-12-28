@@ -103,6 +103,12 @@ export function buildNewSessionArgs(
 	opts: {
 		profileName?: string | null;
 		agentProfileName?: string | null;
+		/** The local branch a child space's branch starts from. */
+		base?: string;
+		/** Mark the space a station chef. */
+		stationChef?: boolean;
+		/** The partner agent the issue idow files opens as a child space of. */
+		partnerParent?: string;
 		inputIsIssueKey: boolean;
 	},
 ): string[] {
@@ -111,6 +117,10 @@ export function buildNewSessionArgs(
 	if (opts.agentProfileName) {
 		args.push('--agent-profile', opts.agentProfileName);
 	}
+
+	if (opts.base) args.push('--base', opts.base);
+	if (opts.stationChef) args.push('--station-chef');
+	if (opts.partnerParent) args.push('--partner-parent', opts.partnerParent);
 	if (opts.inputIsIssueKey) args.push('--issue-key');
 	args.push(idowArg);
 	return args;

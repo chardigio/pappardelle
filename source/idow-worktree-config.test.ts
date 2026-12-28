@@ -1,22 +1,24 @@
 import {Database} from 'bun:sqlite';
+import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {type ExecException, execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {until} from '../test/helpers/wait.ts';
 import {stringify} from 'yaml';
-import {repoNameFromGitCommonDir} from './config.ts';
+import {readCheckout, requireCheckout} from './space-target.ts';
 import {newSpaceIdentity, protectedSessionNames} from './space-identity.ts';
 import {createStateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
 import {
 	cleanupOrphanedInnerSessions,
-	initTmuxState,
 	type OuterTmuxRunner,
+	tmuxSpaces,
 } from './tmux.ts';
 import {setup, writeScript} from '../test/helpers/idow-fixture.ts';
 import {IDOW_REPO, idowState} from '../test/helpers/idow-state.ts';
@@ -45,6 +47,23 @@ test('idow creates and reopens real worktrees in the main repository namespace',
 		reopened,
 	).toBe(true);
 	expect(reopened.includes('Created worktree:')).toBe(false);
+});
+
+test('idow opens a space with only a home config, and refuses with none', async () => {
+	const fixture = setup();
+	const homeDir = path.join(fixture.home, '.pappardelle');
+	const homeLayer = path.join(homeDir, '.pappardelle.yml');
+	fs.mkdirSync(homeDir);
+	fs.renameSync(path.join(fixture.main, '.pappardelle.yml'), homeLayer);
+	fs.rmSync(path.join(fixture.main, '.pappardelle.local.yml'));
+	const output = await fixture.run();
+	expect(output.includes('Workspace test-abc is ready!'), output).toBe(true);
+	expect(output.includes('Profile:   Main config'), output).toBe(true);
+
+	fs.rmSync(homeLayer);
+	const refused = await rejectionOf(fixture.run());
+	expect(refused.message).toContain('No .pappardelle.yml found for this repo');
+	expect(refused.message).toContain(homeLayer);
 });
 
 test("a new worktree links the main checkout's CLAUDE.local.md", async () => {
@@ -181,13 +200,15 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 		'other',
 		other,
 	]);
-	const repo = repoNameFromGitCommonDir(
-		execFileSync(
-			'git',
-			['rev-parse', '--path-format=absolute', '--git-common-dir'],
-			{cwd: other, encoding: 'utf8'},
-		).trim(),
+	const checkout = requireCheckout(
+		readCheckout({}, flags =>
+			execFileSync('git', ['rev-parse', ...flags], {
+				cwd: other,
+				encoding: 'utf8',
+			}).trim(),
+		),
 	);
+	const repo = checkout.repoName;
 	const stateDir = path.join(fixture.home, '.pappardelle');
 	const place = {stateDir, home: fixture.home, mainRoot: () => fixture.main};
 	await prepareStateDb(place);
@@ -196,7 +217,12 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 		daos.disconnectStatusDaemon();
 		await closeStateDb(stateDbPath(stateDir));
 	});
-	initTmuxState(daos);
+	const spaces = tmuxSpaces({
+		daos,
+		config: fixedConfig(),
+		checkout,
+		innerSocket: 'pappardelle_inner',
+	});
 	const owned = protectedSessionNames(daos.registry, daos.spaceIdentities);
 	if (owned.kind !== 'names') {
 		expect.unreachable(`the reap would be skipped: ${JSON.stringify(owned)}`);
@@ -217,7 +243,9 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 			stdout: args[0] === 'list-sessions' ? live.join('\n') : '',
 		};
 	};
-	expect(cleanupOrphanedInnerSessions(owned, repo, runner, [repo])).toBe(1);
+	expect(
+		cleanupOrphanedInnerSessions(spaces, owned, repo, runner, [repo]),
+	).toBe(1);
 	expect(killed).toStrictEqual(['=agent-main checkout-gone-1:']);
 });
 
@@ -285,6 +313,8 @@ touch "$IDOW_TEST_WORKSPACE/background-finished"`,
 	const exit = new Promise<void>(resolve => {
 		exited = resolve;
 	});
+	// A failed check leaves the released hook writing in the workspace.
+	teardown(async () => stopProcessesNaming(hook));
 	// A killed runner never reaches the finally that writes the release file,
 	// so the hook watches the runner instead of polling forever.
 	const result = fixture.run({
@@ -311,17 +341,12 @@ touch "$IDOW_TEST_WORKSPACE/background-finished"`,
 	} finally {
 		fs.writeFileSync(path.join(fixture.workspace, 'release'), '');
 		await result;
-		for (
-			let i = 0;
-			i < 100 &&
-			!fs.existsSync(path.join(fixture.workspace, 'background-finished'));
-			i++
-		)
-			await delay(10);
 	}
-	expect(
-		fs.existsSync(path.join(fixture.workspace, 'background-finished')),
-	).toBe(true);
+
+	await until(
+		() => fs.existsSync(path.join(fixture.workspace, 'background-finished')),
+		{what: 'the background hook to finish'},
+	);
 	const logDir = path.join(fixture.home, 'Library/Logs/stardust-workspace');
 	const files = fs
 		.readdirSync(logDir)

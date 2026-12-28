@@ -1,0 +1,45 @@
+[100m  [97m'Alpha', question 'Pick [39m
+  [97malpha?', options Yes/No. Q2[39m
+  [97mheader 'Beta', question [39m
+  [97m'Pick beta?', options [39m
+  [97mYes/No.[39m
+
+[37m[49m● [39mDeclined to answer Claude's
+  questions:
+  [2m[37m⎿  [0m[37m· Pick alpha? (Yes / No)[39m
+     [37m· Pick beta? (Yes / No)[39m
+
+[37m[100m❯ [97mTest harness only: call [39m
+  [97mAskUserQuestion exactly [39m
+  [97monce with 3 questions, no [39m
+  [97mother tools, using these [39m
+  [97mexact headers even if long.[39m
+  [97mQ1 header 'Configuration [39m
+  [97mreload behaviour for [39m
+  [97mpartners', question 'Reload[39m
+  [97mpartners on config [39m
+  [97mchange?', options Yes/No. [39m
+  [97mQ2 header 'Ok', question [39m
+  [97m'Is this ok?', options [39m
+  [97mYes/No. Q3 header 'Viewer',[39m
+  [97mquestion 'Attach the [39m
+  [97mviewer?', options Yes/No.[39m
+
+[2m[37m[49m● [0mWorking [2m[37m· 5s[0m…
+
+──────────────────────────────
+  [1mAsk[0m
+[1m  [7m Configuration reload be… [0m
+   Ok   Viewer   Submit
+
+  [2m│ [0mReload partners on
+  [2m│ [0mconfig change?
+  [94m❯ [2m[37m1. [0m[94mYes[39m
+       [2m[37mReload them[0m
+[2m[37m    2. [0mNo
+       [2m[37mDo not reload[0m
+[2m[37m    3. [0m[37mType something else[39m
+
+[37m  [2mesc to cancel[0m
+
+

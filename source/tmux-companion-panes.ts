@@ -21,13 +21,13 @@ import {
 	splitOptionArgs,
 	type CompanionSplit,
 } from './companion-splits.ts';
-import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
+import type {SpaceIdentity} from './space-identity.ts';
 import {
 	createCompanionSplit,
 	exactSessionTarget,
 	respawnCompanionPane,
-	resumePanes,
 	type SendTmuxRunner,
+	type TmuxSpaces,
 } from './tmux.ts';
 import {answeredStdout, tmuxFailure, type TmuxResult} from './tmux-result.ts';
 import {tmuxKeyName} from './tmux-send.ts';
@@ -129,12 +129,13 @@ type Loaded = {
 };
 
 export function tmuxCompanionPanes(deps: {
-	identities: Pick<SpaceIdentityDao, 'get'>;
+	spaces: TmuxSpaces;
 	/** The inner server, without blocking: the TUI lists a space's panes on each show. */
 	run: SendTmuxRunner;
 	now?: () => number;
 }): CompanionPanes {
-	const {identities, run} = deps;
+	const {spaces, run} = deps;
+	const {resumePanes} = spaces;
 	const now = deps.now ?? Date.now;
 	const tmux = async (args: string[]): Promise<Ran> => ran(await run(args));
 
@@ -142,7 +143,7 @@ export function tmuxCompanionPanes(deps: {
 	const load = async (
 		space: SpaceRef,
 	): Promise<Loaded | {kind: 'no-companion'} | Failed | Unavailable> => {
-		const lookup = identities.get(space.key);
+		const lookup = spaces.daos.spaceIdentities.get(space.key);
 		if (lookup.kind === 'unreadable') {
 			return {
 				kind: 'unavailable',
@@ -254,6 +255,7 @@ export function tmuxCompanionPanes(deps: {
 			if (paneId) {
 				const respawned = ran(
 					await respawnCompanionPane(
+						spaces,
 						loaded.identity,
 						split ? {kind: 'split', name: split.name} : {kind: 'main'},
 						paneId,
@@ -272,7 +274,7 @@ export function tmuxCompanionPanes(deps: {
 						splitOptionArgs(split.session, 'size', spec.size),
 					);
 					if (sized.kind !== 'ok') return sized;
-					resumePanes()?.keepArrangement(space.key, {
+					resumePanes.keepArrangement(space.key, {
 						...split,
 						size: spec.size,
 					});
@@ -283,6 +285,7 @@ export function tmuxCompanionPanes(deps: {
 			}
 
 			const created = await createCompanionSplit(
+				spaces,
 				loaded.identity,
 				{
 					name,
@@ -366,7 +369,7 @@ export function tmuxCompanionPanes(deps: {
 				await tmux(splitOptionArgs(split.session, 'size', size)),
 			);
 			if (sized.kind === 'done')
-				resumePanes()?.keepArrangement(space.key, {...split, size});
+				resumePanes.keepArrangement(space.key, {...split, size});
 			return sized;
 		},
 
@@ -381,7 +384,7 @@ export function tmuxCompanionPanes(deps: {
 			);
 			// A split closed on purpose stays closed after a restart.
 			if (closed.kind === 'done')
-				resumePanes()?.forget(space.key, {kind: 'split', name});
+				resumePanes.forget(space.key, {kind: 'split', name});
 			return closed;
 		},
 
@@ -399,7 +402,7 @@ export function tmuxCompanionPanes(deps: {
 		async storedSplits(space) {
 			return {
 				kind: 'splits',
-				splits: resumePanes()?.storedSplits(space.key) ?? [],
+				splits: resumePanes.storedSplits(space.key),
 			};
 		},
 	};

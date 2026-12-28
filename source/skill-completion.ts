@@ -10,7 +10,7 @@ import {
 	type FileHandle,
 } from 'node:fs/promises';
 import path from 'node:path';
-import {getRepoRoot} from './config.ts';
+import {isRecord} from './is-record.ts';
 import {readJsonFile} from './json-file.ts';
 import {typedText, type KeyPress} from './key-press.ts';
 import {runProcess, succeeded} from './subprocess.ts';
@@ -463,10 +463,6 @@ async function scanScope(
 	return readCandidates([...skills, ...commands], source, limit);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
  * Plugin keys (`name@marketplace`) switched on for this repo. Claude layers
  * `enabledPlugins` from the user settings, then the repo's shared settings,
@@ -746,12 +742,8 @@ export function createSkillSnapshot(
 
 export const skillSnapshot = createSkillSnapshot();
 
-export function skillRoots(): SkillRoots | null {
-	try {
-		return {repoRoot: getRepoRoot(), homeDir: os.homedir()};
-	} catch {
-		return null;
-	}
+export function skillRoots(repoRoot: string): SkillRoots {
+	return {repoRoot, homeDir: os.homedir()};
 }
 
 /**

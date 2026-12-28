@@ -7,6 +7,7 @@ import {buildUpdateConfirmContent} from '../update-action.ts';
 import {buildConfigFixConfirmContent} from '../config-migration.ts';
 import type {PopupActions, PopupSpec} from '../popup/spec.ts';
 import {terminalColor} from '../tui-style.ts';
+import {plainTracker} from '../../test/helpers/trackers.ts';
 import PopupRoot from './PopupRoot.tsx';
 
 const actions: PopupActions = {
@@ -31,7 +32,12 @@ test('confirmations that remove spaces keep the red double frame', async () => {
 		{kind: 'confirm', props: buildKillDoneConfirmContent(3)},
 		{
 			kind: 'close-space',
-			props: {spaceName: 'PAP-1', currentIssue: null, tracker: null},
+			props: {
+				spaceName: 'PAP-1',
+				currentIssue: null,
+				childSpaces: [],
+				tracker: plainTracker,
+			},
 		},
 	] as PopupSpec[]) {
 		const span = await corner(spec);

@@ -111,6 +111,8 @@ async function message(options: {
 			session: await recorded(options.session),
 			processes: () => LIVE,
 			cwd: options.cwd ?? '/work/STA-1',
+			sharesOpencodeDirectory: () => false,
+			turn: null,
 			baseEnv: options.baseEnv ?? {PATH: '/usr/bin', HOME: '/home/me'},
 		}),
 		'main',
@@ -165,6 +167,23 @@ test('a Codex space whose running agent recorded its session gets the message th
 		CODEX_HOME: '/homes/cmd',
 		OPENAI_BASE_URL: 'http://proxy',
 	});
+});
+
+test('codex queue runs with the home the shell gave the agent for a ~ in its command', async () => {
+	for (const [env, home] of [
+		[{}, '/home/me'],
+		[{HOME: '/homes/work'}, '/homes/work'],
+	] as const) {
+		const {run, calls} = runner(ok());
+		await message({
+			command: 'CODEX_HOME=~/.codex-work ~/bin/codex',
+			env,
+			session: OWNED,
+			run,
+		});
+		expect(calls[0]!.executable).toBe(`${home}/bin/codex`);
+		expect(calls[0]!.env['CODEX_HOME']).toBe(`${home}/.codex-work`);
+	}
 });
 
 test("CODEX_HOME set only in the profile's env reaches codex queue", async () => {

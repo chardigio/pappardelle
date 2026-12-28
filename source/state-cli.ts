@@ -1,11 +1,10 @@
-// `--internal-state <verb>`: state changes that bash asks the binary to make,
-// so that scripts never write state files or SQL themselves.
+// `--internal-state <verb>`: what bash asks the binary to do, so that scripts
+// never write state files or SQL, or run a tracker CLI that can hang them.
 
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
 import './resume-token/register.ts';
 import {homedir} from 'node:os';
 import {parseArgs} from 'node:util';
-import {statusSocket} from './program-status-monitor.ts';
 import {
 	mainIdentity,
 	newSpaceIdentity,
@@ -14,27 +13,63 @@ import {
 import {
 	checkAgentProfile,
 	getDefaultHomeConfigDir,
-	loadConfigFromPaths,
-	readConfig,
-	resolveBackend,
 	resumeAgentProfile,
+	configPathsOf,
 	unknownAgentProfileMessage,
 	type ConfigPaths,
 } from './config.ts';
+import {readCheckout, type CheckoutLookup} from './space-target.ts';
+import {
+	configExists,
+	currentConfig,
+	fileConfigSource,
+	missingConfigMessage,
+	openConfig,
+	requireConfig,
+	resolveBackend,
+	type ConfigRepository,
+	type ConfigSnapshot,
+	readConfigOnce,
+} from './config-repository.ts';
 import {chosenBackendName} from './backend.ts';
 import {cliExitCode} from './cli-exit.ts';
 import {formatConfigErrors} from './config-errors.ts';
+import {isOwnSetting, readRepoEnvrc, reportUnread} from './envrc.ts';
+import {shellQuote} from './shell-quote.ts';
 import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {isParseArgsError} from './parse-args-error.ts';
-import {stateDbPath} from './state-db.ts';
+import {IDOW_ISSUE_READ_TIMEOUT_MS, issueRead} from './providers/issue-read.ts';
+import {readStateSettings} from './state-env.ts';
+import {commandFailedMessage, runTiedProcess, succeeded} from './subprocess.ts';
 
 type Verb = (args: string[]) => number | Promise<number>;
 
+const settings = readStateSettings(process.env);
+
 async function preparedDaos(repo: string): Promise<StateDaos> {
-	await prepareStateDb();
-	return createStateDaos({repo});
+	await prepareStateDb({settings});
+	return createStateDaos({settings, repo});
+}
+
+/** The config of the checkout idow runs for, read once. */
+async function idowConfig(paths: ConfigPaths): Promise<ConfigSnapshot> {
+	return readConfigOnce(fileConfigSource({paths}));
+}
+
+let checkoutHere: CheckoutLookup | undefined;
+function lookupHere(): CheckoutLookup {
+	checkoutHere ??= readCheckout(process.env);
+	return checkoutHere;
+}
+
+let openedConfig: Promise<ConfigRepository> | undefined;
+async function repoConfig(): Promise<ConfigRepository> {
+	openedConfig ??= openConfig(
+		fileConfigSource({paths: configPathsOf(lookupHere())}),
+	);
+	return openedConfig;
 }
 
 function usage(message: string): number {
@@ -43,13 +78,14 @@ function usage(message: string): number {
 }
 
 /** The config layers idow reads: `--project-root` is the checkout it runs for, `--main-root` the main checkout it falls back to. */
-function idowConfigPaths<Extra extends string>(
+function idowConfigPaths<Extra extends string, Flag extends string = never>(
 	args: string[],
 	extra: readonly Extra[] = [],
+	flags: readonly Flag[] = [],
 ): {
 	paths: ConfigPaths | undefined;
 	positionals: string[];
-	values: Partial<Record<Extra, string>>;
+	values: Partial<Record<Extra, string> & Record<Flag, boolean>>;
 } {
 	const {values, positionals} = parseArgs({
 		args,
@@ -58,6 +94,7 @@ function idowConfigPaths<Extra extends string>(
 			'project-root': {type: 'string'},
 			'main-root': {type: 'string'},
 			...Object.fromEntries(extra.map(name => [name, {type: 'string'}])),
+			...Object.fromEntries(flags.map(name => [name, {type: 'boolean'}])),
 		},
 	});
 	const projectDir = values['project-root'];
@@ -72,7 +109,7 @@ function idowConfigPaths<Extra extends string>(
 					}
 				: undefined,
 		positionals,
-		values: values as Partial<Record<Extra, string>>,
+		values: values as Partial<Record<Extra, string> & Record<Flag, boolean>>,
 	};
 }
 
@@ -86,7 +123,9 @@ const verbs: Record<string, Verb> = {
 	 * `--created-issue` says this run created the space's issue,
 	 * `--profile <name>` is the profile the space was created or reopened with,
 	 * `--title=<title>` is the issue's title as idow read it from the tracker,
-	 * and `--fresh` says the space's key has no earlier conversation to resume.
+	 * `--fresh` says the space's key has no earlier conversation to resume,
+	 * `--station-chef` marks the space a station chef, and `--partner-parent <name>`
+	 * records it as that partner agent's child space.
 	 */
 	async 'prepare-space'(args) {
 		const {values, positionals} = parseArgs({
@@ -103,6 +142,8 @@ const verbs: Record<string, Verb> = {
 				profile: {type: 'string'},
 				title: {type: 'string'},
 				fresh: {type: 'boolean'},
+				'station-chef': {type: 'boolean'},
+				'partner-parent': {type: 'string'},
 			},
 		});
 		const [key] = positionals;
@@ -121,15 +162,23 @@ const verbs: Record<string, Verb> = {
 				repo,
 				key,
 				worktreePath: worktree,
-				socket: statusSocket(process.env),
+				socket: settings.innerSocket,
 			}),
 		);
 		// Only a TUI start moves main: this idow may run under another socket
 		// or from another clone of the repo.
 		await daos.spaceIdentities.record(
-			mainIdentity({repo, mainRoot, env: process.env}),
+			mainIdentity({repo, mainRoot, socket: settings.innerSocket}),
 		);
 
+		// Before the registry lists the key, so the rail never shows it as a
+		// space of its own.
+		if (values['partner-parent'])
+			await daos.spaceParents.record({
+				key,
+				parent: values['partner-parent'],
+				kind: 'partner',
+			});
 		if (values.register) await daos.registry.reserveStart(key, owner);
 		if (values.open) await daos.registry.add(key);
 
@@ -141,6 +190,7 @@ const verbs: Record<string, Verb> = {
 		const patch = {
 			...(values.profile === undefined ? {} : {profile: values.profile}),
 			...(values.title === undefined ? {} : {issueTitle: values.title}),
+			...(values['station-chef'] ? {stationChef: true} : {}),
 		};
 		if (Object.keys(patch).length > 0) await daos.spaceState.write(key, patch);
 
@@ -220,14 +270,24 @@ const verbs: Record<string, Verb> = {
 		);
 		const {defaultSpaceCommandDeps, runSpaceCommand} =
 			await import('./space-command.ts');
-		await prepareStateDb();
+		const {readBackendEnv} = await import('./backends.ts');
+		await prepareStateDb({settings});
 		return runSpaceCommand(
 			args.filter((_, index) => !repoArgs.has(index)),
 			defaultSpaceCommandDeps({
+				settings: {
+					state: settings,
+					backend: await readBackendEnv(process.env),
+				},
 				repo,
+				checkout: lookupHere(),
+				env: process.env,
 				resolveKey: async key => key,
 				backendName: async () =>
-					chosenBackendName(await resolveBackend(process.env)),
+					chosenBackendName(
+						resolveBackend(process.env, await currentConfig(repoConfig)),
+					),
+				config: repoConfig,
 			}),
 		);
 	},
@@ -244,7 +304,7 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'check-agent-profile needs --project-root <dir>, --main-root <dir> and one agent profile name',
 			);
-		const config = await loadConfigFromPaths(paths);
+		const config = requireConfig(await idowConfig(paths));
 		const check = checkAgentProfile(config, name);
 		if (check.kind === 'known') return 0;
 		console.error(unknownAgentProfileMessage(name, check.names));
@@ -252,29 +312,39 @@ const verbs: Record<string, Verb> = {
 	},
 
 	/**
-	 * The agent profile idow relaunches an existing space's agent on, as JSON:
-	 * the ResumeAgentProfile `kind` and its fields, with `name` the agent
-	 * profile to launch. `--profile` is the
-	 * workspace profile idow selected. Takes the same roots as
-	 * `check-agent-profile`.
+	 * The agent profile idow launches a space's agent on, as JSON: the
+	 * ResumeAgentProfile `kind` and its fields, with `name` the agent profile
+	 * to launch. `--profile` is the workspace profile idow selected.
+	 * `--station-chef` says this open marks the space a station chef, which idow
+	 * records only later, and `--created-issue` that this run created the
+	 * space's issue, so nothing its key last ran is the space's. Takes the same
+	 * roots as `check-agent-profile`.
 	 */
 	async 'resume-agent-profile'(args) {
-		const {paths, positionals, values} = idowConfigPaths(args, [
-			'repo',
-			'profile',
-		]);
+		const {paths, positionals, values} = idowConfigPaths(
+			args,
+			['repo', 'profile'],
+			['station-chef', 'created-issue'],
+		);
 		const [key] = positionals;
 		const {repo, profile} = values;
 		if (!paths || !repo || !profile || !key || positionals.length !== 1)
 			return usage(
 				'resume-agent-profile needs --project-root <dir>, --main-root <dir>, --repo <name>, --profile <name> and one space key',
 			);
-		const config = await loadConfigFromPaths(paths);
-		const lastRun = lastRunAgentProfile(key, await preparedDaos(repo));
+		const config = requireConfig(await idowConfig(paths));
+		const daos = await preparedDaos(repo);
+		const lastRun = lastRunAgentProfile(key, daos);
 		if (lastRun.kind === 'unreadable') throw lastRun.error;
 		const resume = resumeAgentProfile(config, key, {
-			lastRun: lastRun.kind === 'last-run' ? lastRun.name : undefined,
+			lastRun:
+				lastRun.kind === 'last-run' && !values['created-issue']
+					? lastRun.name
+					: undefined,
 			profile,
+			stationChef:
+				values['station-chef'] === true ||
+				daos.spaceState.read(key)?.stationChef === true,
 		});
 		const {profile: launched, ...facts} = resume;
 		console.log(JSON.stringify({...facts, name: launched.name}));
@@ -282,8 +352,41 @@ const verbs: Record<string, Verb> = {
 	},
 
 	/**
-	 * Whether the config idow reads is usable, checked with the validator the
-	 * TUI runs, so idow refuses the same configs. Takes the same roots as
+	 * The Pappardelle settings that the `.envrc` of the checkout idow runs for,
+	 * then the main checkout's, add to its environment, as `export` lines for
+	 * bash to eval. One that can't be read is reported and exported empty, which
+	 * means unset, so no command idow runs reads it either. Takes the same roots
+	 * as `check-agent-profile`.
+	 */
+	async envrc(args) {
+		const {values} = parseArgs({
+			args,
+			options: {
+				'project-root': {type: 'string'},
+				'main-root': {type: 'string'},
+			},
+		});
+		const {'project-root': projectRoot, 'main-root': mainRoot} = values;
+		if (!projectRoot || !mainRoot)
+			return usage('envrc needs --project-root <dir> and --main-root <dir>');
+		const {added, unread} = await readRepoEnvrc(
+			[projectRoot, mainRoot],
+			process.env,
+		);
+		const unreadSettings = unread.filter(({name}) => isOwnSetting(name));
+		reportUnread(unreadSettings);
+		const exports = [
+			...Object.entries(added).filter(([name]) => isOwnSetting(name)),
+			...unreadSettings.map(({name}) => [name, ''] as const),
+		];
+		for (const [name, value] of exports)
+			console.log(`export ${name}=${shellQuote(value)}`);
+		return 0;
+	},
+
+	/**
+	 * Whether the config idow reads exists and is usable, checked as the TUI
+	 * checks it, so idow refuses the same configs. Takes the same roots as
 	 * `check-agent-profile`.
 	 */
 	async 'check-config'(args) {
@@ -292,9 +395,14 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'check-config needs --project-root <dir> and --main-root <dir>',
 			);
-		const load = await readConfig(paths);
-		if (load.kind !== 'invalid') return 0;
-		console.error(`Error: ${formatConfigErrors(load.errors)}`);
+		const snapshot = await idowConfig(paths);
+		if (!configExists(snapshot)) {
+			console.error(missingConfigMessage(paths.projectDir!));
+			return 1;
+		}
+
+		if (snapshot.load.kind !== 'invalid') return 0;
+		console.error(`Error: ${formatConfigErrors(snapshot.load.errors)}`);
 		return 1;
 	},
 
@@ -307,7 +415,42 @@ const verbs: Record<string, Verb> = {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage('backend needs --project-root <dir> and --main-root <dir>');
-		console.log(chosenBackendName(await resolveBackend(process.env, paths)));
+		console.log(
+			chosenBackendName(resolveBackend(process.env, await idowConfig(paths))),
+		);
+		return 0;
+	},
+
+	/**
+	 * An issue as the CLI of the tracker `--provider <name>` prints it, read in
+	 * this directory with this environment.
+	 */
+	async 'tracker-issue'(args) {
+		const {values, positionals} = parseArgs({
+			args,
+			allowPositionals: true,
+			options: {provider: {type: 'string'}},
+		});
+		const [key] = positionals;
+		const {provider} = values;
+		if (
+			(provider !== 'linear' && provider !== 'jira' && provider !== 'beads') ||
+			!key ||
+			positionals.length !== 1
+		)
+			return usage(
+				'tracker-issue needs --provider linear, jira or beads and one issue key',
+			);
+		const read = issueRead[provider](key);
+		const outcome = await runTiedProcess(read.command, read.args, {
+			timeoutMs: IDOW_ISSUE_READ_TIMEOUT_MS,
+		});
+		if (!succeeded(outcome)) {
+			console.error(commandFailedMessage(read.command, read.args, outcome));
+			return 1;
+		}
+
+		console.log(outcome.stdout);
 		return 0;
 	},
 
@@ -338,8 +481,8 @@ const verbs: Record<string, Verb> = {
 		const {positionals} = parseArgs({args, allowPositionals: true});
 		if (positionals.length > 1)
 			return usage('migrate takes at most one database path');
-		const dbPath = positionals[0] ?? stateDbPath();
-		const preparation = await prepareStateDb({dbPath});
+		const dbPath = positionals[0] ?? settings.dbPath;
+		const preparation = await prepareStateDb({settings, dbPath});
 		if (preparation.kind === 'failed') {
 			const {error} = preparation;
 			// SQLite's errors leave out the path, and install.sh no longer knows it.

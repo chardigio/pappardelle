@@ -1,4 +1,5 @@
 import type {AgentProfileRequest} from '../agent-profile-picker.ts';
+import type {TuiServices} from '../tui-services.tsx';
 import {openPopup} from './host.ts';
 
 /**
@@ -7,11 +8,13 @@ import {openPopup} from './host.ts';
  * it.
  */
 export async function pickAgentProfileInPopup(
+	services: TuiServices,
 	request: AgentProfileRequest,
 ): Promise<string | null> {
 	if (request.options.length === 0) return null;
 	let chosen: string | null = null;
 	await openPopup(
+		services,
 		{kind: 'agent-profile', props: request},
 		{
 			onConfirm(payload) {

@@ -1,9 +1,9 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {syncTmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	FAKE_CLI_PATH,
 	FAKE_SHA,
@@ -13,8 +13,9 @@ import {
 	restarted,
 	tuiStateRoot,
 } from '../test/helpers/fake-tui-tmux.ts';
+import {idowIdentities, spacesNamedBy} from '../test/helpers/state.ts';
 import {restartLockPath} from './tui-marker.ts';
-import type {PaneLayout} from './tmux.ts';
+import {tmuxViewer, type PaneLayout} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
 import {
 	installedLaunchCommand,
@@ -25,8 +26,7 @@ import {
 	restartTuis,
 	tuiLaunchCommand,
 } from './tui-sessions.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcessSync} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 
 const COMMAND =
 	"'/node' '--no-env-file' '--config=/dev/null' '/build/dist/cli.js'";
@@ -115,9 +115,9 @@ test('when two repos could own a session, the one named exactly like it does', a
 test("a restart closes the viewers and reruns the command in the TUI's own pane", async () => {
 	const h = await setup(['pappardelle-web', 'pappardelle-app']);
 
-	expect(await restartAndVerifyTui(app, COMMAND, FAKE_CLI_PATH, h.deps)).toBe(
-		true,
-	);
+	expect(
+		await restartAndVerifyTui(app, COMMAND, FAKE_CLI_PATH, h.deps),
+	).toStrictEqual({kind: 'restarted'});
 
 	expect(h.calls.filter(args => args[0] !== 'display-message')).toStrictEqual([
 		['list-panes', '-t', '=pappardelle-app:^', '-F', '#{pane_id}'],
@@ -145,8 +145,10 @@ test("a restart closes the viewers and reruns the command in the TUI's own pane"
 test("a refused restart reports tmux's own error", async () => {
 	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'refused'});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(h.printed.at(-1)).toBe(`Couldn't restart pappardelle-app: ${REFUSAL}`);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: `Couldn't restart pappardelle-app: ${REFUSAL}`,
+	});
 	expect(fs.existsSync(restartLockPath(h.root, 'app'))).toBe(false);
 });
 
@@ -155,12 +157,12 @@ test('a TUI that comes up on another cli.js fails, naming both', async () => {
 		'pappardelle-app': {cliPath: '/old/dist/cli.js'},
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, FAKE_CLI_PATH, h.deps)).toBe(
-		false,
-	);
-	expect(h.printed.at(-1)).toBe(
-		`pappardelle-app is running /old/dist/cli.js, not ${FAKE_CLI_PATH}`,
-	);
+	expect(
+		await restartAndVerifyTui(app, COMMAND, FAKE_CLI_PATH, h.deps),
+	).toStrictEqual({
+		kind: 'failed',
+		reason: `pappardelle-app is running /old/dist/cli.js, not ${FAKE_CLI_PATH}`,
+	});
 });
 
 test('with no expected cli.js, whichever build comes up is reported', async () => {
@@ -168,7 +170,9 @@ test('with no expected cli.js, whichever build comes up is reported', async () =
 		'pappardelle-app': {cliPath: '/old/dist/cli.js'},
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 	expect(h.printed.at(-1)!.includes('is running /old/dist/cli.js')).toBe(true);
 });
 
@@ -176,19 +180,19 @@ test('a TUI that exits during startup fails without waiting out the timeout', as
 	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'exits'});
 	h.deps.timing = {...FAST, readyTimeoutMs: 60_000};
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(
-		h.printed.at(-1)!.startsWith('pappardelle-app exited during startup'),
-	).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining('pappardelle-app exited during startup'),
+	});
 });
 
 test('a TUI that never reports ready times out', async () => {
 	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'silent'});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(
-		h.printed.at(-1)!.startsWith('pappardelle-app did not report ready'),
-	).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining('pappardelle-app did not report ready'),
+	});
 });
 
 test('a marker left by the previous TUI does not count as ready', async () => {
@@ -202,7 +206,10 @@ test('a marker left by the previous TUI does not count as ready', async () => {
 		backendEnv: null,
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining('pappardelle-app did not report ready'),
+	});
 });
 
 test("a marker written from another pane does not count as this TUI's", async () => {
@@ -218,10 +225,10 @@ test("a marker written from another pane does not count as this TUI's", async ()
 		});
 	}, 30);
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(
-		h.printed.at(-1)!.startsWith('pappardelle-app did not report ready'),
-	).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining('pappardelle-app did not report ready'),
+	});
 });
 
 test('a TUI whose panes were rearranged is restarted in the pane its marker names', async () => {
@@ -235,7 +242,9 @@ test('a TUI whose panes were rearranged is restarted in the pane its marker name
 		backendEnv: null,
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 	expect(
 		h.calls.filter(args => args[0] === 'kill-pane').map(args => args[3]),
 	).toStrictEqual(['%5']);
@@ -252,7 +261,9 @@ test('a marker naming a pane that left the window falls back to the first pane',
 		backendEnv: null,
 	});
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 	expect(
 		h.calls.filter(args => args[0] === 'kill-pane').map(args => args[3]),
 	).toStrictEqual(['%0']);
@@ -264,10 +275,12 @@ test('a state dir the lock cannot be created in fails at once with the reason', 
 	fs.writeFileSync(path.join(h.root, 'app'), 'not a directory');
 	h.deps.timing = {...FAST, lockTimeoutMs: 60_000};
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
-	expect(h.printed.at(-1)!).toMatch(
-		/^Couldn't restart pappardelle-app: E(EXIST|NOTDIR)/,
-	);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringMatching(
+			/^Couldn't restart pappardelle-app: E(EXIST|NOTDIR)/,
+		),
+	});
 	expect(restarted(h.calls, ['pappardelle-app'])).toStrictEqual([]);
 });
 
@@ -281,7 +294,9 @@ test('a second restart waits for the first instead of overlapping it', async () 
 		fs.unlinkSync(restartLockPath(h.root, 'app'));
 	}, 60);
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 	expect(restarted(h.calls, ['pappardelle-app'])).toStrictEqual([
 		'pappardelle-app',
 	]);
@@ -291,11 +306,11 @@ test('a restart that stays locked gives up and leaves the TUI alone', async () =
 	const h = await setup(['pappardelle-app']);
 	fs.writeFileSync(restartLockPath(h.root, 'app'), `${process.pid}\n`);
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'failed',
+		reason: expect.stringContaining(`another restart (pid ${process.pid})`),
+	});
 	expect(restarted(h.calls, ['pappardelle-app'])).toStrictEqual([]);
-	expect(
-		h.printed.at(-1)!.includes(`another restart (pid ${process.pid})`),
-	).toBe(true);
 });
 
 test('a lock left by a dead process is taken over', async () => {
@@ -303,7 +318,9 @@ test('a lock left by a dead process is taken over', async () => {
 	// Pids are capped far below this on every supported platform.
 	fs.writeFileSync(restartLockPath(h.root, 'app'), '2147483646\n');
 
-	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
+	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toStrictEqual({
+		kind: 'restarted',
+	});
 });
 
 test('several TUIs restart one at a time, the current session last', async () => {
@@ -438,10 +455,11 @@ async function quit(
 	viewers: PaneLayout = layout,
 ) {
 	await tmuxLayoutSession(viewers, {
+		viewer: tmuxViewer(spacesNamedBy(idowIdentities('app', () => []))),
 		repo: 'app',
 		closeLayout: deps,
 		relaunch: deps,
-		railPid: () => undefined,
+		railPid: undefined,
 		socket: null,
 	}).close();
 }
@@ -678,21 +696,13 @@ test('a standalone restart invokes the executable once and installed releases us
 tmuxTest(
 	'a pane counts as respawned only while another process runs in it',
 	() => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-respawn-'));
-		const tmux = (args: readonly string[]) =>
-			tmuxResult(
-				runProcessSync(
-					'tmux',
-					['-S', path.join(dir, 'outer'), '-f', '/dev/null', ...args],
-					{env: {...process.env, TMUX: ''}, timeoutMs: 5000},
-				),
-			);
+		const dir = tempDir('papp-respawn-');
+		const tmux = syncTmuxRunnerOn(path.join(dir, 'outer'));
 
 		teardown(() => {
 			tmux(['kill-server']);
-			fs.rmSync(dir, {recursive: true, force: true});
 		});
-		tmux(['new-session', '-d', '-s', 'fixture', 'sleep 60']);
+		tmux(['-f', '/dev/null', 'new-session', '-d', '-s', 'fixture', 'sleep 60']);
 		const read = (format: string) => {
 			const args = ['display-message', '-p', '-t', '=fixture:', format];
 			return tmuxStdout(args, tmux(args)).trim();

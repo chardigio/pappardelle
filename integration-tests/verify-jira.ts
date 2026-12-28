@@ -10,7 +10,13 @@
  */
 
 import {JiraProvider} from '../source/providers/jira-provider.ts';
-import {loadConfig, matchProfileByProject} from '../source/config.ts';
+import {configPathsOf, matchProfileByProject} from '../source/config.ts';
+import {
+	fileConfigSource,
+	requireConfig,
+	readConfigOnce,
+} from '../source/config-repository.ts';
+import {readCheckout} from '../source/space-target.ts';
 import {requiredEnv} from './required-env.ts';
 
 const EXPLICIT_ISSUE = process.env['JIRA_ISSUE'];
@@ -156,7 +162,11 @@ async function main(): Promise<number> {
 
 		// Try to load config and match by project
 		try {
-			const config = await loadConfig();
+			const config = requireConfig(
+				await readConfigOnce(
+					fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+				),
+			);
 			const match = matchProfileByProject(config, issue.project.name);
 			if (match) {
 				pass(

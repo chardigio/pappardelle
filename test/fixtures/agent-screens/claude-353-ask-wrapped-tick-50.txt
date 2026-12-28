@@ -1,0 +1,40 @@
+
+[93m⚠ Code Mode (experimental) is on[39m
+
+[37m[100m❯ [97mCall the AskUserQuestion tool once with exactly[39m
+  [97mfour questions, headers 'Init command', 'Drag [39m
+  [97mwidths', 'Held display', 'Attach viewer'. Each [39m
+  [97mquestion asks something short like 'Keep the [39m
+  [97minit command?' with two options Yes and No. Do [39m
+  [97mnothing else.[39m
+
+[2m[37m[49m●[0m Working [2m[37m· 36s[0m…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────
+  [1mAsk [7m Init command ✔ [0m  Drag widths ✔
+   Held display ✔   Attach viewer ✔   Submit
+
+  Keep the init command?
+  [94m❯ [2m[37m1. [0m[92mYes ✔[39m
+       [2m[37mKeep it[0m
+    [2m[37m2. [0mNo
+       [2m[37mRemove it[0m
+[2m[37m    3. [0m[37mType something else[39m
+
+  [2m[37menter to select · esc to cancel[0m

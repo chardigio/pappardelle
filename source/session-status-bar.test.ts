@@ -3,25 +3,26 @@ import {tmpdir} from 'node:os';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import path from 'node:path';
 import {sessionNamesFor} from './space-identity.ts';
-import {expect, beforeAll, afterAll} from 'bun:test';
+import {expect, beforeAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
-import {teardown} from '../test/helpers/teardown.ts';
+import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
 import {killProcessesNaming} from '../test/helpers/processes.ts';
-import {companionStartPolicy, ensureCompanionSession} from './tmux.ts';
-import {testTmuxState} from '../test/helpers/state.ts';
-import {getRepoName} from './config.ts';
+import {ensureCompanionSession} from './tmux.ts';
+import {companionStartPolicy} from '../test/helpers/tmux-attach.ts';
+import {
+	testTmuxState,
+	TEST_REPO,
+	type TestTmuxState,
+} from '../test/helpers/state.ts';
 
-// tmux.ts names a space's sessions from the stores.
-const stateTeardowns: Array<() => unknown> = [];
+const cleanup = fileTeardown();
+let state: TestTmuxState;
 beforeAll(async () => {
-	await testTmuxState({
-		cleanup: fn => stateTeardowns.push(fn),
-		repo: getRepoName(),
+	state = await testTmuxState({
+		cleanup,
+		repo: TEST_REPO,
 		spaces: ['BAR-1'],
 	});
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
 });
 
 // The user's own tmux.conf usually turns the status bar on, which would draw a
@@ -45,11 +46,7 @@ tmuxTest(
 			'-s',
 			'keepalive',
 		]);
-		const previous = process.env['PAPPARDELLE_TMUX_SOCKET'];
-		process.env['PAPPARDELLE_TMUX_SOCKET'] = socket;
 		teardown(() => {
-			if (previous === undefined) delete process.env['PAPPARDELLE_TMUX_SOCKET'];
-			else process.env['PAPPARDELLE_TMUX_SOCKET'] = previous;
 			spawnSync('tmux', ['-S', socket, 'kill-server']);
 			// The companion's resume monitor still starting would write under
 			// the state directory after it is removed.
@@ -57,14 +54,19 @@ tmuxTest(
 			rmSync(root, {recursive: true, force: true});
 		});
 
+		const spaces = {...state.spaces, innerSocket: socket};
 		expect(
 			await ensureCompanionSession(
+				spaces,
 				'BAR-1',
-				companionStartPolicy('BAR-1', {worktreePath: root, command: ''}),
+				companionStartPolicy(spaces, 'BAR-1', {
+					worktreePath: root,
+					command: '',
+				}),
 			),
 		).toEqual({kind: 'started'});
 
-		const session = sessionNamesFor('BAR-1', getRepoName()).companion;
+		const session = sessionNamesFor('BAR-1', TEST_REPO).companion;
 		const status = spawnSync(
 			'tmux',
 			['-S', socket, 'show-options', '-t', `=${session}:`, '-v', 'status'],

@@ -3,7 +3,6 @@ import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {
 	currentDefaultServerSession,
-	currentInnerServerSession,
 	defaultServerTmuxEnv,
 	isOnInnerServer,
 	type OuterTmuxRunner,
@@ -28,7 +27,7 @@ test('outer tmux calls drop TMUX so an inner pane still reaches the default serv
 	expect(env['HOME']).toBe('/home/me');
 });
 
-test('inner identity uses the selected named or absolute socket from its supplied environment', async () => {
+test('inner identity uses the selected named or absolute socket of the environment it is given', async () => {
 	const root = tempDir('tmux-default-server-test-');
 	const socketDir = path.join(root, `tmux-${process.getuid?.() ?? 0}`);
 	fs.mkdirSync(socketDir);
@@ -41,18 +40,9 @@ test('inner identity uses the selected named or absolute socket from its supplie
 			TMUX: `${socket},1,0`,
 			TMUX_PANE: '%7',
 			TMUX_TMPDIR: root,
-			PAPPARDELLE_TMUX_SOCKET: selected,
 		};
-		expect(await isOnInnerServer(env)).toBe(true);
-		expect(
-			await currentInnerServerSession(env, () => ({
-				status: 0,
-				stdout: 'agent-repo-TEST-1\n',
-			})),
-		).toBe('agent-repo-TEST-1');
-		expect(
-			await isOnInnerServer({...env, PAPPARDELLE_TMUX_SOCKET: 'another'}),
-		).toBe(false);
+		expect(await isOnInnerServer(env, selected)).toBe(true);
+		expect(await isOnInnerServer(env, 'another')).toBe(false);
 	}
 });
 

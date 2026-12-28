@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {loadConfigAt} from '../test/helpers/config-at.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {agentRulesFlags} from './companion-rules.ts';
 import {execFileSync, execSync, spawnSync} from 'node:child_process';
@@ -7,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {stringify} from 'yaml';
 import {BUILTIN_AGENTS} from './builtin-agents.ts';
-import {getAgentProfile, loadConfigFromPaths} from './config.ts';
+import {getAgentProfile} from './config.ts';
 import {renderAgentLaunchFlags} from './config-launch-flags.ts';
 
 const SCRIPT_PATH = path.resolve(
@@ -616,7 +617,7 @@ profiles:
 		);
 		try {
 			const agentProfile = getAgentProfile(
-				await loadConfigFromPaths({projectDir: path.dirname(configPath)}),
+				await loadConfigAt({projectDir: path.dirname(configPath)}),
 			);
 			expect(runResolver(configPath, localConfigPath).agent_rules_flags).toBe(
 				agentRulesFlags(agentProfile.rulesArgs).trim(),
@@ -1033,7 +1034,7 @@ for (const [profile, expected] of [
 		async () => {
 			const fixture = setupConfigFiles(LAUNCH_PARITY_CONFIG);
 			teardown(fixture.cleanup);
-			const config = await loadConfigFromPaths({
+			const config = await loadConfigAt({
 				projectDir: path.dirname(fixture.configPath),
 			});
 			const tsFlags = renderAgentLaunchFlags(
@@ -1177,7 +1178,7 @@ for (const [name, expected] of Object.entries(AGENT_DEFAULTS_CASES)) {
 			);
 			teardown(fixture.cleanup);
 			const agentProfile = getAgentProfile(
-				await loadConfigFromPaths({
+				await loadConfigAt({
 					projectDir: path.dirname(fixture.configPath),
 				}),
 			);
@@ -1232,7 +1233,7 @@ profiles:
 `,
 		);
 		teardown(fixture.cleanup);
-		const config = await loadConfigFromPaths({
+		const config = await loadConfigAt({
 			projectDir: path.dirname(fixture.configPath),
 		});
 
@@ -1336,7 +1337,7 @@ for (const [label, local] of [
 				const expected = {SHARED: 's', OVER: 'mine'};
 				expect(
 					getAgentProfile(
-						await loadConfigFromPaths({projectDir: path.dirname(configPath)}),
+						await loadConfigAt({projectDir: path.dirname(configPath)}),
 					).env,
 				).toStrictEqual(expected);
 				expect(

@@ -1,6 +1,12 @@
 import {expect, test} from 'bun:test';
+import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {testState} from '../test/helpers/state.ts';
-import {processBackendDeps, readBackendEnv} from './backends.ts';
+import {
+	processBackendDeps,
+	readBackendEnv,
+	readSettings,
+	withRailRexServer,
+} from './backends.ts';
 
 async function sockets(env: NodeJS.ProcessEnv) {
 	const {core, herdr} = await readBackendEnv(env);
@@ -33,10 +39,38 @@ test('the herdr socket follows HERDR_SOCKET_PATH, else the named session, else t
 
 test('a supervised backend never ends a tmux server or session, on any server it reaches', async () => {
 	const {daos} = await testState();
-	const {tmux} = await processBackendDeps(daos, {supervised: true});
+	const {tmux} = await processBackendDeps(daos, {
+		supervised: true,
+		settings: await readSettings({}),
+		config: fixedConfig(),
+		checkout: {repoName: 'repo'},
+	});
 	for (const run of [tmux.inner, tmux.outer, tmux.server!]) {
 		for (const verb of ['kill-server', 'kill-session']) {
 			expect(() => run([verb])).toThrow(`Supervision never runs tmux ${verb}`);
 		}
 	}
+});
+
+test("a hard restart asks its own Rex server, else the rail's, else the default one", async () => {
+	const rail = (backendEnv: Record<string, string> | null) => ({
+		pid: 1,
+		cliPath: '/',
+		sha: 'x',
+		paneId: 'block:rail',
+		startedAt: 1,
+		backendEnv,
+	});
+	const server = async (
+		env: NodeJS.ProcessEnv,
+		marker: Parameters<typeof withRailRexServer>[1],
+	) => withRailRexServer(await readSettings(env), marker).backend.rex.server;
+
+	const recorded = rail({REX_SERVER: 'unix:///rail.sock'});
+	expect(await server({REX_SERVER: 'unix:///own.sock'}, recorded)).toBe(
+		'unix:///own.sock',
+	);
+	expect(await server({}, recorded)).toBe('unix:///rail.sock');
+	expect(await server({}, rail({}))).toBeNull();
+	expect(await server({}, null)).toBeNull();
 });

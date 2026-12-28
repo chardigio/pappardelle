@@ -1,11 +1,12 @@
 import {test, expect} from 'bun:test';
 import {thrownBy} from '../test/helpers/thrown.ts';
-import {ConfigValidationError} from './config-errors.ts';
+import {configErrorText, ConfigValidationError} from './config-errors.ts';
 import {
 	DEFAULT_KEYBINDING_KEYS,
 	NON_OVERRIDABLE_KEYS,
 	RESERVED_KEYS,
 	RESERVED_VAR_NAMES,
+	configErrors,
 	validateConfig,
 } from './config-validation.ts';
 import {
@@ -802,9 +803,11 @@ test('validation still rejects disabled keybinding with reserved key', () => {
 		keybindings: [{key: 'j', disabled: true}],
 	};
 	const err = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(err!.errors.some(e => e.includes('"j" conflicts with built-in'))).toBe(
-		true,
-	);
+	expect(
+		err!.errors.some(e =>
+			configErrorText(e).includes('"j" conflicts with built-in'),
+		),
+	).toBe(true);
 });
 
 test('validation still rejects disabled keybinding with invalid key', () => {
@@ -816,9 +819,11 @@ test('validation still rejects disabled keybinding with invalid key', () => {
 		keybindings: [{key: 'ab', disabled: true}],
 	};
 	const err = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(err!.errors.some(e => e.includes('must be a single character'))).toBe(
-		true,
-	);
+	expect(
+		err!.errors.some(e =>
+			configErrorText(e).includes('must be a single character'),
+		),
+	).toBe(true);
 });
 
 // ============================================================================
@@ -851,7 +856,9 @@ test('validateConfig rejects profile with non-string claude.initialization_comma
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('claude.initialization_command: must be a string'),
+			configErrorText(e).includes(
+				'claude.initialization_command: must be a string',
+			),
 		),
 	).toBe(true);
 });
@@ -867,9 +874,11 @@ test('validateConfig rejects profile with non-object claude section', () => {
 		},
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(error!.errors.some(e => e.includes('claude: must be an object'))).toBe(
-		true,
-	);
+	expect(
+		error!.errors.some(e =>
+			configErrorText(e).includes('claude: must be an object'),
+		),
+	).toBe(true);
 });
 
 test('validateConfig accepts profile with valid post_worktree_init array', () => {
@@ -900,7 +909,9 @@ test('validateConfig rejects profile with non-array post_worktree_init', () => {
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
-		error!.errors.some(e => e.includes('post_worktree_init: must be an array')),
+		error!.errors.some(e =>
+			configErrorText(e).includes('post_worktree_init: must be an array'),
+		),
 	).toBe(true);
 });
 
@@ -917,7 +928,9 @@ test('validateConfig rejects profile post_worktree_init entry missing run', () =
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('post_worktree_init[0].run: required string field'),
+			configErrorText(e).includes(
+				'post_worktree_init[0].run: required string field',
+			),
 		),
 	).toBe(true);
 });
@@ -956,8 +969,8 @@ test('validateConfig rejects both post_workspace_init and post_worktree_init at 
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes(
-				'post_workspace_init and post_worktree_init cannot both be specified',
+			configErrorText(e).includes(
+				'post_workspace_init: cannot be specified together with post_worktree_init',
 			),
 		),
 	).toBe(true);
@@ -990,8 +1003,8 @@ test('validateConfig rejects both post_workspace_init and post_worktree_init at 
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes(
-				'post_workspace_init and post_worktree_init cannot both be specified',
+			configErrorText(e).includes(
+				'post_workspace_init: cannot be specified together with post_worktree_init',
 			),
 		),
 	).toBe(true);
@@ -1025,7 +1038,7 @@ test('validateConfig rejects global non-array pre_workspace_deinit', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('pre_workspace_deinit: must be an array'),
+			configErrorText(e).includes('pre_workspace_deinit: must be an array'),
 		),
 	).toBe(true);
 });
@@ -1039,7 +1052,9 @@ test('validateConfig rejects global pre_workspace_deinit entry missing run', () 
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('pre_workspace_deinit[0].run: required string field'),
+			configErrorText(e).includes(
+				'pre_workspace_deinit[0].run: required string field',
+			),
 		),
 	).toBe(true);
 });
@@ -1070,7 +1085,7 @@ test('validateConfig rejects profile non-array pre_workspace_deinit', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('pre_workspace_deinit: must be an array'),
+			configErrorText(e).includes('pre_workspace_deinit: must be an array'),
 		),
 	).toBe(true);
 });
@@ -1088,7 +1103,9 @@ test('validateConfig rejects profile pre_workspace_deinit entry missing run', ()
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('pre_workspace_deinit[0].run: required string field'),
+			configErrorText(e).includes(
+				'pre_workspace_deinit[0].run: required string field',
+			),
 		),
 	).toBe(true);
 });
@@ -1141,7 +1158,9 @@ test('validateConfig rejects non-boolean continue_on_error in global post_worksp
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('post_workspace_init[0].continue_on_error: must be a boolean'),
+			configErrorText(e).includes(
+				'post_workspace_init[0].continue_on_error: must be a boolean',
+			),
 		),
 	).toBe(true);
 });
@@ -1157,7 +1176,7 @@ test('validateConfig rejects non-boolean continue_on_error in global pre_workspa
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes(
+			configErrorText(e).includes(
 				'pre_workspace_deinit[0].continue_on_error: must be a boolean',
 			),
 		),
@@ -1179,7 +1198,9 @@ test('validateConfig rejects non-boolean continue_on_error in profile commands',
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('commands[0].continue_on_error: must be a boolean'),
+			configErrorText(e).includes(
+				'commands[0].continue_on_error: must be a boolean',
+			),
 		),
 	).toBe(true);
 });
@@ -1196,7 +1217,9 @@ test('validation detects duplicate keys even if one is disabled', () => {
 		],
 	};
 	const err = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(err!.errors.some(e => e.includes('"b" is already bound'))).toBe(true);
+	expect(
+		err!.errors.some(e => configErrorText(e).includes('"b" is already bound')),
+	).toBe(true);
 });
 
 // ============================================================================
@@ -1616,33 +1639,45 @@ const withSousChef = (
 	...extra,
 });
 
-function sousChefError(raw: Record<string, unknown>): string | undefined {
+function validationError(raw: Record<string, unknown>): string | undefined {
 	return thrownBy(() => validateConfig(raw), ConfigValidationError)?.message;
 }
 
 test('validateConfig accepts the sous_chef map', () => {
 	expect(() =>
 		validateConfig(
-			withSousChef({enabled: true, agent_profile: 'neon', key: 'M-j'}),
+			withSousChef({
+				enabled: true,
+				agent_profile: 'neon',
+				key: 'M-j',
+				emoji: '🧑‍🍳',
+			}),
 		),
 	).not.toThrow();
 	expect(() => validateConfig(withSousChef({}))).not.toThrow();
 	expect(() =>
 		validateConfig(withSousChef({enabled: true, agent_profile: ''})),
 	).not.toThrow();
+	expect(() => validateConfig(withSousChef({emoji: ''}))).not.toThrow();
+});
+
+test('validateConfig rejects a sous_chef.emoji that is not a string', () => {
+	expect(validationError(withSousChef({emoji: 1}))).toContain(
+		'sous_chef.emoji: must be a string when specified',
+	);
 });
 
 for (const value of [true, false, 'on', ['enabled']]) {
 	test(`validateConfig rejects sous_chef ${JSON.stringify(value)}`, () => {
-		expect(sousChefError(withSousChef(value))).toContain(
-			'sous_chef: must be a map (enabled, agent_profile, key)',
+		expect(validationError(withSousChef(value))).toContain(
+			'sous_chef: must be a map (enabled, agent_profile, key, emoji)',
 		);
 	});
 }
 
 test('validateConfig rejects sous_chef.enabled without workspace_aware_agents', () => {
 	expect(
-		sousChefError(
+		validationError(
 			withSousChef({enabled: true}, {workspace_aware_agents: false}),
 		),
 	).toContain('sous_chef.enabled: needs workspace_aware_agents: true');
@@ -1659,15 +1694,49 @@ test('validateConfig accepts each status_notifications mode and rejects anything
 			validateConfig(withSousChef({}, {status_notifications: mode})),
 		).not.toThrow();
 	expect(
-		sousChefError(withSousChef({}, {status_notifications: 'main'})),
+		validationError(withSousChef({}, {status_notifications: 'main'})),
 	).toContain('status_notifications: must be one of sous_chef, all, off');
 });
 
 test('validateConfig rejects a non-boolean sous_chef.enabled', () => {
-	expect(sousChefError(withSousChef({enabled: 'yes'}))).toContain(
+	expect(validationError(withSousChef({enabled: 'yes'}))).toContain(
 		'sous_chef.enabled: must be a boolean',
 	);
 });
+
+const withStationChef = (stationChef: unknown) => ({
+	version: 1,
+	profiles: {test: {display_name: 'Test'}},
+	agent_profiles: {neon: {command: 'agy'}},
+	station_chef: stationChef,
+});
+
+test('validateConfig accepts a station_chef.agent_profile that names an agent profile, claude or none', () => {
+	for (const stationChef of [
+		{agent_profile: 'neon'},
+		{agent_profile: 'claude'},
+		{agent_profile: ''},
+		{},
+	])
+		expect(() => validateConfig(withStationChef(stationChef))).not.toThrow();
+});
+
+test('validateConfig rejects a station_chef.agent_profile that agent_profiles does not define', () => {
+	expect(validationError(withStationChef({agent_profile: 'opus'}))).toContain(
+		'station_chef.agent_profile: agent profile "opus" not found in agent_profiles',
+	);
+	expect(validationError(withStationChef({agent_profile: 7}))).toContain(
+		'station_chef.agent_profile: must be a string',
+	);
+});
+
+for (const value of [true, 'neon', ['neon']]) {
+	test(`validateConfig rejects station_chef ${JSON.stringify(value)}`, () => {
+		expect(validationError(withStationChef(value))).toContain(
+			'station_chef: must be a map (agent_profile)',
+		);
+	});
+}
 
 // ============================================================================
 // backend
@@ -1709,10 +1778,10 @@ for (const value of [
 }
 
 test('validateConfig rejects a sous_chef.agent_profile that names no agent profile', () => {
-	expect(sousChefError(withSousChef({agent_profile: 'nope'}))).toContain(
+	expect(validationError(withSousChef({agent_profile: 'nope'}))).toContain(
 		'sous_chef.agent_profile: agent profile "nope" not found in agent_profiles',
 	);
-	expect(sousChefError(withSousChef({agent_profile: 3}))).toContain(
+	expect(validationError(withSousChef({agent_profile: 3}))).toContain(
 		'sous_chef.agent_profile: must be a string',
 	);
 });
@@ -1990,7 +2059,9 @@ test('validateConfig rejects profile with non-array tracker_projects', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('tracker_projects: must be an array when specified'),
+			configErrorText(e).includes(
+				'tracker_projects: must be an array when specified',
+			),
 		),
 	).toBe(true);
 });
@@ -2008,7 +2079,7 @@ test('validateConfig rejects profile with non-string tracker_projects entries', 
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('tracker_projects[1]: must be a string'),
+			configErrorText(e).includes('tracker_projects[1]: must be a string'),
 		),
 	).toBe(true);
 });
@@ -2094,7 +2165,7 @@ test('validateConfig rejects an unknown color name', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error?.message.includes(
-			'state_colors."Done": must be a hex color (#rgb or #rrggbb) or an ANSI color name',
+			'state_colors.Done: must be a hex color (#rgb or #rrggbb) or an ANSI color name',
 		),
 	).toBeTruthy();
 });
@@ -2106,7 +2177,7 @@ test('validateConfig rejects malformed hex', () => {
 		state_colors: {Done: '#12345'},
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(error?.message.includes('state_colors."Done"')).toBeTruthy();
+	expect(error?.message.includes('state_colors.Done')).toBeTruthy();
 });
 
 test('validateConfig rejects a non-string color value', () => {
@@ -2116,7 +2187,7 @@ test('validateConfig rejects a non-string color value', () => {
 		state_colors: {Done: 123},
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(error?.message.includes('state_colors."Done"')).toBeTruthy();
+	expect(error?.message.includes('state_colors.Done')).toBeTruthy();
 });
 
 test('validateConfig rejects an empty state name', () => {
@@ -2127,7 +2198,9 @@ test('validateConfig rejects an empty state name', () => {
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
-		error?.message.includes('state_colors: state names must not be empty'),
+		error?.message.includes(
+			'state_colors."   ": state names must not be empty',
+		),
 	).toBeTruthy();
 });
 
@@ -2140,7 +2213,7 @@ test('validateConfig rejects state names that differ only in case', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error?.message.includes(
-			'state_colors: duplicate state name "in progress" (names are matched case-insensitively)',
+			'state_colors."in progress": duplicate state name "in progress" (names are matched case-insensitively)',
 		),
 	).toBeTruthy();
 });
@@ -2176,6 +2249,20 @@ test('validateConfig rejects an unknown list_view layout', () => {
 			'list_view.layout: must be "single_line" or "two_line"',
 		),
 	).toBeTruthy();
+});
+
+test('validateConfig accepts key or title for list_view.primary and nothing else', () => {
+	const withPrimary = (primary: string) => () =>
+		validateConfig({
+			version: 1,
+			profiles: {test: {display_name: 'Test'}},
+			list_view: {primary},
+		});
+	expect(withPrimary('key')).not.toThrow();
+	expect(withPrimary('title')).not.toThrow();
+	expect(
+		thrownBy(withPrimary('emoji'), ConfigValidationError)?.message,
+	).toContain('list_view.primary: must be "key" or "title"');
 });
 
 test('validateConfig rejects a non-object list_view', () => {
@@ -2540,7 +2627,8 @@ test('validateConfig rejects invalid, non-string, or multi-line agy mode', () =>
 		expect(
 			error?.errors.some(
 				e =>
-					e.includes('agent_profiles.agy.mode:') && e.includes(expectedError),
+					configErrorText(e).includes('agent_profiles.agy.mode:') &&
+					configErrorText(e).includes(expectedError),
 			),
 		).toBe(true);
 	}
@@ -2612,8 +2700,9 @@ test('validateConfig rejects combining an effort-suffixed agy model id with effo
 		expect(
 			error?.errors.some(
 				e =>
-					e.includes(`agent_profiles.agy: model "${model}"`) &&
-					e.includes('already includes an effort suffix'),
+					configErrorText(e).includes(
+						`agent_profiles.agy.effort: model "${model}"`,
+					) && configErrorText(e).includes('already includes an effort suffix'),
 			),
 		).toBe(true);
 	}
@@ -2678,6 +2767,38 @@ test('validateConfig rejects a flag template without its placeholder', () => {
 			'agent_profiles.codex.effort_args: must contain {effort}',
 		),
 	).toBeTruthy();
+});
+
+test("validateConfig accepts '' as a flag template only while its value is unset", () => {
+	const errors = (codex: Record<string, string>) =>
+		configErrors(
+			agentProfilesConfig({
+				agent_profiles: {codex: {command: 'codex', ...codex}},
+			}),
+		).map(error => configErrorText(error));
+	const cleared = {model_args: '', effort_args: '', mode_args: ''};
+	expect(errors(cleared)).toStrictEqual([]);
+	expect(errors({...cleared, effort: ''})).toStrictEqual([]);
+	expect(errors({...cleared, effort: 'high'})).toStrictEqual([
+		'agent_profiles.codex.effort_args: must contain {effort}',
+	]);
+});
+
+test("validateConfig rejects '' as a claude flag template when claude.* sets the value", () => {
+	const errors = (claude: Record<string, string>) =>
+		configErrors(
+			agentProfilesConfig({
+				claude: {effort: 'high'},
+				agent_profiles: {
+					claude: {command: 'claude', effort_args: '', ...claude},
+					codex: {command: 'codex', effort_args: ''},
+				},
+			}),
+		).map(error => configErrorText(error));
+	expect(errors({})).toStrictEqual([
+		'agent_profiles.claude.effort_args: must contain {effort}',
+	]);
+	expect(errors({effort: ''})).toStrictEqual([]);
 });
 
 test('validateConfig rejects a top-level agent_profile reference to an unknown name', () => {
@@ -2796,7 +2917,7 @@ test("validateConfig accepts a sous_chef.key name, false or ''", () => {
 
 for (const key of ['  ', true, 3]) {
 	test(`validateConfig rejects sous_chef.key ${JSON.stringify(key)}`, () => {
-		expect(sousChefError(withSousChef({key}))).toContain(
+		expect(validationError(withSousChef({key}))).toContain(
 			"sous_chef.key: must be a tmux key name, or false or '' to turn it off",
 		);
 	});
@@ -2881,7 +3002,7 @@ test('validateConfig rejects invalid approval_classifier configs', () => {
 			() => validateConfig(withApprovalClassifier({model: 'haiku'})),
 			ConfigValidationError,
 		)?.message.includes(
-			'approval_classifier.model requires approval_classifier.command',
+			'approval_classifier.model: requires approval_classifier.command',
 		),
 	).toBe(true);
 });

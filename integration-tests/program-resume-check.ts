@@ -23,12 +23,13 @@ import {
 	runInCompanion,
 	seedCompanionSplits,
 } from '../source/companion.ts';
-import {getRepoName} from '../source/config.ts';
+import {configPathsOf} from '../source/config.ts';
+import {readCheckout, requireCheckout} from '../source/space-target.ts';
+import {fileConfigSource, openConfig} from '../source/config-repository.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	type ResolvedAgentProfile,
 } from '../source/config.ts';
-import {statusSocket} from '../source/program-status-monitor.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {forgetClosedSpace} from '../source/space-cleanup.ts';
 import {createStateDaos} from '../source/state-daos.ts';
@@ -36,12 +37,10 @@ import {prepareStateDb} from '../source/state-prepare.ts';
 import {resumeDir} from '../source/resume-launch.ts';
 import {buildResumeReport} from '../source/program-resume.ts';
 import {
-	agentStartPolicy,
-	companionStartPolicy,
 	ensureAgentSession,
 	ensureCompanionSession,
-	initTmuxState,
 	socketTmuxRunner,
+	tmuxSpaces,
 } from '../source/tmux.ts';
 import {tmuxCompanionPanes} from '../source/tmux-companion-panes.ts';
 import {
@@ -54,6 +53,12 @@ import {
 	untilSeen,
 } from './program-status-harness.ts';
 import {execFileSync, spawnSync} from 'node:child_process';
+import {processesNaming} from '../test/helpers/processes.ts';
+import {
+	agentStartPolicy,
+	companionStartPolicy,
+} from '../test/helpers/tmux-attach.ts';
+import {readStateSettings} from '../source/state-env.ts';
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -64,10 +69,18 @@ try {
 	mkdirSync(out);
 	execFileSync('git', ['init', '--quiet', worktree]);
 	process.chdir(worktree);
-	const repo = getRepoName();
+	const checkout = requireCheckout(readCheckout(process.env));
+	const repo = checkout.repoName;
 	await prepareStateDb({stateDir: harness.stateDir});
 	const daos = createStateDaos({repo, stateDir: harness.stateDir});
-	initTmuxState(daos);
+	const spaces = tmuxSpaces({
+		daos,
+		config: await openConfig(
+			fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
+		),
+		checkout,
+		innerSocket: harness.socket,
+	});
 	const key = 'qa-resume';
 	const sessions = sessionNamesFor(key, repo);
 	await daos.spaceIdentities.record(
@@ -75,7 +88,7 @@ try {
 			repo,
 			key,
 			worktreePath: worktree,
-			socket: statusSocket(),
+			socket: harness.socket,
 		}),
 	);
 	await daos.registry.add(key);
@@ -131,14 +144,15 @@ try {
 	const space = {repo, key};
 	const inner = socketTmuxRunner(harness.socket);
 	const panes = tmuxCompanionPanes({
-		identities: daos.spaceIdentities,
+		spaces,
 		run: inner,
 	});
 	const startAgent = async (command: string) =>
 		ensuredRunning(
 			await ensureAgentSession(
+				spaces,
 				key,
-				agentStartPolicy(key, {
+				agentStartPolicy(spaces, key, {
 					worktreePath: worktree,
 					skipPermissions: false,
 					profile: profile(command),
@@ -148,8 +162,9 @@ try {
 	const startCompanion = async (command: string) =>
 		ensuredRunning(
 			await ensureCompanionSession(
+				spaces,
 				key,
-				companionStartPolicy(key, {worktreePath: worktree, command}),
+				companionStartPolicy(spaces, key, {worktreePath: worktree, command}),
 			),
 		);
 
@@ -224,16 +239,13 @@ try {
 		split: 'down',
 		command: `while true; do sleep 1; done # ${marker}`,
 	});
-	const loops = () =>
-		execFileSync('ps', ['-eo', 'args='], {encoding: 'utf8'})
-			.split('\n')
-			.filter(line => line.includes(marker) && !line.includes('ps -eo')).length;
+	const loops = () => processesNaming(marker).length;
 	await untilSeen(loops, count => count > 0, 'the loop runs');
 
 	// `restart --hard` ends the server; the records outlive it.
 	assert.equal(
 		await hardRestart(true, {
-			...(await defaultRestartCommandDeps()),
+			...(await defaultRestartCommandDeps(readStateSettings(process.env))),
 			tmux: inner,
 			innerTmux: inner,
 			knownRepos: async () => [],
@@ -453,11 +465,7 @@ try {
 		'the restored agent reports again',
 		20_000,
 	);
-	const watchMonitors = () =>
-		execFileSync('ps', ['-eo', 'pid=,args='], {encoding: 'utf8'})
-			.split('\n')
-			.filter(line => line.includes(' watch ') && line.includes(harness.root))
-			.map(line => Number(line.trim().split(' ')[0]));
+	const watchMonitors = () => processesNaming(' watch ', harness.root);
 	const [monitor] = watchMonitors();
 	assert.ok(monitor, "the agent pane's monitor runs");
 	process.kill(monitor, 'SIGTERM');

@@ -1,10 +1,12 @@
 import {test, expect} from 'bun:test';
+import {configAt} from '../test/helpers/config-at.ts';
+import {providerSettings} from './config-repository.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {loadProviderConfigs, readConfig, readConfigLayers} from './config.ts';
-import {inlineConfigErrors} from './config-errors.ts';
+import {readConfigLayers, type ConfigPaths} from './config.ts';
+import {configErrorText, inlineConfigErrors} from './config-errors.ts';
 
 function layers(files: Record<string, string>) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pappardelle-read-'));
@@ -28,16 +30,21 @@ function layers(files: Record<string, string>) {
 	};
 }
 
+async function loadAt(paths: ConfigPaths) {
+	const {load} = await configAt(paths);
+	return load;
+}
+
 test('no config file in any layer is a missing config', async () => {
 	const {paths} = layers({});
-	expect(await readConfig(paths)).toStrictEqual({kind: 'missing'});
+	expect(await loadAt(paths)).toStrictEqual({kind: 'missing'});
 });
 
 test('a config that validates is valid', async () => {
 	const {paths} = layers({
 		'project/.pappardelle.yml': 'version: 1\nteam_prefix: ABC\nprofiles: {}\n',
 	});
-	const load = await readConfig(paths);
+	const load = await loadAt(paths);
 	expect(load.kind).toBe('valid');
 	expect(load.kind === 'valid' ? load.config.team_prefix : undefined).toBe(
 		'ABC',
@@ -49,11 +56,13 @@ test('a validation error in an unused agent profile makes the config invalid', a
 		'project/.pappardelle.yml':
 			'version: 1\nprofiles: {}\nagent_profiles:\n  opus:\n    command: claude\n    model: 7\n',
 	});
-	const load = await readConfig(paths);
+	const load = await loadAt(paths);
 	expect(load.kind).toBe('invalid');
 	expect(
 		load.kind === 'invalid' &&
-			load.errors.some(error => error.includes('agent_profiles.opus.model')),
+			load.errors.some(error =>
+				configErrorText(error).includes('agent_profiles.opus.model'),
+			),
 	).toBe(true);
 });
 
@@ -62,11 +71,13 @@ test('a layer that fails to parse makes the config invalid, not missing', async 
 		'project/.pappardelle.yml': 'version: 1\nprofiles: {}\n',
 		'project/.pappardelle.local.yml': 'profiles: [unclosed\n',
 	});
-	const load = await readConfig(paths);
+	const load = await loadAt(paths);
 	expect(load.kind).toBe('invalid');
 	expect(
 		load.kind === 'invalid' &&
-			load.errors.some(error => error.includes('.pappardelle.local.yml')),
+			load.errors.some(error =>
+				configErrorText(error).includes('.pappardelle.local.yml'),
+			),
 	).toBe(true);
 });
 
@@ -80,11 +91,11 @@ test('a config file is read as it is on disk, a leading byte order mark included
 test('a config file that cannot be read makes the config invalid', async () => {
 	const {dir, paths} = layers({});
 	fs.mkdirSync(path.join(dir, 'project', '.pappardelle.yml'));
-	const load = await readConfig(paths);
+	const load = await loadAt(paths);
 	expect(load.kind).toBe('invalid');
 	expect(
 		load.kind === 'invalid' &&
-			load.errors[0]!.includes('Directories cannot be read like files'),
+			load.errors[0]!.message.includes('Directories cannot be read like files'),
 	).toBe(true);
 });
 
@@ -97,9 +108,15 @@ test.skipIf(process.getuid?.() === 0)(
 		});
 		const file = path.join(dir, 'project', '.pappardelle.yml');
 		fs.chmodSync(file, 0o000);
-		expect(await readConfig(paths)).toStrictEqual({
+		expect(await loadAt(paths)).toStrictEqual({
 			kind: 'invalid',
-			errors: [`.pappardelle.yml: EACCES: permission denied, open '${file}'`],
+			errors: [
+				{
+					file: '.pappardelle.yml',
+					path: [],
+					message: `EACCES: permission denied, open '${file}'`,
+				},
+			],
 		});
 	},
 );
@@ -109,25 +126,27 @@ test('every layer that fails to parse is reported, not just the first', async ()
 		'project/.pappardelle.yml': 'version: [unclosed\n',
 		'project/.pappardelle.local.yml': 'profiles: [unclosed\n',
 	});
-	const load = await readConfig(paths);
+	const load = await loadAt(paths);
 	expect(load.kind).toBe('invalid');
 	const errors = load.kind === 'invalid' ? load.errors : [];
-	expect(errors.some(error => error.startsWith('.pappardelle.yml: '))).toBe(
-		true,
-	);
 	expect(
-		errors.some(error => error.startsWith('.pappardelle.local.yml: ')),
+		errors.some(error =>
+			configErrorText(error).startsWith('.pappardelle.yml: '),
+		),
+	).toBe(true);
+	expect(
+		errors.some(error =>
+			configErrorText(error).startsWith('.pappardelle.local.yml: '),
+		),
 	).toBe(true);
 });
 
 test('a config file that cannot be read is named in its error', async () => {
 	const {dir, paths} = layers({});
 	fs.mkdirSync(path.join(dir, 'project', '.pappardelle.local.yml'));
-	const load = await readConfig(paths);
+	const load = await loadAt(paths);
 	expect(
-		load.kind === 'invalid'
-			? load.errors.map(error => error.split(': ')[0])
-			: [],
+		load.kind === 'invalid' ? load.errors.map(error => error.file) : [],
 	).toStrictEqual(['.pappardelle.local.yml']);
 });
 
@@ -136,9 +155,9 @@ test('a YAML error fits on one line without its code excerpt', async () => {
 		'project/.pappardelle.yml': 'version: 1\nprofiles: {}\n',
 		'project/.pappardelle.local.yml': 'opus: [unclosed\n',
 	});
-	const load = await readConfig(paths);
+	const load = await loadAt(paths);
 	const inline = load.kind === 'invalid' ? inlineConfigErrors(load.errors) : '';
-	expect(inline.startsWith('.pappardelle.local.yml')).toBe(true);
+	expect(inline).toContain('Flow sequence');
 	expect(inline.includes('\n')).toBe(false);
 	expect(inline.endsWith(':')).toBe(false);
 });
@@ -162,9 +181,11 @@ for (const [label, file] of Object.entries(layerFiles)) {
 					: {'project/.pappardelle.yml': validProject}),
 				[file]: content!,
 			});
-			expect(await readConfig(paths)).toStrictEqual({
+			expect(await loadAt(paths)).toStrictEqual({
 				kind: 'invalid',
-				errors: [`${label}: the top level must be a map`],
+				errors: [
+					{file: label, path: [], message: 'the top level must be a map'},
+				],
 			});
 		});
 	}
@@ -181,7 +202,7 @@ for (const [shape, content] of [
 			'project/.pappardelle.yml': validProject,
 			'project/.pappardelle.local.yml': content!,
 		});
-		const load = await readConfig(paths);
+		const load = await loadAt(paths);
 		expect(load.kind).toBe('valid');
 	});
 }
@@ -192,9 +213,13 @@ test("loadProviderConfigs reports a scalar layer's error", async () => {
 			'version: 1\nprofiles: {}\nissue_tracker: {provider: beads}\n',
 		'project/.pappardelle.local.yml': 'oops\n',
 	});
-	const providers = await loadProviderConfigs(paths);
+	const providers = providerSettings(await configAt(paths));
 	expect(providers.layerErrors).toStrictEqual([
-		'.pappardelle.local.yml: the top level must be a map',
+		{
+			file: '.pappardelle.local.yml',
+			path: [],
+			message: 'the top level must be a map',
+		},
 	]);
 	expect(providers.issue_tracker).toStrictEqual({provider: 'beads'});
 });

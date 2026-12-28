@@ -16,7 +16,7 @@ import {
 	writeFile,
 } from 'node:fs/promises';
 import {homedir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	EnsureOutcome,
@@ -33,15 +33,17 @@ import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	getCompanionCommand,
 	getDangerouslySkipPermissions,
-	getMainRepoRoot,
 	resumeAgentProfile,
 	mainSessionName,
+	roleLaunch,
 	sousChefLaunch,
 	workspaceAwareAgents,
 	type AgentLaunch,
 	type ConfigLoad,
+	type PappardelleConfig,
 	type ResolvedAgentProfile,
 } from './config.ts';
+import type {ConfigError} from './config-errors.ts';
 import {
 	bindResumeArgs,
 	isAgyCommand,
@@ -49,14 +51,19 @@ import {
 	quoteLaunchValue,
 	renderAgentLaunchFlags,
 	renderAgentPrompt,
+	resumeOrLaunch,
 } from './config-launch-flags.ts';
 import {reportWhileInvalid} from './config-report.ts';
-import {codexRemoteArgs} from './codex-daemon.ts';
+import {codexPartnerArgs, codexRemoteArgs} from './codex-daemon.ts';
 import {createLogger} from './logger.ts';
 import type {PaneLaunchFiles} from './resume-launch.ts';
 import {restoreScript} from './resume-panes.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import {agentHome, profileSideCommand} from './side-command.ts';
+import {spaceRole} from './space-role.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
-import {stateDbPath} from './state-db.ts';
+import type {StateDaos} from './state-daos.ts';
+import {parentOf} from './station.ts';
 import {
 	lastRunAgentProfile,
 	type LastRunLookup,
@@ -64,12 +71,18 @@ import {
 } from './space-state.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {resolvePartnerLaunch, type PartnerLaunch} from './partner-agents.ts';
+import {pathExists} from './path-exists.ts';
 
 const log = createLogger('agent-launch');
 
 export const EXISTING_ONLY: StartPolicy = {
 	kind: 'existing-only',
 	because: 'invalid-config',
+};
+/** A partner taken out of `agents:` whose children still hold it. */
+export const PARTNER_REMOVED: StartPolicy = {
+	kind: 'existing-only',
+	because: 'partner-removed',
 };
 export const LAST_RUN_UNREADABLE: StartPolicy = {
 	kind: 'existing-only',
@@ -81,15 +94,6 @@ export function ensuredRunning(outcome: EnsureOutcome): boolean {
 	return outcome.kind === 'running' || outcome.kind === 'started';
 }
 
-/** A failure to find the main checkout must not stop a launch: the hook can still work it out. */
-export function mainRepoRootIfKnown(): string | undefined {
-	try {
-		return getMainRepoRoot();
-	} catch {
-		return undefined;
-	}
-}
-
 /** What a launch needs to know of the process preparing it. */
 export type LaunchContext = {
 	backend: TerminalBackendName;
@@ -97,6 +101,8 @@ export type LaunchContext = {
 	mainRepoRoot(): string | undefined;
 	/** A space's stored worktree, or null when it has none or it is gone. */
 	worktreePath(key: string): Promise<string | null>;
+	/** The state database, which the agent's hook writes to. */
+	stateDb: string;
 };
 
 export type AgentLaunchDeps = LaunchContext & {
@@ -111,7 +117,7 @@ export type AgentLaunchInputs = {
 	sessionId?: string;
 	launch?: AgentLaunch;
 	/** A partner agent's launch line, in place of the one built from the profile. */
-	partner?: Pick<PartnerLaunch, 'command' | 'attached'>;
+	partner?: Pick<PartnerLaunch, 'command' | 'attached' | 'instructionsFile'>;
 };
 
 export type CompanionLaunchInputs = {
@@ -129,7 +135,7 @@ export type SpaceLaunch =
 			companionCommand: string;
 	  }
 	| {kind: 'last-run-unreadable'; companionCommand: string}
-	| {kind: 'held-back'; errors: readonly string[]};
+	| {kind: 'held-back'; errors: readonly ConfigError[]};
 
 /** What the stores remember of a space's launches. */
 export type StoredLaunch = {
@@ -138,6 +144,9 @@ export type StoredLaunch = {
 	/** The main space's is never read: it relaunches on its configured agent profile. */
 	lastRun: LastRunLookup;
 	sessionId(agentProfile: string): string | undefined;
+	stationChef: boolean;
+	/** The space it was opened under, while that space is open. */
+	parent: string | null;
 };
 
 /** What the stores remember of `key`'s launches. */
@@ -149,13 +158,34 @@ export function storedLaunchOf(
 			AgentSessionsDao,
 			'read' | 'sessions' | 'latestProfile'
 		>;
-	},
+	} & Pick<StateDaos, 'registry' | 'spaceParents'>,
 ): StoredLaunch {
-	const main = key === MAIN_WORKTREE_KEY;
+	const sessionId = (profile: string) =>
+		stores.agentSessions.read(key, profile);
+	if (key === MAIN_WORKTREE_KEY) {
+		return {
+			profile: undefined,
+			lastRun: {kind: 'none'},
+			sessionId,
+			stationChef: false,
+			parent: null,
+		};
+	}
+
+	const state = stores.spaceState.read(key);
+	const stations = readStations(stores);
+	if (stations.kind === 'unreadable')
+		log.warn(
+			`Could not read whether ${key} has a parent, so it launches as a space with none`,
+			stations.error instanceof Error ? stations.error : undefined,
+		);
 	return {
-		profile: main ? undefined : stores.spaceState.read(key)?.profile,
-		lastRun: main ? {kind: 'none'} : lastRunAgentProfile(key, stores),
-		sessionId: profile => stores.agentSessions.read(key, profile),
+		profile: state?.profile,
+		lastRun: lastRunAgentProfile(key, stores),
+		sessionId,
+		stationChef: state?.stationChef === true,
+		parent:
+			stations.kind === 'stations' ? parentOf(stations.stations, key) : null,
 	};
 }
 
@@ -218,9 +248,8 @@ export function launchArgv(
 
 /**
  * Build the shell command for starting the agent pane's agent with a
- * resume-then-launch fallback. Tries to resume the space's own conversation
- * (see bindResumeArgs), falling back to a fresh launch if that fails.
- * The ANSI escape clears the "No conversation found" error line on failure.
+ * resume-then-launch fallback (see resumeOrLaunch). Tries to resume the
+ * space's own conversation (see bindResumeArgs).
  *
  * Claude agent profiles (the default when `agentProfile` is omitted) get the
  * claude-specific injections: `--name <sessionName>` on both branches so the
@@ -233,9 +262,9 @@ export function launchArgv(
  * The model/effort/mode flags sit before `--name` and the resume args, so a
  * subcommand like codex's `resume` still comes after every flag. Flag order
  * (`--dangerously-skip-permissions`, args, model, effort, mode, `--name`) and the
- * agent composition rule are mirrored by start-agent-session.sh and the
- * open-*-agent.sh launchers; keep them in sync so a session created by the TUI
- * and one created by idow are indistinguishable.
+ * agent composition rule are mirrored by scripts/launch-command.sh; keep them in
+ * sync so a session created by the TUI and one created by idow are
+ * indistinguishable.
  */
 export function buildAgentResumeCommand(
 	sessionName: string,
@@ -269,7 +298,7 @@ export function buildAgentResumeCommand(
 	if (!resumeArgs) {
 		return `${base}${prompt}`;
 	}
-	return `${base} ${resumeArgs}${prompt} || { printf '\\033[A\\033[2K'; false; } || ${base}${prompt}`;
+	return resumeOrLaunch(`${base} ${resumeArgs}${prompt}`, `${base}${prompt}`);
 }
 
 // Two spaces launched together would each write the file back without the
@@ -375,6 +404,13 @@ function settingsObject(
 	return parsed as Record<string, unknown>;
 }
 
+function agySettingsPath(home: string): string {
+	return (
+		process.env['PAPPARDELLE_AGY_SETTINGS_PATH'] ??
+		join(home, '.gemini', 'antigravity-cli', 'settings.json')
+	);
+}
+
 /**
  * Pre-trust a directory for Antigravity CLI (agy) by adding it to
  * `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`.
@@ -382,26 +418,22 @@ function settingsObject(
  */
 export async function pretrustDirectoryForAgy(
 	worktreePath: string,
-	settingsPath?: string,
+	settingsPath = agySettingsPath(homedir()),
 ): Promise<void> {
-	const resolvedSettingsPath =
-		settingsPath ??
-		process.env['PAPPARDELLE_AGY_SETTINGS_PATH'] ??
-		join(homedir(), '.gemini', 'antigravity-cli', 'settings.json');
 	await oneAtATime(async () => {
 		try {
-			let targetPath = resolvedSettingsPath;
+			let targetPath = settingsPath;
 			let fileMode = 0o600;
 			let raw: string | undefined;
 			try {
-				targetPath = await realpath(resolvedSettingsPath);
+				targetPath = await realpath(settingsPath);
 				const {mode} = await stat(targetPath);
 				fileMode = mode % 0o1000;
 				raw = await Bun.file(targetPath).text();
 			} catch (err) {
 				if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
 					log.warn(
-						`Failed to read agy settings (${resolvedSettingsPath})`,
+						`Failed to read agy settings (${settingsPath})`,
 						err instanceof Error ? err : undefined,
 					);
 					return;
@@ -464,8 +496,38 @@ export function reportHeldBack(key: string, because: HeldBackReason): void {
 			log.warn(
 				`Agent of ${key} not started: the agent profile it last ran can't be read`,
 			);
+			return;
+		}
+
+		case 'partner-removed': {
+			log.info(`Sessions of ${key} not started: it was removed from agents:`);
 		}
 	}
+}
+
+/**
+ * What a space's place among the others adds to its launch: the sous-chef and
+ * a station chef open on their skill at every launch, and a child's rules name
+ * its parent.
+ */
+function stationLaunch(
+	key: string,
+	stored: StoredLaunch,
+	config: PappardelleConfig | null,
+	profile: ResolvedAgentProfile,
+): Pick<AgentLaunch, 'role' | 'parent' | 'sousChef' | 'prompt'> {
+	const role = spaceRole(key, sousChefLaunch(config) !== undefined, stored);
+	const {prompt, ...named} = roleLaunch(role, config, profile);
+	return {
+		role,
+		...(stored.parent === null ? {} : {parent: stored.parent}),
+		...named,
+		// A space's prompt names its issue, as start-agent-session.sh does when
+		// idow launches it on the same prompt; main has no issue to name.
+		...(prompt === undefined
+			? {}
+			: {prompt: key === MAIN_WORKTREE_KEY ? prompt : `${prompt} ${key}`}),
+	};
 }
 
 /**
@@ -497,7 +559,10 @@ export function resolveSpaceLaunch(
 				agent: {
 					skipPermissions: false,
 					profile: DEFAULT_RESOLVED_AGENT_PROFILE,
-					launch: {rules: false},
+					launch: {
+						rules: false,
+						...stationLaunch(key, stored, null, DEFAULT_RESOLVED_AGENT_PROFILE),
+					},
 				},
 				companionCommand: DEFAULT_COMPANION_COMMAND,
 			};
@@ -518,7 +583,11 @@ export function resolveSpaceLaunch(
 						skipPermissions: partner.skipPermissions,
 						profile: partner.profile,
 						launch: {rules: partner.rules},
-						partner: {command: partner.command, attached: partner.attached},
+						partner: {
+							command: partner.command,
+							attached: partner.attached,
+							instructionsFile: partner.instructionsFile,
+						},
 					},
 					companionCommand: partner.companionCommand,
 				};
@@ -534,6 +603,7 @@ export function resolveSpaceLaunch(
 				lastRun: lastRun.kind === 'last-run' ? lastRun.name : undefined,
 				issueTitle: title,
 				profile: stored.profile,
+				stationChef: stored.stationChef,
 			});
 			const {profile} = resume;
 			return {
@@ -547,9 +617,7 @@ export function resolveSpaceLaunch(
 						...(resume.kind === 'last-run-undefined'
 							? {undefinedLastRun: resume.lastRun}
 							: {}),
-						...(key === MAIN_WORKTREE_KEY
-							? sousChefLaunch(config, profile)
-							: {}),
+						...stationLaunch(key, stored, config, profile),
 					},
 				},
 				companionCommand,
@@ -631,7 +699,13 @@ export async function prepareAgentLaunch(
 	if (profile.isClaude) {
 		await pretrustDirectoryForClaude(cwd);
 	} else if (isAgyCommand(profile.command)) {
-		await pretrustDirectoryForAgy(cwd);
+		const agyEnv = profileSideCommand(profile)?.env ?? {};
+		// A variable other than HOME is the pane's shell's to expand.
+		if (!agyEnv['HOME']?.includes('$'))
+			await pretrustDirectoryForAgy(
+				cwd,
+				agySettingsPath(agentHome(agyEnv, cwd)),
+			);
 	}
 
 	if (launch?.rules) {
@@ -639,7 +713,8 @@ export async function prepareAgentLaunch(
 			await installAgentRules(profile.command, cwd, {
 				space: space.key,
 				repo: space.repo,
-				role: launch.sousChef ? 'sous-chef' : 'worker',
+				role: launch.role,
+				parent: launch.parent,
 			});
 		} catch (error) {
 			log.warn(
@@ -649,6 +724,12 @@ export async function prepareAgentLaunch(
 			);
 		}
 	}
+
+	const instructionsFile = inputs.partner?.instructionsFile;
+	if (instructionsFile && !(await pathExists(resolve(cwd, instructionsFile))))
+		log.warn(
+			`${space.key} starts without its standing instructions: ${instructionsFile} does not exist`,
+		);
 
 	if (launch?.undefinedLastRun) {
 		log.warn(
@@ -672,15 +753,20 @@ export async function prepareAgentLaunch(
 	const env = {
 		...sessionEnv(space.key, space.repo, deps.mainRepoRoot(), deps.backend),
 		...agentSessionEnv(profile.env, {
-			stateDb: stateDbPath(),
+			stateDb: deps.stateDb,
 			userHome: homedir(),
 		}),
 	};
-	const remote = isCodexCommand(profile.command)
-		? await codexRemoteArgs(profile.command, cwd, {...process.env, ...env})
+	const codexArgs = isCodexCommand(profile.command)
+		? inputs.partner
+			? await codexPartnerArgs(profile.command, {...process.env, ...env})
+			: await codexRemoteArgs(profile.command, cwd, {...process.env, ...env})
 		: '';
-	const launched = remote
-		? {...profile, args: profile.args ? `${remote} ${profile.args}` : remote}
+	const launched = codexArgs
+		? {
+				...profile,
+				args: profile.args ? `${codexArgs} ${profile.args}` : codexArgs,
+			}
 		: profile;
 	return {
 		kind: 'prepared',

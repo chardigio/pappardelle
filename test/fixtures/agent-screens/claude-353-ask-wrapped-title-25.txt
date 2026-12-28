@@ -1,0 +1,40 @@
+[100m  [97mby blank lines: 'Para [39m 
+  [97mone is a fairly long [39m  
+  [97msentence that will [39m    
+  [97mwrap at narrow widths [39m 
+  [97mfor sure.' blank line [39m 
+  [97m'Para two.' blank line[39m 
+  [97m'Para three: which?',[39m  
+  [97moptions Y1 and Y2. Q3[39m  
+  [97mheader 'Viewer', [39m      
+  [97mquestion 'Viewer?', [39m   
+  [97mmultiSelect true, [39m     
+  [97moptions V1, V2. Q4 [39m    
+  [97mheader 'Submit', [39m      
+  [97mquestion 'Last [39m        
+  [97msubmit?', options Z1 [39m  
+  [97mand Z2.[39m                
+
+[2m[37m[49m● [0mWorking [2m[37m· 1m 5s[0m…
+
+─────────────────────────
+  [1mAsk  [0mSubmit
+   Configuration reload
+  be…
+  [1;7m Viewer [0m  Submit
+   Submit
+
+  Viewer?
+  [94m❯ [2m[37m1. [0m[ ] [94mV1
+[39m           [37mOption V1
+    [2m2. [0m[ ] V2
+           [37mOption V2
+    [2m3. [0m[ ] [37mType
+[39m           [37msomething
+[39m           [37melse
+[39m       [1mNext
+
+  [0;2m[37mspace to toggle · esc
+  to cancel
+
+
