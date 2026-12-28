@@ -174,6 +174,11 @@ setTimeout(() => {
 		child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
 			stderr += chunk;
 		});
+		// A CLI that needs no input, such as one printing its help, can exit
+		// before the line is written.
+		child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+			if (error.code !== 'EPIPE') throw error;
+		});
 		child.stdin.end('2\n');
 		const [code, signal] = await once(child, 'close');
 		return {code, signal, stdout, stderr};
