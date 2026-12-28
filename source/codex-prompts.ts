@@ -15,6 +15,7 @@ import {
 } from './codex-app-server.ts';
 import {
 	fitsScreen,
+	screenAction,
 	type ApprovalAction,
 	type PendingPrompt,
 	type PromptSource,
@@ -92,12 +93,12 @@ function requestPrompt(
 
 		case 'item/fileChange/requestApproval': {
 			// The request names no files; the TUI shows them.
-			const files = shown.permission?.files ?? [];
+			const {permission} = shown;
 			return approval(
 				text(params['itemId']),
 				'Edit files',
-				files.length > 0
-					? {kind: 'files', files, reading: false}
+				permission?.files
+					? screenAction(permission)
 					: {
 							kind: 'unreadable',
 							reason:

@@ -109,7 +109,7 @@ function permissionTitle(
 ): string {
 	const {tool, subagent, description} = permission;
 	if (permission.cutOff) {
-		return permission.source === 'agy'
+		return permission.source
 			? `${tool || 'Command'}${subagent ? ` from ${subagent}` : ''} (lines hidden)`
 			: 'Top of the prompt is off the screen; it ends';
 	}

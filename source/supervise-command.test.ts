@@ -1067,6 +1067,50 @@ test("a Codex prompt whose options can't be told from its command is held with E
 		}
 });
 
+test('a Codex prompt whose question a narrow pane wraps is approved with y', async () => {
+	const h = await harness([fixture('codex-179-permission-command-narrow')]);
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(h.pressed).toStrictEqual([['y']]);
+});
+
+test('a Codex prompt that leaves out lines of its command, or files of its edit, is held with Escape', async () => {
+	for (const [name, part] of [
+		['codex-179-permission-command-cut', 'command'],
+		['codex-179-permission-patch-cut', 'file list'],
+	] as const) {
+		const h = await harness([fixture(name)]);
+		expect(await h.run('answer', 'STA-1', '--option', '1'), name).toBe(0);
+		expect(h.pressed, name).toStrictEqual([['Escape']]);
+		expect(h.classified, name).toStrictEqual([]);
+		expect(h.holds.load('h1'), name).toMatchObject({
+			approvable: false,
+			reason: `part of the ${part} is hidden on screen, so the call can't be read`,
+		});
+
+		const state = await harness([fixture(name)]);
+		expect(await state.run('state', 'STA-1'), name).toBe(0);
+		expect(state.out.join('\n'), name).toContain('(lines hidden)');
+	}
+});
+
+test("a Codex edit whose file's path wraps is held, since the break may hide which file it is", async () => {
+	const h = await harness([
+		codexPrompt(
+			'  Destination:',
+			`  ${worktree}/.claude/`,
+			'  settings.json',
+			'',
+			CODEX_YES,
+			CODEX_NO,
+		).replace('run the following command', 'make the following edits'),
+	]);
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(h.pressed).toStrictEqual([['Escape']]);
+	expect(h.holds.load('h1')?.reason).toBe(
+		"a file's path wraps in this pane, so it can't be read for certain",
+	);
+});
+
 test("--force chooses no option on a Codex prompt whose options can't be told from its command", async () => {
 	const screen = codexPrompt(
 		'  $ ls # x',
