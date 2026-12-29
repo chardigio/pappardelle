@@ -434,6 +434,8 @@ test.each([
 		files.set(HOOK_PYTHON, '/still/there/python3\n');
 		expect(await installPlugin(deps)).toBe(0);
 		expect(files.get(HOOK_PYTHON)).toBe('/still/there/python3\n');
-		expect(printed[0]).toContain(reason);
+		expect(printed[0]).toBe(
+			`Did not record python3 for the Pappardelle hooks: ${reason}. They run on the Python recorded before, or on python3 from PATH where there is none.`,
+		);
 	},
 );

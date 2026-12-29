@@ -28,7 +28,11 @@ function hookMachine() {
 		run(...args: string[]) {
 			const {stdout, stderr, status} = spawnSync(LAUNCHER, args, {
 				encoding: 'utf8',
-				env: {HOME: home, PATH: `${dir}/bin:/usr/bin:/bin`},
+				env: {
+					HOME: home,
+					PATH: `${dir}/bin:/usr/bin:/bin`,
+					python: '/bin/echo',
+				},
 				input: '{"hook_event_name":"Stop"}\nsecond line',
 			});
 			return {stdout, stderr, status};
@@ -61,7 +65,7 @@ test('a hook runs python3 from PATH once the recorded interpreter is gone', () =
 	});
 });
 
-test('a hook runs python3 from PATH where no interpreter was recorded', () => {
+test('a hook runs python3 from PATH where no interpreter was recorded, whatever $python holds', () => {
 	expect(hookMachine().run('hook.py')).toStrictEqual({
 		stdout: 'from PATH: hook.py\n',
 		stderr: '',
@@ -83,7 +87,8 @@ test("every Python hook of the plugin goes through the launcher, not PATH's pyth
 	}
 });
 
-test('the install records the interpreter behind a shim', async () => {
+/** What the install records and prints first where python3 is `script`, given a real Python. */
+async function installWith(script: (python: string) => string) {
 	// The first that runs: a mise shim refuses to under the run's HOME.
 	const PATH = process.env['PATH'] ?? '';
 	const python = PATH.split(path.delimiter)
@@ -97,17 +102,40 @@ test('the install records the interpreter behind a shim', async () => {
 		)
 		.find(Boolean)!;
 
-	const dir = tempDir('hook-python-shim-');
-	executable(path.join(dir, 'python3'), `exec "${python}" "$@"`);
+	const dir = tempDir('hook-python-install-');
+	executable(path.join(dir, 'python3'), script(python));
 	setTestEnv('PATH', `${dir}:${PATH}`);
 	const hookPythonPath = path.join(dir, '.pappardelle', 'hook-python');
+	const printed: string[] = [];
 	await installPlugin({
 		...defaultPluginInstallDeps('/unused'),
 		hookPythonPath,
 		agyConfigDir: path.join(dir, 'no-agy'),
 		run: () => ({kind: 'not-found'}),
-		print() {},
+		print: line => printed.push(line),
 		isLinkedWorktree: () => false,
 	});
-	expect(fs.readFileSync(hookPythonPath, 'utf8')).toBe(`${python}\n`);
+	return {
+		python,
+		recorded: fs.existsSync(hookPythonPath)
+			? fs.readFileSync(hookPythonPath, 'utf8')
+			: undefined,
+		printed: printed[0],
+	};
+}
+
+test('the install records the interpreter behind a shim', async () => {
+	const {python, recorded} = await installWith(real => `exec "${real}" "$@"`);
+	expect(recorded).toBe(`${python}\n`);
+});
+
+test('the install does not record a Python too old for the hooks', async () => {
+	const {recorded, printed} = await installWith(
+		real => `exec "${real}" -c "import sys; sys.version_info = (3, 8, 0)
+$2"`,
+	);
+	expect(recorded).toBeUndefined();
+	expect(printed).toContain(
+		'it is Python 3.8, and the hooks need 3.9 or newer',
+	);
 });

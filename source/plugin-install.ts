@@ -90,7 +90,7 @@ export async function installPlugin(deps: PluginInstallDeps): Promise<number> {
 	return outcomes.has('failed') ? 1 : 0;
 }
 
-/** Without a record the hooks run python3 from PATH, so failing here is no failed install. */
+/** The hooks run without a new record, so failing here is no failed install. */
 async function recordHookPython(deps: PluginInstallDeps): Promise<void> {
 	const result = deps.runPython(HOOK_PYTHON_PROBE);
 	const python = succeeded(result) ? result.stdout.trim() : '';
@@ -107,7 +107,7 @@ async function recordHookPython(deps: PluginInstallDeps): Promise<void> {
 				? result.stderr.trim()
 				: 'it did not say';
 	deps.print(
-		`Could not tell which Python python3 runs: ${reason}. The Pappardelle hooks run python3 from PATH.`,
+		`Did not record python3 for the Pappardelle hooks: ${reason}. They run on the Python recorded before, or on python3 from PATH where there is none.`,
 	);
 }
 
