@@ -38,6 +38,15 @@ const CODEX_SESSION_EVENTS: Array<[event: string, matcher?: string]> = [
 	['UserPromptSubmit'],
 ];
 
+// Prints the interpreter behind python3, past any version manager's shim. The
+// hooks subscript the built-in collection types, which 3.8 can't.
+const HOOK_PYTHON_PROBE = `
+import sys
+if sys.version_info < (3, 9):
+    sys.exit("it is Python %d.%d, and the hooks need 3.9 or newer" % sys.version_info[:2])
+print(sys.executable)
+`;
+
 export type PluginInstallDeps = {
 	/** `quiet` hides the command's output from the user. */
 	run: (command: string, args: string[], quiet?: boolean) => ProcessOutcome;
@@ -45,6 +54,10 @@ export type PluginInstallDeps = {
 	settingsPath: string;
 	codexHooksPath: string;
 	agyConfigDir: string;
+	/** Where hooks/run-python.sh reads which interpreter to run. */
+	hookPythonPath: string;
+	/** Runs `code` with the python3 on PATH. */
+	runPython: (code: string) => ProcessOutcome;
 	readFile: (file: string) => Promise<string | undefined>;
 	writeFile: (file: string, content: string) => Promise<void>;
 	/** Whether anything, a dangling symlink included, is at the path. */
@@ -60,6 +73,7 @@ export type PluginInstallDeps = {
 type Outcome = 'installed' | 'skipped' | 'failed';
 
 export async function installPlugin(deps: PluginInstallDeps): Promise<number> {
+	await recordHookPython(deps);
 	const outcomes = new Set([
 		await installForClaude(deps),
 		await installForCodex(deps),
@@ -74,6 +88,27 @@ export async function installPlugin(deps: PluginInstallDeps): Promise<number> {
 	}
 
 	return outcomes.has('failed') ? 1 : 0;
+}
+
+/** Without a record the hooks run python3 from PATH, so failing here is no failed install. */
+async function recordHookPython(deps: PluginInstallDeps): Promise<void> {
+	const result = deps.runPython(HOOK_PYTHON_PROBE);
+	const python = succeeded(result) ? result.stdout.trim() : '';
+	if (path.isAbsolute(python)) {
+		await deps.writeFile(deps.hookPythonPath, `${python}\n`);
+		deps.print(`The Pappardelle hooks run on ${python}.`);
+		return;
+	}
+
+	const reason =
+		result.kind === 'not-found'
+			? 'it is not on PATH'
+			: result.kind === 'exited' && result.stderr.trim()
+				? result.stderr.trim()
+				: 'it did not say';
+	deps.print(
+		`Could not tell which Python python3 runs: ${reason}. The Pappardelle hooks run python3 from PATH.`,
+	);
 }
 
 function skipMissing(
@@ -149,14 +184,9 @@ async function installForCodex(deps: PluginInstallDeps): Promise<Outcome> {
 
 async function installCodexSessionHook(deps: PluginInstallDeps): Promise<void> {
 	const file = deps.codexHooksPath;
-	const script = path.join(
-		deps.repoDir,
-		'plugins',
-		'pappardelle',
-		'hooks',
-		CODEX_SESSION_HOOK,
-	);
-	const command = `python3 "${script}"`;
+	const hooksDir = path.join(deps.repoDir, 'plugins', 'pappardelle', 'hooks');
+	const script = path.join(hooksDir, CODEX_SESSION_HOOK);
+	const command = `"${path.join(hooksDir, 'run-python.sh')}" "${script}"`;
 	const original = await deps.readFile(file);
 	let settings: HookSettings;
 	try {
@@ -390,6 +420,13 @@ export function defaultPluginInstallDeps(
 		settingsPath: path.join(claudeDir, 'settings.json'),
 		codexHooksPath: path.join(codexHome(process.env), 'hooks.json'),
 		agyConfigDir: path.join(homedir(), '.gemini', 'config'),
+		hookPythonPath: path.join(homedir(), '.pappardelle', 'hook-python'),
+		// From home, since a shim picks the version the directory it runs in pins.
+		runPython: code =>
+			runProcessSync('python3', ['-c', code], {
+				cwd: homedir(),
+				timeoutMs: 10_000,
+			}),
 		run(command, args, quiet) {
 			return runProcessSync(command, args, {
 				stdin: quiet ? 'ignore' : 'inherit',

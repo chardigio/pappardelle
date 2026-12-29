@@ -56,6 +56,7 @@ for packaging choices and performance measurements.
 | `~/.pappardelle/state.db`               | [State database](pappardelle-config.md#state-database): open spaces, their identities and state, schedules and the rest |
 | `~/.pappardelle/status-1.sock`          | [Status daemon](pappardelle-config.md#status-daemon) socket                                                             |
 | `~/.pappardelle/logs/`                  | Daily TUI log files (7-day retention)                                                                                   |
+| `~/.pappardelle/hook-python`            | The Python the [agent hooks](docs/agents-and-mcp.md#agent-hooks) run on                                                 |
 | `~/.worktrees/`                         | Git worktrees for all workspaces                                                                                        |
 
 ## Running tests

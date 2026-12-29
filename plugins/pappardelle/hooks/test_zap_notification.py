@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -57,7 +58,7 @@ class TestSendZap:
 class TestMainLogic:
     """Test the main() dispatch logic by simulating stdin and env."""
 
-    def _run_main(self, input_data: dict, ntfy_topic: str | None = "test-topic") -> MagicMock:
+    def _run_main(self, input_data: dict, ntfy_topic: Optional[str] = "test-topic") -> MagicMock:
         """Helper to run main() with mocked stdin and env."""
         import io
 

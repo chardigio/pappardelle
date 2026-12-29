@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 # Import shared helpers from sibling modules (same directory)
 _hooks_dir = Path(__file__).parent
@@ -78,7 +78,7 @@ def get_issue_key() -> Optional[str]:
     return row.key if row and row.key != MAIN_KEY else None
 
 
-def format_question_answer(tool_input: dict, tool_response: dict | str) -> str:
+def format_question_answer(tool_input: dict, tool_response: Union[dict, str]) -> str:
     """Format the question and answer as a markdown comment.
 
     Args:

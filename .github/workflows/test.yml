@@ -196,7 +196,13 @@ jobs:
         run: ./scripts/test-install-shim.sh
 
   python-tests:
-    name: Python Tests
+    name: Python Tests (${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest the hooks run on (HOOK_PYTHON_PROBE in
+        # source/plugin-install.ts) and a current one.
+        python: ['3.9', '3.13']
     runs-on: ubuntu-latest
 
     steps:
@@ -213,7 +219,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python }}
 
       # The hook tests that start tmux skip without it.
       - name: Install tmux

@@ -630,6 +630,8 @@ const subcommands = {
 	    ~/.codex/hooks.json at the install.
 	  agy: links ~/.gemini/config/plugins/pappardelle to the install. Restart
 	    open agy sessions to load it (agy has no /reload-plugins).
+	Records the Python that python3 runs in ~/.pappardelle/hook-python, so the
+	hooks start without a version manager's shim.
 	Files it changes are backed up to <file>.pappardelle.bak first.
 `,
 	},
