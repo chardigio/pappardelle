@@ -8,12 +8,13 @@ Status is the exception: it goes to the status daemon (status_socket.py) and
 is stored nowhere.
 """
 
+import importlib.util
 import os
 import time
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, Callable, NamedTuple, Optional, Sequence
 
 # A hook runs inside the agent's turn, so it gives up on a busy database
 # quickly.
@@ -26,29 +27,21 @@ Statements = Sequence[tuple[str, Sequence[Any]]]
 MAIN_KEY = "main"
 
 
-def state_dir() -> Path:
-    return Path.home() / ".pappardelle"
+def _load_state_paths() -> Any:
+    """state_paths.py, loaded by path as the hook scripts load this module."""
+    spec = importlib.util.spec_from_file_location("state_paths", Path(__file__).parent / "state_paths.py")
+    if spec is None or spec.loader is None:
+        raise ImportError("Could not load state_paths")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def state_db_path(environ: Mapping[str, str] = os.environ) -> str:
-    """The database, where readStateSettings (source/state-env.ts) puts it."""
-    return environ.get("PAPPARDELLE_STATE_DB") or str(state_dir() / "state.db")
-
-
-# The number is the protocol's (STATUS_SOCKET_NAME in source/state-db.ts).
-STATUS_SOCKET_NAME = "status-1.sock"
-
-
-def status_socket_path(environ: Mapping[str, str] = os.environ) -> str:
-    """The status daemon's socket.
-
-    It is beside the database unless PAPPARDELLE_STATUS_SOCKET names another
-    place, so whatever moves the database moves the daemon with it, as in
-    readStateSettings (source/state-env.ts).
-    """
-    return environ.get("PAPPARDELLE_STATUS_SOCKET") or os.path.join(
-        os.path.dirname(state_db_path(environ)), STATUS_SOCKET_NAME
-    )
+_state_paths = _load_state_paths()
+state_dir = _state_paths.state_dir
+state_db_path = _state_paths.state_db_path
+status_socket_path = _state_paths.status_socket_path
+STATUS_SOCKET_NAME = _state_paths.STATUS_SOCKET_NAME
 
 
 def _log_failure(message: str) -> None:

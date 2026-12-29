@@ -482,6 +482,35 @@ class TestStatusDetermination:
 
         assert self._pending() == {}
 
+    def test_a_start_that_arrives_after_its_finish_is_not_kept(self):
+        """The hooks run async, so a call's PreToolUse can finish after its PostToolUse."""
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
+
+        self._run_hook_with_input(self._recorded("claude-post-edit.json"))
+        self._run_hook_with_input(self._recorded("claude-pre-edit.json"))
+
+        assert list(self._pending()) == ["toolu_01DVtABBtqjz3uV1NEYzQVfM.json"]
+
+    def test_a_late_new_turn_keeps_the_calls_that_started_after_it(self):
+        """UserPromptSubmit runs async, so it can finish after the turn's first call started."""
+        with patch.object(update_status_module, "event_time_ms", return_value=2000):
+            self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
+        with patch.object(update_status_module, "event_time_ms", return_value=3000):
+            self._run_hook_with_input(self._recorded("claude-pre-edit.json"))
+
+        with patch.object(update_status_module, "event_time_ms", return_value=2500):
+            self._run_hook_with_input(self._create_hook_input(hook_event="UserPromptSubmit"))
+
+        assert list(self._pending()) == ["toolu_015GPTuS9WiyVQmp2okjLeRx.json"]
+
+    def test_the_status_carries_the_time_of_the_event_not_of_the_send(self):
+        """The daemon orders async hooks by it (StatusHub.receive in source/status-hub.ts)."""
+        with patch.object(update_status_module, "event_time_ms", return_value=1234):
+            result = self._run_hook_with_input(self._create_hook_input(hook_event="Stop"))
+
+        assert result is not None
+        assert result["lastUpdate"] == 1234
+
     def test_an_id_that_could_leave_the_directory_is_not_kept(self):
         self._run_hook_with_input(self._recorded("claude-pre-bash.json", tool_use_id="../../escape"))
 

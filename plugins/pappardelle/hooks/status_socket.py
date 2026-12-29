@@ -4,9 +4,14 @@ A hook reports its status to the daemon, which keeps it in memory and pushes
 it to the rails. Nothing is written to disk.
 """
 
+from __future__ import annotations
+
 import json
 import socket
-from typing import Any
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any
 
 # A hook runs inside the agent's turn. A daemon that is there accepts at once,
 # so a longer wait would only delay the agent when the daemon is stopped.

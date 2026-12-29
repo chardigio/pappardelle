@@ -27,6 +27,31 @@ test('a hook record replaces the one under its status key', () => {
 	]);
 });
 
+test('a hook record that is older than the held one is dropped, so async hooks that finish out of order cannot put a finished turn back to work', () => {
+	const hub = new StatusHub<string>('daemon');
+	hub.receive('reader', {type: 'subscribe', repo: 'repo'});
+	const stop = {...hookState('repo-A', 'waiting_for_input'), lastUpdate: 2000};
+	hub.receive('hook', {type: 'hook', state: stop});
+	const latePreToolUse = {
+		...hookState('repo-A', 'running_tool'),
+		lastUpdate: 1500,
+	};
+
+	expect(
+		hub.receive('hook', {type: 'hook', state: latePreToolUse}),
+	).toStrictEqual([]);
+	expect(stateOf(hub, 'repo').hooks).toStrictEqual([stop]);
+});
+
+test('a hook record as old as the held one replaces it, as hooks that stamp the same millisecond arrive in order', () => {
+	const hub = new StatusHub<string>('daemon');
+	hub.receive('hook', {type: 'hook', state: hookState('repo-A')});
+	const latest = hookState('repo-A', 'waiting_for_input');
+	hub.receive('hook', {type: 'hook', state: latest});
+
+	expect(stateOf(hub, 'repo').hooks).toStrictEqual([latest]);
+});
+
 test('a restored hook record fills a key the daemon holds nothing for, and never replaces one as recent', () => {
 	const hub = new StatusHub<string>('daemon');
 	hub.receive('reader', {type: 'subscribe', repo: 'repo'});

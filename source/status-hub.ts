@@ -48,6 +48,13 @@ export class StatusHub<Subscriber> {
 	): Array<Delivery<Subscriber>> {
 		switch (message.type) {
 			case 'hook': {
+				// The hooks run async, so two events of one agent can arrive in
+				// either order. Each carries the time its event happened
+				// (plugins/pappardelle/hooks/event_time.py), and an older one
+				// must not replace a newer: a tool call's start that arrives
+				// after the turn's Stop would show an idle agent as running.
+				const held = this.hooks.get(message.state.workspaceName);
+				if (held && held.lastUpdate > message.state.lastUpdate) return [];
 				this.hooks.set(message.state.workspaceName, message.state);
 				return this.toAll(message);
 			}
