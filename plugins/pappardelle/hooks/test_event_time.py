@@ -12,8 +12,11 @@ assert _spec is not None and _spec.loader is not None
 event_time = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(event_time)
 
-# Linux knows the boot time to the second and a start to the clock tick.
-TOLERANCE_MS = 1100
+# The process sleeps 1.5 s before it asks, and a loaded machine starts one late.
+LATE_MS = 1100
+# Never early by more than a clock tick: the TUI takes a report from before
+# the agent's launch as an earlier agent's (claudeHookStarted in source/agent-start.ts).
+EARLY_MS = 50
 
 
 def _start_of_new_process() -> int:
@@ -34,7 +37,7 @@ def test_the_start_of_a_process_is_when_it_was_started_not_when_it_asks():
 
     start = _start_of_new_process()
 
-    assert before - TOLERANCE_MS <= start <= before + TOLERANCE_MS
+    assert before - EARLY_MS <= start <= before + LATE_MS
 
 
 def test_processes_started_in_order_have_start_times_in_order():

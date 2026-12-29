@@ -328,16 +328,19 @@ storeTest(
 	'an active status goes unknown after ten minutes without a report, a stable one never does',
 	async s => {
 		const stale = Date.now() - ACTIVE_STATUS_TIMEOUT - 1;
+		// A space for each status: the daemon keeps the report of the latest
+		// event, so one space cannot go back to a stale time.
 		for (const status of ACTIVE_STATUSES) {
-			await writeClaudeStatus(s, session('STA-1', status, {lastUpdate: stale}));
-			expect(await s.daos.claudeStatus.read('STA-1')).toStrictEqual({
+			const key = `STA-${status}`;
+			await writeClaudeStatus(s, session(key, status, {lastUpdate: stale}));
+			expect(await s.daos.claudeStatus.read(key)).toStrictEqual({
 				status: 'unknown',
 			});
 			await writeClaudeStatus(
 				s,
-				session('STA-1', status, {lastUpdate: stale + 60_000}),
+				session(key, status, {lastUpdate: stale + 60_000}),
 			);
-			expect(await s.daos.claudeStatus.read('STA-1')).toStrictEqual({
+			expect(await s.daos.claudeStatus.read(key)).toStrictEqual({
 				status,
 				tool: undefined,
 				lastUpdate: stale + 60_000,

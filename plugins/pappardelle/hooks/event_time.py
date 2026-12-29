@@ -51,9 +51,12 @@ def _darwin_start_ms(pid: int) -> Optional[int]:
 def _linux_start_ms(pid: int) -> Optional[int]:
     with open(f"/proc/{pid}/stat") as stat:
         ticks = int(stat.read().rpartition(")")[2].split()[_STARTTIME_AFTER_COMMAND])
-    with open("/proc/stat") as stat:
-        boot = next(int(line.split()[1]) for line in stat if line.startswith("btime "))
-    return boot * 1000 + ticks * 1000 // os.sysconf("SC_CLK_TCK")
+    # starttime counts from boot. /proc/stat has the boot time only to the
+    # second, which would put the start up to a second early, before the
+    # launch of the agent that the TUI compares it with (claudeHookStarted in
+    # source/agent-start.ts). The two clocks give it to the tick.
+    since_start = time.clock_gettime(time.CLOCK_BOOTTIME) - ticks / os.sysconf("SC_CLK_TCK")
+    return int((time.time() - since_start) * 1000)
 
 
 def process_start_ms(pid: Optional[int] = None) -> Optional[int]:
@@ -64,7 +67,7 @@ def process_start_ms(pid: Optional[int] = None) -> Optional[int]:
             return _darwin_start_ms(pid)
         if sys.platform == "linux":
             return _linux_start_ms(pid)
-    except (OSError, ValueError, IndexError, StopIteration, AttributeError):
+    except (OSError, ValueError, IndexError, AttributeError):
         pass
     return None
 
