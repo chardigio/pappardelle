@@ -200,10 +200,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest the hooks run on (HOOK_PYTHON_PROBE in
-        # source/plugin-install.ts) and a current one.
-        python: ['3.9', '3.13']
-    runs-on: ubuntu-latest
+        include:
+          # The oldest Python the hooks run on: HOOK_PYTHON_PROBE in
+          # source/plugin-install.ts. Move both together. setup-python has no
+          # 3.9 for Ubuntu past 24.04.
+          - python: '3.9'
+            os: ubuntu-24.04
+          - python: '3.13'
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout repository
