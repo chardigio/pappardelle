@@ -34,3 +34,29 @@ export function workspaceTitleRuns(header: {
 			: []),
 	];
 }
+
+/**
+ * The diagnostics for a host that draws the pane borders natively. That host
+ * has no frame title for the short `✗ 2` form, so the badge spells the counts
+ * out in words at the right end of the title row.
+ */
+export function diagnosticsBadgeRuns(header: {
+	isStandalone: boolean;
+	errorCount: number;
+	noticeCount: number;
+}): Run[] {
+	const plural = (count: number, noun: string) =>
+		`${count} ${noun}${count === 1 ? '' : 's'}`;
+	const parts = [
+		header.isStandalone ? 'Standalone' : '',
+		header.errorCount > 0 ? plural(header.errorCount, 'error') : '',
+		header.noticeCount > 0 ? plural(header.noticeCount, 'notice') : '',
+	].filter(Boolean);
+	if (parts.length === 0) return [];
+	return [
+		{
+			text: `${parts.join(' · ')} (e)`,
+			fg: terminalColor(header.errorCount > 0 ? 'red' : 'yellow'),
+		},
+	];
+}

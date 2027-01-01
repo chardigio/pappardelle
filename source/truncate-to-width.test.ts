@@ -10,7 +10,11 @@
 import {test, expect} from 'bun:test';
 import {TextBuffer, type WidthMethod} from '@opentui/core';
 import {displayWidth} from './text-measure.ts';
-import {truncateRunsToWidth, truncateToWidth} from './truncate-to-width.ts';
+import {
+	alignRunsRight,
+	truncateRunsToWidth,
+	truncateToWidth,
+} from './truncate-to-width.ts';
 
 test('short text is returned unchanged', () => {
 	expect(truncateToWidth('Migrate the VPC', 40, 'unicode')).toBe(
@@ -196,4 +200,34 @@ test('native layouts per cut title do not grow with the title', () => {
 	);
 	expect(short > 0).toBe(true);
 	expect(long).toBe(short);
+});
+
+const line = (runs: Array<{text: string}>) =>
+	runs.map(run => run.text).join('');
+const badge: Array<{text: string; fg?: string}> = [
+	{text: '2 errors (e)', fg: 'red'},
+];
+
+test('a trailing group that fits is pushed against the right edge', () => {
+	const out = alignRunsRight([{text: 'stardust-labs'}], badge, 40, 'unicode');
+	expect(line(out)).toBe('stardust-labs' + ' '.repeat(15) + '2 errors (e)');
+	expect(out.at(-1)).toEqual(badge[0]!);
+});
+
+test('the lead gives up its cells first and keeps a gap before the trailing group', () => {
+	const out = alignRunsRight([{text: 'stardust-labs'}], badge, 22, 'unicode');
+	expect(line(out)).toBe('stardust… 2 errors (e)');
+	expect(Bun.stringWidth(line(out))).toBe(22);
+});
+
+test('a trailing group wider than the line is cut, and the lead is dropped', () => {
+	expect(
+		line(alignRunsRight([{text: 'stardust-labs'}], badge, 8, 'unicode')),
+	).toBe('2 error…');
+});
+
+test('with no trailing group the lead is only truncated', () => {
+	expect(
+		line(alignRunsRight([{text: 'stardust-labs'}], [], 8, 'unicode')),
+	).toBe('stardus…');
 });

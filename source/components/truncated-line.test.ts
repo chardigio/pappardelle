@@ -29,6 +29,34 @@ test('a line that does not fit ends in an ellipsis, and widening restores it', a
 	expect().pass();
 });
 
+const titled = (width: number) =>
+	React.createElement(
+		'box',
+		{flexDirection: 'row', width, height: 1},
+		React.createElement(TruncatedLine, {
+			runs: [{text: 'stardust-labs'}],
+			trailing: [{text: '2 errors (e)'}],
+		}),
+	);
+
+test('a trailing group sits at the right edge, and the title is cut before it', async () => {
+	const view = await render(titled(40), {width: 60, height: 1});
+	teardown(async () => {
+		await view.unmount();
+	});
+	await until(
+		() =>
+			view.lastFrame() === 'stardust-labs' + ' '.repeat(15) + '2 errors (e)',
+		{frame: view.lastFrame},
+	);
+
+	await view.rerender(titled(22));
+	await until(() => view.lastFrame() === 'stardust… 2 errors (e)', {
+		frame: view.lastFrame,
+	});
+	expect().pass();
+});
+
 test('the help legend is cut with an ellipsis inside a narrow overlay', async () => {
 	const width = 40;
 	const view = await render(
