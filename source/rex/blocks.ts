@@ -62,6 +62,7 @@ export type RexSessionSummary = {
 };
 
 export type RexSessionClient = {
+	client_id: string;
 	connection_state?: string;
 	info?: {name?: string};
 };

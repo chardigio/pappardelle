@@ -24,6 +24,7 @@ import {
 	type HostHarness,
 } from '../../test/helpers/host-contract.ts';
 import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
+import {attachRexApp} from '../../test/helpers/rex-app.ts';
 import {
 	stubbornCommand,
 	writtenPid,
@@ -2421,8 +2422,8 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 	30_000,
 );
 
-test('a single-pane viewer is the phone app still attached to the session', async () => {
-	const fake = fakeRex({clients: [DESKTOP_APP]});
+test('the single-pane viewer is the phone app while the rail is its pane', async () => {
+	const fake = fakeRex({clients: [DESKTOP_APP, PHONE_APP]});
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
@@ -2431,14 +2432,84 @@ test('a single-pane viewer is the phone app still attached to the session', asyn
 		REX_BLOCK: railBlockId,
 	});
 	const session = await readySession(backend.layout);
+	const rail = fake.sessions.get(sessionId)!.blocks.get(railBlockId)!;
+	const viewerWith = async (owner: string | undefined) => {
+		rail.owner = owner;
+		return session.singlePaneViewer!();
+	};
 
-	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
-	fake.setClients([DESKTOP_APP, PHONE_APP]);
-	expect(await session.singlePaneViewer!()).toEqual({kind: 'attached'});
+	expect(await viewerWith(undefined)).toEqual({kind: 'absent'});
+	expect(await viewerWith(DESKTOP_APP.client_id)).toEqual({kind: 'absent'});
+	expect(await viewerWith(PHONE_APP.client_id)).toEqual({kind: 'viewing'});
+	expect(await viewerWith(DESKTOP_APP.client_id)).toEqual({kind: 'absent'});
+
 	fake.setClients([DESKTOP_APP, {...PHONE_APP, connectionState: 'lost'}]);
-	expect(await session.singlePaneViewer!()).toEqual({kind: 'absent'});
+	expect(await viewerWith(PHONE_APP.client_id)).toEqual({kind: 'absent'});
 	fake.sessions.delete(sessionId);
 	expect(await session.singlePaneViewer!()).toMatchObject({
 		kind: 'unavailable',
 	});
 });
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server: the single-pane viewer follows the rail between a desktop and a phone',
+	async () => {
+		const iso = await startIsolatedRex();
+		const created = await iso.client.call<{
+			session_id: string;
+			initial_windows: Array<{block_ids: string[]}>;
+		}>('session.create', {
+			label: dedicatedSessionLabel(space.repo),
+			initial_windows: [
+				{
+					layout: {
+						block: {
+							flavor: REX_TERMINAL_FLAVOR,
+							options: {
+								shell: 'none',
+								login: false,
+								command: ['/bin/sh', '-c', 'exec sleep 60'],
+							},
+						},
+					},
+				},
+			],
+		});
+		if (!created.ok) throw new Error(created.failure.message);
+		const sessionId = created.value.session_id;
+		const railBlockId = created.value.initial_windows[0]!.block_ids[0]!;
+		const backend = await rexBackendOn(iso.client, {
+			...iso.env,
+			REX_SESSION: sessionId,
+			REX_BLOCK: railBlockId,
+		});
+		const session = await readySession(backend.layout);
+		const viewer = async () => {
+			const {kind} = await session.singlePaneViewer!();
+			return kind;
+		};
+
+		const phone = await attachRexApp(iso, sessionId, 'rexling');
+		expect(await viewer()).toBe('absent');
+		await phone.take(railBlockId);
+		expect(await viewer()).toBe('viewing');
+
+		const desktop = await attachRexApp(iso, sessionId, 'Rex Rune');
+		expect(await viewer()).toBe('viewing');
+		await desktop.take(railBlockId);
+		expect(await viewer()).toBe('absent');
+		await phone.take(railBlockId);
+		expect(await viewer()).toBe('viewing');
+
+		phone.drop();
+		await until(async () => (await viewer()) === 'absent', {
+			what: 'Rex to notice the phone went',
+		});
+		const back = await phone.reconnect();
+		expect(back.clientId).toBe(phone.clientId);
+		expect(await viewer()).toBe('viewing');
+		await desktop.take(railBlockId);
+		expect(await viewer()).toBe('absent');
+	},
+	30_000,
+);

@@ -71,6 +71,7 @@ import {
 	isAbsent,
 	outcomeOf,
 	succeeded,
+	type RexFailure,
 	type RexResult,
 } from './failure.ts';
 import {
@@ -2151,14 +2152,25 @@ function rexLayoutSession(init: {
 		},
 
 		async singlePaneViewer(): Promise<ViewerOutcome> {
-			const clients = await listSessionClients(sessionId, client);
-			if (!clients.ok) {
-				const reason = describeFailure(clients.failure);
-				log.warn(`Could not list the session's clients: ${reason}`);
+			// An app takes a pane before it sends a click there, so after a tap the
+			// rail's owner is the app it came from.
+			const [size, clients] = await Promise.all([
+				readBlockSize(sessionId, railBlockId, client),
+				listSessionClients(sessionId, client),
+			]);
+			const unavailable = (failure: RexFailure): ViewerOutcome => {
+				const reason = describeFailure(failure);
+				log.warn(`Could not tell which app the rail is open in: ${reason}`);
 				return {kind: 'unavailable', reason};
-			}
-			return clients.value.some(c => c.info?.name === SINGLE_PANE_APP)
-				? {kind: 'attached'}
+			};
+
+			if (!size.ok) return unavailable(size.failure);
+			if (!clients.ok) return unavailable(clients.failure);
+			const {owner} = size.value;
+			return clients.value.some(
+				c => c.client_id === owner && c.info?.name === SINGLE_PANE_APP,
+			)
+				? {kind: 'viewing'}
 				: {kind: 'absent'};
 		},
 

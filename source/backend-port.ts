@@ -67,8 +67,8 @@ export type LiveSpaces =
 	| {kind: 'live'; keys: ReadonlySet<string>}
 	| Unavailable;
 export type MaintenanceOutcome = {kind: 'done'; changed: number} | Unavailable;
-/** `attached`: an app that shows one pane at a time, such as a phone's, is viewing the rail's session. */
-export type ViewerOutcome = {kind: 'attached'} | {kind: 'absent'} | Unavailable;
+/** `viewing`: the app the rail is open in shows one pane at a time, as a phone's does. */
+export type ViewerOutcome = {kind: 'viewing'} | {kind: 'absent'} | Unavailable;
 
 // ---- Reading and typing ----
 

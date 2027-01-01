@@ -50,6 +50,8 @@ export type FakeRexBlock = {
 	restoredShell: boolean;
 	/** The program in front of the block's command, `cat` unless a test says. */
 	foreground?: string;
+	/** The id of the client that claimed it. */
+	owner?: string;
 };
 
 export type FakeRexResumeRecord = {
@@ -1238,7 +1240,7 @@ export function fakeRex(options: FakeRexOptions = {}) {
 						rows: blk.rows,
 						cell_width_px: 8,
 						cell_height_px: 16,
-						owner: null,
+						owner: blk.owner ?? null,
 					};
 					return succeeded(size as T);
 				}
