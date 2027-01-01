@@ -1,0 +1,20 @@
+
+ [38;5;174m▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code [0m[38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀  [38;5;248mOpus 5.6 · Claude Ultra[39m
+[38;5;248m [38;5;174m▝▝   ▝▝   [38;5;248m/w/STA-1[39m
+
+
+
+
+
+
+
+              [38;5;248mctrl+g to edit in Sublime Text[39m
+[38;5;244m─── [38;5;248m↑ 6 more [38;5;244m─────────────────────── starbot ─
+  [39mThe text is long only so that it takes
+  some rows in the input box. Change nothing
+  and wait. Do not use a skill. Do not
+  explain the message. Reply with only the
+  two letters OK and nothing more.
+[38;5;244m──────────────────────────────────────────────
+  [38;5;220m⏵⏵ auto mode on[39m [38;5;248m(shift+tab to cycle)[39m

@@ -681,6 +681,43 @@ test('a slash command sent to agy outside vim insert mode dismisses the completi
 	expect(keySequence).toStrictEqual(['Escape', 'Enter']);
 });
 
+// In a short pane a message is taller than the input box, so Claude scrolls it:
+// its first line and the `❯` go, and the rule over the box counts the rows above.
+// Read as no box at all, the message was pasted, got no Enter and was reported
+// failed.
+test('a message taller than the input box is submitted', async () => {
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen: ({pasted, enters}) =>
+			agentScreenFixture(
+				pasted && enters === 0
+					? 'claude-358-message-scrolled-46'
+					: 'claude-placeholder',
+			),
+	});
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'sent',
+	);
+	expect(enters(calls)).toBe(1);
+});
+
+test('a message taller than the input box that no Enter submits is unsubmitted, and a retry types nothing', async () => {
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen: ({pasted}) =>
+			agentScreenFixture(
+				pasted ? 'claude-358-message-scrolled-46' : 'claude-placeholder',
+			),
+	});
+	const send = async () =>
+		sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep});
+	expect(await send()).toBe('unsubmitted');
+	expect(enters(calls)).toBe(2);
+	const typed = calls.length;
+	expect(await send()).toBe('draft');
+	expect(calls).toHaveLength(typed);
+});
+
 test('a send whose text stays in the box after two Enters is unsubmitted', async () => {
 	const {runner, calls} = makeRunner({
 		sessions: ['agent-r-STA-1'],
