@@ -124,7 +124,9 @@ Before launching a Codex agent, Pappardelle starts Codex's app-server daemon (`c
 
 ## Agent hooks
 
-Defined in [`plugins/pappardelle/hooks/hooks.json`](../plugins/pappardelle/hooks/hooks.json) (Claude Code), [`plugins/pappardelle/hooks.json`](../plugins/pappardelle/hooks.json) (agy), and `~/.codex/hooks.json` (Codex):
+Defined in [`plugins/pappardelle/hooks/hooks.json`](../plugins/pappardelle/hooks/hooks.json) (Claude Code), [`plugins/pappardelle/hooks.json`](../plugins/pappardelle/hooks.json) (agy), and `~/.codex/hooks.json` (Codex).
+
+Each Python hook starts through [`run-python.sh`](../plugins/pappardelle/hooks/run-python.sh), which runs it on the interpreter recorded in `~/.pappardelle/hook-python`. `pappardelle plugin install` records what the `python3` on `PATH` really runs, because a version manager's shim (mise, pyenv, asdf) can add over 100 ms to every hook. When that interpreter is gone, or none was recorded, the hooks run `python3` from `PATH`; `pappardelle plugin install` records it again.
 
 | Hook                           | Trigger                                                                       | What it does                                                                                                                                                                                                                                                             |
 | ------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

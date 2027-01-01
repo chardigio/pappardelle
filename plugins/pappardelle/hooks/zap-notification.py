@@ -21,7 +21,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 PAPPARDELLE_NTFY_TOPIC = os.environ.get("PAPPARDELLE_NTFY_TOPIC")
 TERMIUS_DEEPLINK = "termius://terminal"
@@ -47,7 +47,7 @@ def send_zap(message: str) -> None:
         pass
 
 
-def prompting_tool(input_data: dict[str, Any]) -> str | None:
+def prompting_tool(input_data: dict[str, Any]) -> Optional[str]:
     """The tool a permission_prompt notification is for, as update-status.py reports it.
 
     None when that can't be told, or when anything fails: the push goes out all the same.

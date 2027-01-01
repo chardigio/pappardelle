@@ -825,7 +825,7 @@ const BLOCKING_CALLS: Record<string, number> = {
 	// `pappardelle mcp install`: a verb that prints and exits.
 	'mcp-install.ts': 1,
 	// `pappardelle plugin install`: a verb that prints and exits.
-	'plugin-install.ts': 2,
+	'plugin-install.ts': 3,
 	// The pane monitor's process, which draws nothing, and a proxy hanging up
 	// its program, whose first signal must go out before the proxy exits.
 	'process-tree.ts': 1,

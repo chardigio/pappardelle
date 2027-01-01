@@ -1424,7 +1424,7 @@ Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, s
 - A hook outside a pane names its space from the stored worktree that holds its directory: no git and no tracker config. The main space reports its status under `<repo>-main`. A hook whose directory is in no stored space reports no status
 - The issue title is stored each time Pappardelle reads the issue from the tracker, and when `idow` opens the space
 - `pappardelle space get` reads a space's stored values. Scripts and hooks should use it rather than reading the database
-- The hooks need a Python whose SQLite is 3.37 or newer. A hook that cannot write to the database records nothing, and logs why to `~/.pappardelle/logs/hook-events.log` at most once a minute. Hook status does not use SQLite and is not affected
+- The hooks need Python 3.9 or newer, with SQLite 3.37 or newer. A hook that cannot write to the database records nothing, and logs why to `~/.pappardelle/logs/hook-events.log` at most once a minute. Hook status does not use SQLite and is not affected
 - A database that cannot be opened or read does not stop the TUI. The rail keeps running without the spaces and other state it could not read, reports the failed reads in its error list, and reads the database again once it can, with no restart
 - Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, `supervise.jsonl`, logs and config stay files
 - `PAPPARDELLE_STATE_DB` moves the database, `PAPPARDELLE_STATUS_SOCKET` the status daemon's socket and `PAPPARDELLE_TMUX_SOCKET` the inner tmux server's. They exist for tests. The repo's [`.envrc`](#repo-envrc) may set them, and an empty value means unset

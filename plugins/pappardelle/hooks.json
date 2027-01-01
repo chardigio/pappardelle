@@ -3,21 +3,21 @@
 		"SessionStart": [
 			{
 				"type": "command",
-				"command": "python3 hooks/record-agent-session.py"
+				"command": "sh hooks/run-python.sh hooks/record-agent-session.py"
 			},
 			{
 				"type": "command",
-				"command": "python3 hooks/record-pending-call.py"
+				"command": "sh hooks/run-python.sh hooks/record-pending-call.py"
 			}
 		],
 		"PreInvocation": [
 			{
 				"type": "command",
-				"command": "python3 hooks/record-agent-session.py"
+				"command": "sh hooks/run-python.sh hooks/record-agent-session.py"
 			},
 			{
 				"type": "command",
-				"command": "python3 hooks/record-pending-call.py"
+				"command": "sh hooks/run-python.sh hooks/record-pending-call.py"
 			}
 		],
 		"PreToolUse": [
@@ -26,7 +26,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 hooks/record-pending-call.py"
+						"command": "sh hooks/run-python.sh hooks/record-pending-call.py"
 					}
 				]
 			}
@@ -37,7 +37,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 hooks/record-pending-call.py"
+						"command": "sh hooks/run-python.sh hooks/record-pending-call.py"
 					}
 				]
 			}

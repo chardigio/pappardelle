@@ -5,7 +5,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			}
@@ -16,7 +16,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			},
@@ -25,7 +25,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/zap-notification.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/zap-notification.py\""
 					}
 				]
 			},
@@ -45,7 +45,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			},
@@ -54,7 +54,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/comment-question-answered.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/comment-question-answered.py\""
 					}
 				]
 			}
@@ -65,7 +65,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			}
@@ -75,7 +75,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			}
@@ -85,7 +85,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			}
@@ -95,7 +95,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			}
@@ -106,11 +106,11 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					},
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/zap-notification.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/zap-notification.py\""
 					}
 				]
 			}
@@ -120,7 +120,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			}
@@ -131,7 +131,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			},
@@ -140,7 +140,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
+						"command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" \"${CLAUDE_PLUGIN_ROOT}/hooks/update-status.py\""
 					}
 				]
 			}

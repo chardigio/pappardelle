@@ -14,13 +14,10 @@ import {spawnStatusDaemon} from './status-client.ts';
 
 const execute = promisify(execFile);
 const daosModule = path.join(import.meta.dir, 'state-daos.ts');
-const hook = path.join(
-	import.meta.dir,
-	'../plugins/pappardelle/hooks/update-status.py',
-);
+const hooks = path.join(import.meta.dir, '../plugins/pappardelle/hooks');
 
 // The whole path of a status change, each part in its own process as in
-// production: the Python hook, the daemon, and a reader.
+// production: the Python hook under its launcher, the daemon, and a reader.
 test('a hook event sent to a running daemon reaches a watch in another process', async () => {
 	const stateDir = path.dirname(testSocketPath());
 	const socketPath = statusSocketPath(stateDir);
@@ -78,9 +75,13 @@ import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import
 		timeoutMs: 30_000,
 	});
 
-	const reporting = execute('python3', [hook], {
-		env: {...env, PAPPARDELLE_REPO: 'repo', PAPPARDELLE_SPACE: 'STA-1'},
-	});
+	const reporting = execute(
+		path.join(hooks, 'run-python.sh'),
+		[path.join(hooks, 'update-status.py')],
+		{
+			env: {...env, PAPPARDELLE_REPO: 'repo', PAPPARDELLE_SPACE: 'STA-1'},
+		},
+	);
 	reporting.child.stdin!.end(
 		JSON.stringify({
 			hook_event_name: 'PreToolUse',

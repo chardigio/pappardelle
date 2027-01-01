@@ -16,11 +16,13 @@ const CODEX_HOOKS = '/home/me/.codex/hooks.json';
 const AGY = '/home/me/.gemini/config';
 const AGY_LINK = `${AGY}/plugins/pappardelle`;
 const PLUGIN_DIR = `${REPO}/plugins/pappardelle`;
-const exited = (code: number): ProcessOutcome => ({
+const HOOK_PYTHON = '/home/me/.pappardelle/hook-python';
+const exited = (code: number, output = {}): ProcessOutcome => ({
 	kind: 'exited',
 	code,
 	stdout: '',
 	stderr: '',
+	...output,
 });
 
 const legacy = (script: string) => ({
@@ -36,6 +38,7 @@ function fakeDeps(
 		agy?: boolean;
 		respond?: (command: string, args: string[]) => ProcessOutcome | undefined;
 		worktree?: boolean;
+		python?: ProcessOutcome;
 	} = {},
 ) {
 	const calls: string[] = [];
@@ -53,6 +56,9 @@ function fakeDeps(
 		settingsPath: SETTINGS,
 		codexHooksPath: CODEX_HOOKS,
 		agyConfigDir: AGY,
+		hookPythonPath: HOOK_PYTHON,
+		runPython: () =>
+			options.python ?? exited(0, {stdout: '/opt/python/bin/python3\n'}),
 		run(command, args, quiet) {
 			calls.push([command, ...args, ...(quiet ? ['(quiet)'] : [])].join(' '));
 			return options.respond?.(command, args) ?? exited(0);
@@ -94,7 +100,9 @@ test('skips an agent whose CLI is missing, leaving its old hooks running', async
 			command === 'claude' ? {kind: 'not-found'} : undefined,
 	});
 	expect(await installPlugin(deps)).toBe(0);
-	expect(printed[0]!.includes('not on PATH')).toBe(true);
+	expect(printed).toContain(
+		'Claude Code (claude) is not on PATH; skipped its plugin.',
+	);
 	expect(files.get(SETTINGS)).toBe(settings);
 	expect(
 		calls.includes('codex plugin add pappardelle@pappardelle-marketplace'),
@@ -132,7 +140,7 @@ const sessionHook = (script: string) => ({
 	type: 'command',
 	command: `python3 ${script}`,
 });
-const CODEX_COMMAND = `python3 "${PLUGIN_DIR}/hooks/record-agent-session.py"`;
+const CODEX_COMMAND = `"${PLUGIN_DIR}/hooks/run-python.sh" "${PLUGIN_DIR}/hooks/record-agent-session.py"`;
 const codexSessionHooks = {
 	SessionStart: [
 		{
@@ -184,6 +192,25 @@ test("replaces session hooks from older installs, keeping the user's hooks and a
 	expect(printed.some(line => line.includes('review your other hooks'))).toBe(
 		true,
 	);
+});
+
+test('an upgrade replaces the Codex session hook this install ran with python3', async () => {
+	const old = {
+		type: 'command',
+		command: `python3 "${PLUGIN_DIR}/hooks/record-agent-session.py"`,
+	};
+	const {deps, files} = fakeDeps({
+		codexHooks: JSON.stringify({
+			hooks: {
+				SessionStart: [{matcher: 'startup|resume|clear', hooks: [old]}],
+				UserPromptSubmit: [{hooks: [old]}],
+			},
+		}),
+	});
+	expect(await installPlugin(deps)).toBe(0);
+	expect(JSON.parse(files.get(CODEX_HOOKS)!)).toStrictEqual({
+		hooks: codexSessionHooks,
+	});
 });
 
 test('leaves a Codex hooks.json that already has the session hook untouched, so its trust holds', async () => {
@@ -390,3 +417,25 @@ test('files are read with their byte order mark', async () => {
 		await rm(dir, {recursive: true, force: true});
 	}
 });
+
+test.each([
+	[
+		exited(1, {
+			stderr: 'it is Python 3.8, and the hooks need 3.9 or newer\n',
+		}),
+		'it is Python 3.8, and the hooks need 3.9 or newer',
+	],
+	[{kind: 'not-found'} as const, 'it is not on PATH'],
+	[exited(0), 'it did not say'],
+])(
+	'a python3 the hooks cannot use is not recorded, and the install says why and goes on',
+	async (python, reason) => {
+		const {deps, files, printed} = fakeDeps({python});
+		files.set(HOOK_PYTHON, '/still/there/python3\n');
+		expect(await installPlugin(deps)).toBe(0);
+		expect(files.get(HOOK_PYTHON)).toBe('/still/there/python3\n');
+		expect(printed[0]).toBe(
+			`Did not record python3 for the Pappardelle hooks: ${reason}. They run on the Python recorded before, or on python3 from PATH where there is none.`,
+		);
+	},
+);
