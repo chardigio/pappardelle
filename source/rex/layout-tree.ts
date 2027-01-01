@@ -228,16 +228,31 @@ export function isUnownedPlaceholderSize(
 	);
 }
 
+/** The most columns of a pane's share that its terminal doesn't get: the app's padding, and rounding to whole cells. */
+const PANE_CHROME_COLUMNS = 6;
+
 function median(values: number[]): number | null {
 	if (values.length === 0) return null;
 	const sorted = [...values].sort((a, b) => a - b);
 	return sorted[Math.floor(sorted.length / 2)]!;
 }
 
+/** The window widths, in columns, that a row of panes can have come from. */
+export type WindowWidthRange = {min: number; max: number};
+
 export type MeasuredWindowGeometry = {
 	geometry: Geometry;
 	hasMeasuredLeaf: boolean;
+	/** Null while the panes' sizes don't belong to the layout's shares. */
+	widthRange: WindowWidthRange | null;
 };
+
+export function rangesOverlap(
+	a: WindowWidthRange,
+	b: WindowWidthRange,
+): boolean {
+	return a.min <= b.max && b.min <= a.max;
+}
 
 export function measureWindowGeometryFromBlocks(
 	layout: RexLayoutNode | null | undefined,
@@ -273,12 +288,14 @@ export function measureWindowGeometryFromBlocks(
 			return {
 				geometry: {cols: railSize.columns, rows: railSize.rows},
 				hasMeasuredLeaf: true,
+				widthRange: null,
 			};
 		}
 
 		return {
 			geometry: previous ? {...previous} : {...DEFAULT_GEOMETRY},
 			hasMeasuredLeaf: false,
+			widthRange: null,
 		};
 	}
 
@@ -315,22 +332,22 @@ export function measureWindowGeometryFromBlocks(
 
 	const topRow = leaves.filter(leaf => leaf.rect[1] <= 0.001);
 	const topRowSpan = topRow.reduce((sum, leaf) => sum + leaf.rect[2], 0);
-	const topRowConsistent = (() => {
-		if (topRow.length <= 1) return true;
-		let minEst = Number.POSITIVE_INFINITY;
-		let maxEst = 0;
+	// During a border drag, and for a moment after it, the app gives panes sizes
+	// that the layout's shares don't have yet. Such a row fits no window width.
+	const widthRange = ((): WindowWidthRange | null => {
+		let min = 0;
+		let max = Number.POSITIVE_INFINITY;
 		for (const leaf of topRow) {
 			const size = blockSizes.get(leaf.blockId);
-			if (!size || leaf.rect[2] <= 0) return false;
-			const est = size.columns / leaf.rect[2];
-			if (est < minEst) minEst = est;
-			if (est > maxEst) maxEst = est;
+			if (!size || leaf.rect[2] <= 0) return null;
+			min = Math.max(min, size.columns / leaf.rect[2]);
+			max = Math.min(max, (size.columns + PANE_CHROME_COLUMNS) / leaf.rect[2]);
 		}
 
-		return minEst > 0 && maxEst / minEst <= 1.5;
+		return min <= max ? {min, max} : null;
 	})();
 	const topRowSettled =
-		topRow.every(leaf => isLeafSettledForCols(leaf)) && topRowConsistent;
+		topRow.every(leaf => isLeafSettledForCols(leaf)) && widthRange !== null;
 	const settledTopRow = topRow.filter(leaf => isLeafSettledForCols(leaf));
 	const settledTopCols = settledTopRow.reduce(
 		(sum, leaf) => sum + blockSizes.get(leaf.blockId)!.columns,
@@ -422,6 +439,7 @@ export function measureWindowGeometryFromBlocks(
 	return {
 		geometry: {cols: Math.max(1, cols), rows: Math.max(1, rows)},
 		hasMeasuredLeaf: true,
+		widthRange: topRowSettled ? widthRange : null,
 	};
 }
 

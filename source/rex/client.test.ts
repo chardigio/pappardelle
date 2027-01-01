@@ -154,3 +154,66 @@ test('a worker that closed its stdin fails what it was sent and what it cannot t
 		expect(joined.ok && rexArray(joined.value.clients)).toEqual([]);
 	},
 );
+test('a lost connection inside ordered calls fails the calls behind them at once', async () => {
+	const bin = tempDir('pappardelle-rex-lost-');
+	const rex = path.join(bin, 'rex');
+	const reply = JSON.stringify({
+		id: 1,
+		ok: true,
+		result: [{ok: false, error: 'dial unix: connection refused'}],
+	});
+	writeFileSync(rex, `#!/bin/sh\nsleep 0.3\necho '${reply}'\nexec sleep 30\n`);
+	chmodSync(rex, 0o755);
+	const client = rexCliClient({
+		stateDb: '/unused/state.db',
+		server: null,
+		env: {...process.env, PATH: `${bin}:/usr/bin:/bin`},
+	});
+	const started = performance.now();
+	const [ordered, behind] = await Promise.all([
+		client.callInOrder([{method: 'session.detach_block'}]),
+		client.call('session.list'),
+	]);
+	expect(
+		[...ordered, behind].map(result =>
+			result.ok ? undefined : result.failure.transport,
+		),
+	).toEqual(['connect', 'connect']);
+	expect(performance.now() - started).toBeLessThan(5000);
+});
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server: calls in order stop at the first that fails',
+	async () => {
+		const {client} = await startIsolatedRex();
+		const created = await client.call<{session_id: string}>('session.create', {
+			label: 'before',
+		});
+		if (!created.ok) throw new Error(created.failure.message);
+		const options = {sessionId: created.value.session_id};
+
+		const results = await client.callInOrder(
+			[
+				{method: 'session.set_label', args: {label: 'first'}},
+				{
+					method: 'session.detach_block',
+					args: {
+						block_id: 'block:00000000-0000-7000-8000-000000000000',
+					},
+				},
+				{method: 'session.set_label', args: {label: 'never'}},
+			],
+			options,
+		);
+		expect(
+			results.map(result => (result.ok ? 'ok' : result.failure.kind)),
+		).toEqual(['ok', 'not_found']);
+
+		const view = await client.call<{label: string}>(
+			'session.view',
+			undefined,
+			options,
+		);
+		expect(view.ok && view.value.label).toBe('first');
+	},
+);
