@@ -12,6 +12,7 @@ import {
 	callerKey,
 	claimWake,
 	createMcpServer,
+	findHouseRules,
 	wakeOnFirstChild,
 	workspaceInstructions,
 	type CliResult,
@@ -339,7 +340,7 @@ test('instructions fit before Claude Code truncates them', () => {
 	expect(
 		workspaceInstructions(undefined, 'repo', {
 			...MAIN_SOUS_CHEF,
-			sousChefFile: `/${'long-directory/'.repeat(12)}SOUS-CHEF.md`,
+			houseRulesFile: `/${'long-directory/'.repeat(12)}SOUS-CHEF.md`,
 		}).length < 3000,
 	).toBe(true);
 });
@@ -350,6 +351,7 @@ test('a worker, a station chef and a child in a 20-character repo fit too', () =
 	const repo = 'a-repo-named-in-20-c';
 	const key = `${repo}-x9y8z7.12`;
 	const parent = `${repo}-a1b2c3.34`;
+	const longHouseRulesFile = `/${'long-directory/'.repeat(5)}STATION-CHEF.md`;
 	expect([repo.length, key.length, parent.length]).toEqual([20, 30, 30]);
 	const fits = (options: InstructionOptions) =>
 		workspaceInstructions(key, repo, options).length < 3000;
@@ -360,7 +362,10 @@ test('a worker, a station chef and a child in a 20-character repo fit too', () =
 				expect(fits(told)).toBe(true);
 				expect(fits({...told, role: 'child', parent})).toBe(true);
 				for (const wakes of [true, false])
-					expect(fits({...told, role: 'station-chef', wakes})).toBe(true);
+					for (const houseRulesFile of [undefined, longHouseRulesFile])
+						expect(
+							fits({...told, role: 'station-chef', wakes, houseRulesFile}),
+						).toBe(true);
 			}
 		}
 	}
@@ -482,16 +487,59 @@ test('a space is told to reach a non-Claude sous-chef with space_message', () =>
 });
 
 test('the coordinator is pointed at SOUS-CHEF.md only in sous-chef mode', () => {
-	const sousChefFile = '/repo/SOUS-CHEF.md';
+	const houseRulesFile = '/repo/SOUS-CHEF.md';
 	expect(
-		workspaceInstructions(undefined, 'repo', {...MAIN_SOUS_CHEF, sousChefFile}),
+		workspaceInstructions(undefined, 'repo', {
+			...MAIN_SOUS_CHEF,
+			houseRulesFile,
+		}),
 	).toMatch(/instructions for the sous-chef are in \/repo\/SOUS-CHEF\.md/);
-	expect(workspaceInstructions(undefined, 'repo', {sousChefFile})).not.toMatch(
-		/SOUS-CHEF\.md/,
-	);
+	expect(
+		workspaceInstructions(undefined, 'repo', {houseRulesFile}),
+	).not.toMatch(/SOUS-CHEF\.md/);
 	expect(workspaceInstructions(undefined, 'repo', MAIN_SOUS_CHEF)).not.toMatch(
 		/SOUS-CHEF\.md/,
 	);
+});
+
+test('only a station chef is pointed at STATION-CHEF.md, and only when there is one', () => {
+	const houseRulesFile = '/repo/STATION-CHEF.md';
+	const told = (role: SpaceRole, options: InstructionOptions = {}) =>
+		workspaceInstructions('STA-1', 'repo', {
+			sousChef: true,
+			role,
+			...options,
+		});
+	expect(told('station-chef', {houseRulesFile})).toContain(
+		'follow /station-chef. Read `/repo/STATION-CHEF.md` first: it overrides the skill.',
+	);
+	expect(told('station-chef')).not.toContain('STATION-CHEF.md');
+	expect(told('worker', {houseRulesFile})).not.toContain('STATION-CHEF.md');
+	expect(told('child', {parent: 'STA-9', houseRulesFile})).not.toContain(
+		'STATION-CHEF.md',
+	);
+});
+
+test("house rules are the role's own file at the main checkout's root, never the worktree's copy", async () => {
+	const mainRoot = tempDir('papp-main-');
+	const repoRoot = tempDir('papp-linked-');
+	const checkout = {
+		kind: 'checkout' as const,
+		checkout: {repoName: 'repo', repoRoot, mainRoot},
+	};
+	fs.writeFileSync(path.join(repoRoot, 'STATION-CHEF.md'), 'a branch copy\n');
+	expect(await findHouseRules(checkout, 'station-chef')).toBeUndefined();
+
+	const stationChef = path.join(mainRoot, 'STATION-CHEF.md');
+	const sousChef = path.join(mainRoot, 'SOUS-CHEF.md');
+	fs.writeFileSync(stationChef, 'ask about the API\n');
+	expect(await findHouseRules(checkout, 'sous-chef')).toBeUndefined();
+	fs.writeFileSync(sousChef, 'be brief\n');
+
+	expect(await findHouseRules(checkout, 'station-chef')).toBe(stationChef);
+	expect(await findHouseRules(checkout, 'sous-chef')).toBe(sousChef);
+	for (const role of ['child', 'worker', undefined] as const)
+		expect(await findHouseRules(checkout, role)).toBeUndefined();
 });
 
 test('a sous-chef that Pappardelle wakes is told to run nothing between turns', () => {
@@ -508,7 +556,7 @@ test('a sous-chef that Pappardelle wakes is told to run nothing between turns', 
 		workspaceInstructions(undefined, 'repo', {
 			...MAIN_SOUS_CHEF,
 			wakes: true,
-			sousChefFile: `/${'long-directory/'.repeat(12)}SOUS-CHEF.md`,
+			houseRulesFile: `/${'long-directory/'.repeat(12)}SOUS-CHEF.md`,
 		}).length < 3000,
 	).toBe(true);
 });

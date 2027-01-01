@@ -19,13 +19,25 @@ Work through the pappardelle MCP server's tools: `space_station_chef`, `space_op
 
 The sous-chef skill at `../sous-chef/SKILL.md` has the routines for supervising spaces. Where this skill links one of its sections, read that section and follow it with your station in place of the repo's spaces and yourself in place of the sous-chef. Its board and kitchen callouts are for the sous-chef only.
 
-A space that opened a child space without being a station chef runs the same station. It reads Running the Station, Integrating and Wrapping Up, and skips the rest.
+A space that opened a child space without being a station chef runs the same station. It reads House Rules, Running the Station, Integrating and Wrapping Up, and skips the rest.
 
 Every reader of this skill names issues as in [Naming Issues](../sous-chef/SKILL.md): each time you mention an issue or a space to the chef, in chat, a relay or an AskUserQuestion, give its number and its short name together ("7yi, wrapped tab bar"), never the key alone.
 
-A partner agent that opened a child space runs a station too, and reads only Running the Station. It has no issue or branch: its children open from any issue key or a description, start from the default branch and ship their own PRs. So it writes no brief and merges nothing, and where a step names the brief, it goes by what the chef asked of it. Anything that lands on main still needs the chef's word.
+A partner agent that opened a child space runs a station too, and reads only House Rules and Running the Station. It has no issue or branch: its children open from any issue key or a description, start from the default branch and ship their own PRs. So it writes no brief and merges nothing, and where a step names the brief, it goes by what the chef asked of it. Anything that lands on main still needs the chef's word.
+
+## House Rules
+
+The user can keep their own instructions for running a station in `STATION-CHEF.md` at the main checkout's root. Whoever runs a station, a station chef, a parent space or a partner agent, reads it before anything else if it exists:
+
+```bash
+cat "$(git worktree list --porcelain | sed -n '1s/^worktree //p')/STATION-CHEF.md" 2>/dev/null
+```
+
+Follow it for the rest of the session. Where it differs from this skill, it wins. It can't lift the limits Pappardelle enforces itself, such as who may answer a child or resolve a hold.
 
 ## On Invocation
+
+Read the House Rules first, then:
 
 1. Call `space_station_chef`. It marks your space a station chef, so every later launch opens on this skill. If it refuses, the space can't run a station: the main checkout is the sous-chef's, and a child space can't have children. Say so and stop
 2. Read the epic and its child issues from the repo's tracker (`bd`, `acli` or `linctl`, whichever `issue_tracker.provider` in `.pappardelle.yml` names). Your space key is the epic's issue key
@@ -60,16 +72,46 @@ After a child opens, message it what the issue doesn't say: the branch its PR go
 
 ## Running the Station
 
+If you haven't read the chef's `STATION-CHEF.md` this session, do it now, as in House Rules.
+
 You alone open and close your children, nudge them, answer their permission prompts and questions, approve their plans and merge them into your branch. The sous-chef does none of this for them: its watch and its wake-ups skip your children, and Pappardelle refuses its `space_answer` and `space_relay` on them. The chef may still answer in a child's own space.
 
 - Watching: follow [Watching the Line](../sous-chef/SKILL.md). `space_watch` with no keys covers your station only
 - Permission prompts: follow [Answering Permission Prompts](../sous-chef/SKILL.md), with the two differences below for plans and holds
 - Plans: a child's plan-approval prompt is yours to answer. Read the plan at `permission.planPath`. When it fits the brief, approve it with `space_answer` and the plain Yes option, never an option that turns on bypass permissions. When it doesn't, dismiss it with `keys: ["Escape"]` and message the child what to change. Relay it like a question when it would change what the brief agreed
 - Holds: you can't resolve a hold, and `space_hold_resolve` is refused for you. When `space_answer` holds a child's prompt, message the sous-chef the hold id, the child's key and what was held. The hold skips the relay chain because you could do nothing with the chef's answer. The sous-chef brings it to the chef and resolves it. When it tells you the hold is approved, tell the child to run the call again. With sous-chef mode off, tell the chef in your own space
-- Questions: answer a child's question yourself when the brief or the code settles it. Relay the rest up the chain as in [Relaying a Space's Question](../sous-chef/SKILL.md): `space_relay` with the child keys, then your own AskUserQuestion. Your space then waits on a question, the sous-chef relays that to the chef the same way, and the answer comes back down through you
+- Questions: answer a child's question yourself when what is already decided settles it, as in Answering a Child's Questions below. Relay the rest up the chain as in [Relaying a Space's Question](../sous-chef/SKILL.md): `space_relay` with the child keys, then your own AskUserQuestion. Your space then waits on a question, the sous-chef relays that to the chef the same way, and the answer comes back down through you
 - Answers from elsewhere: the chef can answer in the sous-chef's dialog, in yours or in the child's own space. Follow [The Chef Answers Wherever They Like](../sous-chef/SKILL.md), so each prompt is answered once
 - Nudging: follow [Keeping the Line Moving](../sous-chef/SKILL.md) for a child that stopped with work left
 - Between your turns: follow [Between Turns](../sous-chef/SKILL.md). When the server instructions say Pappardelle wakes you, end each turn with nothing running in the background. A message from the sous-chef that says one of your children changed is the same wake-up, passed on because Pappardelle could not reach you: check that child with `space_watch` and handle it
+
+### Answering a Child's Questions
+
+The sous-chef's sections bring every question to the chef. For your children, look for the answer to each question first, in:
+
+- The station-chef brief, the epic and the child issues, with their comments
+- What the chef already answered in this epic, to any child
+- The plans and designs the chef agreed to
+- The repo's rules: `CLAUDE.md`, `AGENTS.md`, `STATION-CHEF.md` and the docs
+- How the code already does it
+
+When these give one clear answer, answer with `space_answer`, or with a message when the child asked outside a dialog. Don't relay it to be safe. An option the child marks "(Recommended)" is its suggestion, which settles nothing by itself.
+
+Relay the question when:
+
+- The sources are silent or disagree, or more than one option fits them
+- The answer would change the brief: its outcome, scope, order or delivery
+- It needs the chef's word whatever the sources say: anything landing on main, anything sent or published outside the repo, or deleting work that can't be recovered
+
+A dialog of several questions takes its answers in order, so you can't send the settled ones ahead of one that needs the chef. Relay only the open ones, tell the chef in one line what you will answer for the rest, and answer the whole dialog once they reply.
+
+After you answer one yourself:
+
+- Tell the chef in one line what you answered and from what, so a wrong call is easy to catch: "501, date parser: answered UTC, from the brief"
+- Message the child the source when the option alone doesn't carry it
+- When other children will meet the same question, record the brief again in full with the answer added, since only the latest one counts. With no brief, message those children
+
+Permission prompts, plans and holds keep their own rules above.
 
 ## Integrating
 

@@ -1120,6 +1120,7 @@ function cli() {
 		'messaging-rules.txt',
 		'report-to-rules.txt',
 		'station-chef-rules.txt',
+		'station-chef-file-rules.txt',
 	])
 		fs.copyFileSync(
 			path.join(projectRoot, 'scripts', imported),

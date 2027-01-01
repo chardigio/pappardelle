@@ -145,7 +145,8 @@ team_prefix: ENG
 
 # The agent profile a station chef (a space whose agent coordinates an epic
 # through child spaces) launches with. An agent profile picked for one open
-# wins over it, and a space that already ran keeps the one it last ran.
+# wins over it, and a space that already ran keeps the one it last ran. Put
+# your own instructions for station chefs in STATION-CHEF.md at the repo root.
 # station_chef:
 #   agent_profile: claude   # Default: the space's usual agent profile
 
