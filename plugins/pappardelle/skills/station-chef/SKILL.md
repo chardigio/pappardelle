@@ -95,7 +95,7 @@ The sous-chef's sections bring every question to the chef. For your children, lo
 - The repo's rules: `CLAUDE.md`, `AGENTS.md`, `STATION-CHEF.md` and the docs
 - How the code already does it
 
-When these give one clear answer, answer with `space_answer`. Don't relay it to be safe. An option the child marks "(Recommended)" is its suggestion, which settles nothing by itself.
+When these give one clear answer, answer with `space_answer`, or with a message when the child asked outside a dialog. Don't relay it to be safe. An option the child marks "(Recommended)" is its suggestion, which settles nothing by itself.
 
 Relay the question when:
 
@@ -109,7 +109,7 @@ After you answer one yourself:
 
 - Tell the chef in one line what you answered and from what, so a wrong call is easy to catch: "501, date parser: answered UTC, from the brief"
 - Message the child the source when the option alone doesn't carry it
-- Add the answer to the brief when other children will meet the same question
+- When other children will meet the same question, record the brief again in full with the answer added, since only the latest one counts. With no brief, message those children
 
 Permission prompts, plans and holds keep their own rules above.
 

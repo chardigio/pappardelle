@@ -129,10 +129,14 @@ case "$role" in
     child) report_rule="$(report_to "$parent")" ;;
     station-chef)
         report_rule="$(cat "$rules_dir/station-chef-rules.txt")"
-        house_rules="$(git -C "$worktree" worktree list --porcelain | sed -n '1s/^worktree //p')/STATION-CHEF.md"
-        if [[ -f "$house_rules" ]]; then
+        # The rules are still worth writing where git can't name the main checkout.
+        main_root="$(git -C "$worktree" worktree list --porcelain | sed -n '1s/^worktree //p' || true)"
+        house_rules="$main_root/STATION-CHEF.md"
+        if [[ -n "$main_root" && -f "$house_rules" ]]; then
             file_rule="$(cat "$rules_dir/station-chef-file-rules.txt")"
-            report_rule+=" ${file_rule//\{file\}/$house_rules}"
+            # Split rather than replaced: bash 5.2 expands an & in a replacement,
+            # and quoting it against that leaves the quotes in on bash 3.2.
+            report_rule+=" ${file_rule%%\{file\}*}$house_rules${file_rule#*\{file\}}"
         fi
         report_rule+=" $sous_chef_rule"
         ;;

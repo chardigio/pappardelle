@@ -92,7 +92,7 @@ test('an agent launched without workspace awareness gets no rules', () => {
 
 function worktree() {
 	const root = fs.realpathSync(
-		fs.mkdtempSync(path.join(os.tmpdir(), 'agent-rules-')),
+		fs.mkdtempSync(path.join(os.tmpdir(), 'agent-rules-a&b-')),
 	);
 	teardown(() => {
 		fs.rmSync(root, {recursive: true, force: true});
