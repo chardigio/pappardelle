@@ -18,42 +18,61 @@ Status values:
     - error: An error occurred
 """
 
-import importlib.util
+from __future__ import annotations
+
 import json
 import os
 import sys
-from datetime import datetime
+import time
 from pathlib import Path
-from typing import Any, Optional
 
-_agent_session_module_path = Path(__file__).parent / "agent_session.py"
-_agent_session_spec = importlib.util.spec_from_file_location("agent_session", _agent_session_module_path)
-if _agent_session_spec and _agent_session_spec.loader:
-    _agent_session_mod = importlib.util.module_from_spec(_agent_session_spec)
-    _agent_session_spec.loader.exec_module(_agent_session_mod)
-    record_agent_session = _agent_session_mod.record_agent_session
-    _state_db_mod = _agent_session_mod.state_db
-    status_socket_path = _state_db_mod.status_socket_path
-    space_at_path = _state_db_mod.space_at_path
-else:
-    raise ImportError("Could not load agent_session")
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
-_pending_calls_spec = importlib.util.spec_from_file_location("pending_calls", Path(__file__).parent / "pending_calls.py")
-if _pending_calls_spec and _pending_calls_spec.loader:
-    pending_calls = importlib.util.module_from_spec(_pending_calls_spec)
-    _pending_calls_spec.loader.exec_module(pending_calls)
-else:
-    raise ImportError("Could not load pending_calls")
+# This runs on almost every event of every agent, and each run is a new
+# Python (STA-3635). A module loads when an event needs it: the session
+# recorder and the database bring subprocess, sqlite3 and more, which a
+# report of a tool call never uses.
+_loaded: dict[str, Any] = {}
+
+
+def _load(name: str) -> Any:
+    """A module beside this script, loaded by path: the script's name has a
+    hyphen, and nothing puts its directory on the import path."""
+    if name not in _loaded:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).parent / f"{name}.py")
+        if not (spec and spec.loader):
+            raise ImportError(f"Could not load {name}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _loaded[name] = module
+    return _loaded[name]
+
+
+state_paths = _load("state_paths")
+pending_calls = _load("pending_calls")
+
+# What agent_session.py records for (its RECORDED_EVENTS).
+SESSION_EVENTS = ("SessionStart", "UserPromptSubmit")
+
+
+def event_time_ms() -> int:
+    """When this hook's event happened (event_time.py)."""
+    return _load("event_time").event_time_ms()
+
+
+def record_agent_session(payload: dict[str, Any]) -> None:
+    """Record Claude's session id for the space (agent_session.py)."""
+    if payload.get("hook_event_name") in SESSION_EVENTS:
+        _load("agent_session").record_agent_session(payload, is_claude_hook=True)
 
 
 def send_status(path: str, state: dict[str, Any]) -> bool:
     """Send one hook event to the status daemon. True when it was sent."""
-    spec = importlib.util.spec_from_file_location("status_socket", Path(__file__).parent / "status_socket.py")
-    if not (spec and spec.loader):
-        raise ImportError("Could not load status_socket")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.send_status(path, state)
+    return _load("status_socket").send_status(path, state)
 
 
 # Debug mode - logs all hook events to a file
@@ -69,7 +88,7 @@ def log_debug(message: str, data: Any = None) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "hook-events.log"
 
-    timestamp = datetime.now().isoformat()
+    timestamp = time.strftime("%Y-%m-%dT%H:%M:%S")
     with open(log_file, "a") as f:
         f.write(f"[{timestamp}] {message}\n")
         if data:
@@ -105,13 +124,13 @@ def get_workspace_name(cwd: Optional[str] = None) -> Optional[str]:
         except OSError:
             # A deleted worktree, which no stored space holds.
             return None
-    row = space_at_path(cwd)
+    row = _load("state_db").space_at_path(cwd)
     return _qualify(row.repo, row.key) if row else None
 
 
 def hook_scratch_dir() -> Path:
     """Where the hook keeps what it needs between events of one agent."""
-    return _state_db_mod.state_dir() / "hook-scratch"
+    return state_paths.state_dir() / "hook-scratch"
 
 
 def update_status(
@@ -121,7 +140,10 @@ def update_status(
     event: Optional[str] = None,
     cwd: Optional[str] = None,
     workspace: Optional[str] = None,
+    at_ms: Optional[int] = None,
 ) -> None:
+    """Report a status. `at_ms` is when its event happened: the daemon keeps
+    the report of the latest event, whichever hook finishes last."""
     workspace = workspace or get_workspace_name(cwd)
     if workspace is None:
         return
@@ -130,7 +152,7 @@ def update_status(
         "sessionId": session_id or os.environ.get("CLAUDE_SESSION_ID", "unknown"),
         "workspaceName": workspace,
         "status": status,
-        "lastUpdate": int(datetime.now().timestamp() * 1000),
+        "lastUpdate": event_time_ms() if at_ms is None else at_ms,
     }
 
     if tool_name:
@@ -140,12 +162,12 @@ def update_status(
     if cwd:
         state["cwd"] = cwd
 
-    send_status(status_socket_path(), state)
+    send_status(state_paths.status_socket_path(), state)
 
 
-def track_pending_call(input_data: dict[str, Any], workspace: str) -> None:
+def track_pending_call(input_data: dict[str, Any], workspace: str, at_ms: int) -> None:
     """Keep the calls that haven't finished, for the supervisor to tell which
-    one a permission prompt is for."""
+    one a permission prompt is for. `at_ms` is when the event happened."""
     event = input_data.get("hook_event_name")
     directory = pending_calls.pending_calls_dir(hook_scratch_dir(), workspace)
     call = str(input_data.get("tool_use_id") or "")
@@ -156,13 +178,13 @@ def track_pending_call(input_data: dict[str, Any], workspace: str) -> None:
             str(input_data.get("tool_name") or ""),
             input_data.get("tool_input"),
             input_data.get("cwd"),
-            int(datetime.now().timestamp() * 1000),
+            at_ms,
         )
     elif event in ("PostToolUse", "PostToolUseFailure") and call:
         pending_calls.finish_call(directory, call)
     # Not on Stop: background subagents keep calling tools after the main turn ends.
     elif event in ("UserPromptSubmit", "SessionStart", "SessionEnd"):
-        pending_calls.clear_calls(directory)
+        pending_calls.clear_calls(directory, before_ms=at_ms)
 
 
 def prompting_tool(input_data: dict[str, Any], workspace: Optional[str]) -> Optional[str]:
@@ -190,7 +212,7 @@ def main() -> None:
     # Claude already runs this hook on every event, so it records Claude's
     # session id here rather than through a second hook entry.
     try:
-        record_agent_session(input_data, is_claude_hook=True)
+        record_agent_session(input_data)
     except Exception as e:
         log_debug(f"Recording the agent session failed: {e}")
 
@@ -251,14 +273,15 @@ def main() -> None:
 
     session_id = input_data.get("session_id", os.environ.get("CLAUDE_SESSION_ID"))
     event_name = input_data.get("hook_event_name")
+    at_ms = event_time_ms()
     if workspace is not None:
         try:
-            track_pending_call(input_data, workspace)
+            track_pending_call(input_data, workspace, at_ms)
         except OSError as e:
             log_debug(f"Tracking pending calls failed: {e}")
     log_debug(f"Setting status to: {status} (tool={tool_name})")
     if workspace is not None:
-        update_status(status, tool_name, session_id, event_name, cwd, workspace)
+        update_status(status, tool_name, session_id, event_name, cwd, workspace, at_ms)
 
     # Exit successfully
     sys.exit(0)
