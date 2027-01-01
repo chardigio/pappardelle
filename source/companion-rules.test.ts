@@ -221,3 +221,31 @@ test('wrapper commands still detect agy and write space identity and role-approp
 	});
 	expect(unknownFlag.status).toBe(2);
 });
+
+test("agy's rule points a station chef, and no other role, at the STATION-CHEF.md in the main checkout", async () => {
+	const {main, tree} = worktree();
+	const ruleFor = async (role: 'station-chef' | 'child' | 'worker') => {
+		await installAgentRules('agy', tree, {
+			space: 'STA-1',
+			repo: 'pappardelle',
+			role,
+			...(role === 'child' ? {parent: 'STA-9'} : {}),
+		});
+		return fs.readFileSync(
+			path.join(tree, '.agents', 'rules', 'pappardelle.md'),
+			'utf8',
+		);
+	};
+	fs.writeFileSync(path.join(tree, 'STATION-CHEF.md'), 'a branch copy\n');
+	expect(await ruleFor('station-chef')).toContain(
+		'follow /station-chef. When sous-chef mode is on:',
+	);
+
+	const houseRules = path.join(main, 'STATION-CHEF.md');
+	fs.writeFileSync(houseRules, 'ask about the API\n');
+	expect(await ruleFor('station-chef')).toContain(
+		`follow /station-chef. Read \`${houseRules}\` first: it overrides the skill. When sous-chef mode is on:`,
+	);
+	for (const role of ['child', 'worker'] as const)
+		expect(await ruleFor(role)).not.toContain('STATION-CHEF.md');
+});

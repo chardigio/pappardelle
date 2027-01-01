@@ -9,6 +9,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
 	getSpaceAgentProfile,
 	SOUS_CHEF_FILE,
+	STATION_CHEF_FILE,
 	mainSessionName,
 	sousChefLaunch,
 	workspaceAwareAgents,
@@ -127,8 +128,8 @@ export type InstructionOptions = {
 	mainTakesSendMessage?: boolean;
 	/** Pappardelle sends this session a note when a space it supervises needs it. */
 	wakes?: boolean;
-	/** The SOUS-CHEF.md to point the coordinator at, when there is one. */
-	sousChefFile?: string;
+	/** The SOUS-CHEF.md or STATION-CHEF.md for the role, when there is one. */
+	houseRulesFile?: string;
 	caller?: CallerHarness;
 	/** Set when the space is a partner agent's name, from agents: in the config. */
 	partner?: {name: string; description?: string};
@@ -148,7 +149,7 @@ function stationRules(
 	const sousChef = sousChefContact(claude, mainSession);
 	if (options.role === 'station-chef')
 		return [
-			stationChefRules(),
+			stationChefRules(options.houseRulesFile),
 			...(options.sousChef
 				? [stationChefReport(sousChef.target, sousChef.channel)]
 				: []),
@@ -190,16 +191,16 @@ export function workspaceInstructions(
 			...(options.role === 'sous-chef'
 				? [sousChefRoutine(options.wakes ?? false, claude)]
 				: []),
-			...(options.role === 'sous-chef' && options.sousChefFile
+			...(options.role === 'sous-chef' && options.houseRulesFile
 				? [
-						`The user's own instructions for the sous-chef are in ${options.sousChefFile}. Read it before anything else, and follow it where it differs from this routine.`,
+						`The user's own instructions for the sous-chef are in ${options.houseRulesFile}. Read it before anything else, and follow it where it differs from this routine.`,
 					]
 				: []),
 			messaging,
 		].join('\n\n');
 	}
 
-	return `You are in Pappardelle space ${space}${repoName ? ` (repo ${repoName})` : ''}. Pappardelle gives each issue a git worktree, an agent session and a companion pane next to it, and the user watches both. Use this server's tools rather than tmux; they target your own space unless you pass \`space\`. The pappardelle-agent skill covers updating and restarting Pappardelle.
+	return `You are in Pappardelle space ${space}${repoName ? ` (repo ${repoName})` : ''}. Use this server's tools rather than tmux; they target your own space unless you pass \`space\`. The pappardelle-agent skill covers updating and restarting Pappardelle.
 
 ${rules}
 
@@ -521,11 +522,19 @@ export async function callerKey(
 	return (await sameFile(repoRoot, mainRoot)) ? MAIN_WORKTREE_KEY : undefined;
 }
 
-async function findSousChefFile(
+const HOUSE_RULES_FILES: Partial<Record<SpaceRole, string>> = {
+	'sous-chef': SOUS_CHEF_FILE,
+	'station-chef': STATION_CHEF_FILE,
+};
+
+/** The user's own instructions for a role, from the main checkout's root. */
+export async function findHouseRules(
 	checkout: CheckoutLookup,
+	role: SpaceRole | undefined,
 ): Promise<string | undefined> {
-	if (checkout.kind === 'not-in-a-repo') return undefined;
-	const file = path.join(mainRootOf(checkout), SOUS_CHEF_FILE);
+	const name = role && HOUSE_RULES_FILES[role];
+	if (name === undefined || checkout.kind === 'not-in-a-repo') return undefined;
+	const file = path.join(mainRootOf(checkout), name);
 	return (await Bun.file(file).exists()) ? file : undefined;
 }
 
@@ -650,8 +659,7 @@ export async function runMcpServer(
 		...(parent === null ? {} : {parent}),
 		mainTakesSendMessage,
 		wakes: wake !== null,
-		sousChefFile:
-			role === 'sous-chef' ? await findSousChefFile(checkout) : undefined,
+		houseRulesFile: await findHouseRules(checkout, role),
 		caller: harness,
 		// A partner agent's space key is its name. An attached one (a bot that
 		// runs outside Pappardelle) exports PAPPARDELLE_SPACE itself.

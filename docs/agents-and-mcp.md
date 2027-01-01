@@ -79,7 +79,7 @@ A [partner agent](../pappardelle-config.md#partner-agents) runs a station the sa
 - The child's branch starts from the default branch, like any other space's, and it ships its own PR
 - A partner is never closed, so its children never fall under the sous-chef. Pappardelle wakes it for them as it wakes any parent, and the note goes to the sous-chef to pass on when it can't
 - The rail lists a partner's children under its row at the top, each on one line with its whole key
-- It follows the Running the Station section of `/station-chef`. It writes no brief and merges nothing
+- It follows the House Rules and Running the Station sections of `/station-chef`. It writes no brief and merges nothing
 
 Spaces move between stations with `pappardelle reparent KEY... --parent P` or `space_reparent`: a child to another parent, a space with no parent adopted under one, or with `--detach` a child left with no parent. The chef, the sous-chef and any space that runs a station may call it, for any space:
 
@@ -96,6 +96,8 @@ A station chef is a space whose agent coordinates an epic end to end with the [`
 - `pappardelle --station-chef STE-20`, `pappardelle station-chef [KEY]` or `/station-chef` typed in a space marks any other space a station chef
 - It first launches on the agent profile [`station_chef.agent_profile`](../pappardelle-config.md#station-chefs) names, or on the space's usual one when that is unset. `--agent-profile` picks another for one open
 - Its first prompt is `<skill_prefix>station-chef`, on resume too
+- It answers a child's question itself when the brief, your earlier answers, the agreed designs, the repo's rules or the code settle it, and tells you in a line what it answered and from what. It relays the rest to you, and always what lands on main, leaves the repo or deletes work for good
+- It reads your own instructions from [`STATION-CHEF.md`](../pappardelle-config.md#station-chefs) at the main checkout's root, and so does any other space or partner that runs a station
 - Pappardelle wakes a Claude Code parent when one of its children blocks, goes idle or closes, as it wakes the sous-chef. For a parent it can't wake, such as a space running Codex or OpenCode, the note goes to the sous-chef, which passes it on. With sous-chef mode off, that parent checks its children at the start of each turn. A [partner](../pappardelle-config.md#partner-agents) with the Pappardelle MCP server is woken itself, also on Codex or OpenCode
 
 ## Approval guardrails and supervision

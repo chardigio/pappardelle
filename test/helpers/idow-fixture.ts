@@ -71,6 +71,7 @@ export function setup(
 		'messaging-rules.txt',
 		'report-to-rules.txt',
 		'station-chef-rules.txt',
+		'station-chef-file-rules.txt',
 		'install-agent-rules.sh',
 	]) {
 		fs.copyFileSync(path.join(scriptsDir, file), path.join(scripts, file));

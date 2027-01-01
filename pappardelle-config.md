@@ -1385,6 +1385,19 @@ station_chef?: {
 - A space that already ran an agent keeps the agent profile it last ran when it is marked a station chef, so its conversation resumes. idow says so when that differs from `station_chef.agent_profile`
 - It merges across config layers like any other field, so `~/.pappardelle/.pappardelle.yml` can name it for every repo
 
+Put your own instructions for station chefs in `STATION-CHEF.md` at the main checkout's root, such as which questions always come to you or how children deliver:
+
+```markdown
+- Always bring me questions about the public API or a new dependency
+- Children open draft PRs and mark them ready once CI is green
+- Run `bun run test` on your branch after each merge
+```
+
+- `/station-chef` reads it first and follows it over its own routine. So does a parent space that isn't a station chef, and a partner agent with child spaces
+- The MCP instructions point a station chef at it, as agy's rule file does, so it still applies after the conversation is compacted. A file you add later is picked up when the agent next starts, or when it next runs `/station-chef`
+- It is read from the main checkout, never from the space's worktree. Commit it to share it, or leave it untracked to keep it to yourself
+- It can't lift the limits Pappardelle enforces itself, such as which space may answer a prompt and who resolves a hold
+
 ## Status Notifications
 
 The top-level `status_notifications` mode sets how the TUI reports spaces to the terminal it runs in as [program status](docs/protocols.md#program-status), and so which spaces can make the terminal notify. Terminals such as Rex ring for blocked, error and done.

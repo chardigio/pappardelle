@@ -187,6 +187,8 @@ On the chef's word only. Check `spaces_list` for child spaces it opened: with an
 
 When a space's agent asks the chef something in a question dialog, relay it with your own AskUserQuestion, not in chat. The dialog shows the chef the sous-chef needs them, and the Claude app sends a push notification.
 
+As the sous-chef, relay every question. Someone running a station comes here only with the questions that are left after [Answering a Child's Questions](../station-chef/SKILL.md).
+
 The dialog holds your turn until the chef answers, and nothing is watched meanwhile. So ask only once everything you can do alone is done:
 
 1. Call `space_watch` again with its cursor and a `timeout_seconds` of 1. Answer each permission prompt as in Answering Permission Prompts, and set `space_schedule` for each usage limit

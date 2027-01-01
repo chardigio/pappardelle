@@ -9,6 +9,7 @@
 import path from 'node:path';
 import companionRulesText from '../scripts/companion-rules.txt';
 import stationChefRulesText from '../scripts/station-chef-rules.txt';
+import stationChefFileRulesText from '../scripts/station-chef-file-rules.txt';
 import messagingRulesText from '../scripts/messaging-rules.txt';
 import reportToRulesText from '../scripts/report-to-rules.txt';
 import {
@@ -25,6 +26,7 @@ const SCRIPTS_DIR = scriptsDir;
 const RULES_PLACEHOLDER = '{rules}';
 const TARGET_PLACEHOLDER = '{target}';
 const CHANNEL_PLACEHOLDER = '{channel}';
+const FILE_PLACEHOLDER = '{file}';
 
 export function companionRules(): string {
 	return companionRulesText.trim();
@@ -63,8 +65,14 @@ export function sousChefContact(
 		: {target: SOUS_CHEF_NAME, channel: SPACE_MESSAGE};
 }
 
-export function stationChefRules(): string {
-	return stationChefRulesText.trim();
+/** What a station chef is, and its STATION-CHEF.md when there is one. */
+export function stationChefRules(houseRulesFile?: string): string {
+	const rules = stationChefRulesText.trim();
+	if (houseRulesFile === undefined) return rules;
+	const fileRules = stationChefFileRulesText
+		.trim()
+		.replaceAll(FILE_PLACEHOLDER, () => houseRulesFile);
+	return `${rules} ${fileRules}`;
 }
 
 /**

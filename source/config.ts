@@ -1734,6 +1734,9 @@ export const SOUS_CHEF_NAME = 'sous-chef';
 /** The user's own instructions for the sous-chef, at the main checkout's root. */
 export const SOUS_CHEF_FILE = 'SOUS-CHEF.md';
 
+/** The user's own instructions for station chefs, in the same place. */
+export const STATION_CHEF_FILE = 'STATION-CHEF.md';
+
 const STATION_CHEF_SKILL = 'station-chef';
 
 export type SousChefLaunch = {sousChef: true; prompt?: string};

@@ -127,7 +127,15 @@ report_to() {
 sous_chef_rule="When sous-chef mode is on: $(report_to sous-chef "$channel")"
 case "$role" in
     child) report_rule="$(report_to "$parent")" ;;
-    station-chef) report_rule="$(cat "$rules_dir/station-chef-rules.txt") $sous_chef_rule" ;;
+    station-chef)
+        report_rule="$(cat "$rules_dir/station-chef-rules.txt")"
+        house_rules="$(git -C "$worktree" worktree list --porcelain | sed -n '1s/^worktree //p')/STATION-CHEF.md"
+        if [[ -f "$house_rules" ]]; then
+            file_rule="$(cat "$rules_dir/station-chef-file-rules.txt")"
+            report_rule+=" ${file_rule//\{file\}/$house_rules}"
+        fi
+        report_rule+=" $sous_chef_rule"
+        ;;
     *) report_rule="$sous_chef_rule" ;;
 esac
 
